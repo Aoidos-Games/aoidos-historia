@@ -14,15 +14,22 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  cold-start:
+  quality:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, windows-2025, macos-15]
+        include:
+          - runner: ubuntu-24.04
+            tests-only: false
+          - runner: windows-2025
+            tests-only: true
+          - runner: macos-26
+            tests-only: true
     uses: ./.github/workflows/quality.yml
     with:
       runner: ${{ matrix.runner }}
-      cold-start: true
+      cold-start: false
+      tests-only: ${{ matrix.tests-only }}
 
   diagnostics:
     name: ${{ matrix.name }} (Linux x64)

@@ -13,7 +13,85 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  classify:
+    name: Classify pull request changes
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    outputs:
+      run_quality: ${{ steps.changes.outputs.run_quality }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Check changed paths
+        id: changes
+        shell: bash
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          MERGE_SHA: ${{ github.sha }}
+        run: |
+          # 默认全量；只有取得非空且完整的文档路径清单才允许跳过质量检查。
+          echo 'run_quality=true' >> "$GITHUB_OUTPUT"
+          if [[ ! "$PR_BASE_SHA" =~ ^[0-9a-f]{40}$ || ! "$MERGE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            exit 0
+          fi
+          if ! merge_parent="$(git rev-parse --verify "${MERGE_SHA}^1")"; then
+            exit 0
+          fi
+          if [[ "$merge_parent" != "$PR_BASE_SHA" ]]; then
+            exit 0
+          fi
+
+          if git diff --quiet --no-ext-diff --no-renames "$PR_BASE_SHA" "$MERGE_SHA" --; then
+            exit 0
+          else
+            diff_status=$?
+            if [[ "$diff_status" -ne 1 ]]; then
+              exit 0
+            fi
+          fi
+
+          if git diff --quiet --no-ext-diff --no-renames "$PR_BASE_SHA" "$MERGE_SHA" -- . ':(top,exclude,glob)ai-docs/**/*.md'; then
+            echo 'run_quality=false' >> "$GITHUB_OUTPUT"
+          fi
+
   quality:
+    needs: classify
+    if: >-
+      !cancelled() &&
+      (github.event_name == 'push' ||
+      (needs.classify.result == 'success' && needs.classify.outputs.run_quality != 'false'))
     uses: ./.github/workflows/quality.yml
     with:
       runner: ubuntu-24.04
+
+  merge-gate:
+    name: Merge gate
+    if: always()
+    needs: [classify, quality]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require quality or a confirmed documentation-only skip
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          CLASSIFY_RESULT: ${{ needs.classify.result }}
+          RUN_QUALITY: ${{ needs.classify.outputs.run_quality }}
+          QUALITY_RESULT: ${{ needs.quality.result }}
+        run: |
+          if [[ "$QUALITY_RESULT" == success ]]; then
+            if [[ "$EVENT_NAME" == pull_request && "$CLASSIFY_RESULT" == success ]] || \
+               [[ "$EVENT_NAME" == push && "$CLASSIFY_RESULT" == skipped ]]; then
+              exit 0
+            fi
+          fi
+          if [[ "$EVENT_NAME" == pull_request && \
+                "$CLASSIFY_RESULT" == success && \
+                "$RUN_QUALITY" == false && \
+                "$QUALITY_RESULT" == skipped ]]; then
+            exit 0
+          fi
+          echo "Merge gate rejected: classify=$CLASSIFY_RESULT run_quality=$RUN_QUALITY quality=$QUALITY_RESULT" >&2
+          exit 1
