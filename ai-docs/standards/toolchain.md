@@ -3,7 +3,7 @@
 ## Workspace
 
 - 在根目录使用 Rust 2024、显式 `resolver = "3"`、共享 lint 和一份 `Cargo.lock`。用 `rust-toolchain.toml` 固定 Rust、rustfmt 和 Clippy。先验证默认工具链、目标系统和锁文件，再公布可支持的 MSRV。[Cargo resolver](https://doc.rust-lang.org/edition-guide/rust-2024/cargo-resolver.html)
-- 工具层先以 `xtask` 作为 workspace 成员。接入桌面应用后，默认成员设为 `historia-bevy`，binary 名为 `aoidos-historia`，从根目录使用 `cargo run --locked`。全量检查显式写 `--workspace`。依赖供给和检查流程由 Rust 调度。
+- 默认成员是 `historia-bevy`，binary 名为 `aoidos-historia`，从根目录使用 `cargo run --locked`。全量检查显式写 `--workspace`。依赖供给和检查流程由 Rust 调度。
 - 根 `.cargo/config.toml` 以别名分发到同一个 Rust `xtask`。Runner 使用 `std::process::Command` 和参数数组，从仓库根启动子进程并透传 stdout、stderr 和失败状态。路径用 `Path`，测试覆盖带空格和 Unicode 的路径。工具缺失、空测试范围、未知选项和执行失败给出可定位结果。[Cargo 配置和别名](https://doc.rust-lang.org/cargo/reference/config.html#alias)
 
 ## Cargo 入口
@@ -15,21 +15,21 @@
 | `cargo bootstrap` | 用 Rust runner 统一安装项目工具，复用[锁定供给约定](dependencies.md#工具供给与主机前置)。 |
 | `cargo format --check` | 只读运行 `cargo fmt --all -- --check` 及锁定的 StyLua。格式化工作树用显式的 `cargo format`。 |
 | `cargo lint --check` | 检查分层，再运行 `cargo clippy --locked --workspace --all-targets -- -D warnings` 与 Luau 类型检查。Workspace Rust 警告及 Luau 源码 lint 警告均使检查失败。 |
-| `cargo test --locked --workspace` | 运行全量 Rust 测试。接入剧本适配后也通过嵌入 Luau 验证运行时行为。 |
-| `cargo quality` | 依次运行只读格式、lint、全量 Rust 测试和预期失败的 Luau 夹具。 |
-| `cargo ub-check` | 使用固定 nightly 的 Miri 检查 `xtask` 的纯 Rust 单元测试。需要宿主进程或文件锁的测试仍由原生入口运行。 |
-| `cargo sanitize` | 使用固定 nightly 的 AddressSanitizer 运行 workspace 测试。CI 在 Linux x64 执行。 |
+| `cargo scenario check <path>` | 对指定目录执行与桌面应用同源的包校验与脚本入口装配。 |
+| `cargo test --locked --workspace` | 运行全量 Rust 测试，并通过嵌入 Luau 验证运行时行为。 |
+| `cargo quality` | 依次运行只读格式、lint、内置和正向夹具的包校验、全量 Rust 测试及预期失败的 Luau 夹具。 |
+| `cargo ub-check` | 使用固定 nightly 的 Miri 检查 `historia-core` 与 `xtask` 的纯 Rust 单元测试。需要宿主进程或文件锁的测试仍由原生入口运行。 |
+| `cargo sanitize` | 使用固定 nightly 的 AddressSanitizer 运行 `historia-core`、`historia-luau` 和 `xtask` 的测试，包含实际 Luau 回调。Nightly 在 Linux x64 执行。 |
 | `cargo coverage` | 使用锁定的 `cargo-llvm-cov` 生成 Rust 覆盖率基线，报告写入 `target/rust-coverage/`。 |
-| `cargo luau-coverage` | 使用锁定的 Luau CLI 执行工具链的正向夹具，报告写入 `target/luau-coverage/`。有效可执行行覆盖率低于 85% 时失败。 |
+| `cargo luau-coverage` | 执行工具链正向夹具和嵌入 VM 的内置剧本用例。报告写入 `target/luau-coverage/`，有效可执行行覆盖率低于 85% 时失败。 |
 | `cargo hooks install` | 编译并启用[本地 Git hooks](commits.md#本地-git-hooks)。 |
 
-Luau 检查读取 `scenarios/` 与 `tests/luau/fixtures/` 的 `.luau` 脚本。负向夹具放在 `tests/luau/fixtures/negative/`，由 `cargo quality` 核对预期诊断和退出状态。Luau LSP 首期加载只使用标准库的夹具声明文件，剧本适配接入后改用 `crates/historia-luau/types/historia.d.luau`。
+Luau 检查读取 `scenarios/` 与 `tests/luau/fixtures/` 的 `.luau` 脚本。负向夹具放在 `tests/luau/fixtures/negative/`，由 `cargo quality` 中的检查与测试核对预期结果。Luau LSP 加载 `crates/historia-luau/types/historia.d.luau` 并开启 `LuauSolverV2`，使声明支持只读字段。
 
 以下入口随对应产物接入。
 
 | 入口 | 语义 |
 | --- | --- |
-| `cargo scenario check <path>` | 对指定目录执行与 App 同源的剧本校验。CI 检查全部内置包和正向夹具，负向夹具由测试断言预期诊断。 |
 | `cargo test-plan [--base <ref>]` | 打印按改动文件和反向依赖计算的检查计划。CI 消费同种机器可读结果。 |
 | `cargo test-scope [--base <ref>]`、`cargo verify-changed [--base <ref>]` | 分别执行受影响测试及相应质量检查。完整验证仍从 `cargo quality` 进入。 |
 | `cargo audit`、`cargo performance`、`cargo historia-package` | 单独进入依赖审计、基准或桌面打包。按[持续集成](ci.md)成熟度接入。 |

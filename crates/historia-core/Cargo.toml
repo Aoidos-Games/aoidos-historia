@@ -1,0 +1,12 @@
+[package]
+name = "historia-core"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+path = "src/core.rs"
+
+[lints]
+workspace = true

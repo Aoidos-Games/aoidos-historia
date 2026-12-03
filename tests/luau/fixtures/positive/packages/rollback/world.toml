@@ -1,0 +1,14 @@
+protagonist = "visitor"
+people = ["visitor"]
+events = ["arrive", "invalid"]
+
+[facts]
+arrived = false
+
+[[schedule]]
+event = "arrive"
+minute = 3
+
+[[schedule]]
+event = "invalid"
+minute = 4

@@ -1,4 +1,4 @@
-//! 执行正向 Luau 夹具并按 LCOV 的可执行行核对覆盖率。
+//! 核对工具链夹具与嵌入式 Luau 剧本的行覆盖率。
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -21,8 +21,9 @@ pub(crate) fn run(project: &Project) -> Result {
     let directory = project.root().join("target/luau-coverage");
     let report_path = directory.join("coverage.out");
     let summary_path = directory.join("summary.txt");
+    let embedded_path = directory.join("scenarios.json");
     fs::create_dir_all(&directory)?;
-    for path in [&report_path, &summary_path] {
+    for path in [&report_path, &summary_path, &embedded_path] {
         match fs::remove_file(path) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -78,11 +79,61 @@ pub(crate) fn run(project: &Project) -> Result {
         total.covered += lines.covered;
         total.executable += lines.executable;
     }
-    writeln!(summary, "合计  {}", total.summary())?;
+    writeln!(summary, "工具链夹具合计  {}", total.summary())?;
+    let embedded = embedded_coverage(project)?;
+    writeln!(summary, "\n范围：通过正式会话入口执行的内置剧本。")?;
+    let mut measured = Vec::new();
+    for (source, hits) in &embedded {
+        let lines = Lines {
+            covered: hits.values().filter(|&&count| count > 0).count(),
+            executable: hits.len(),
+        };
+        writeln!(summary, "{source}  {}", lines.summary())?;
+        measured.push((source, lines));
+    }
+    fs::write(embedded_path, serde_json::to_vec_pretty(&embedded)?)?;
     fs::write(&summary_path, &summary)?;
     print!("{summary}");
     println!("报告目录：{}", directory.display());
-    total.require_minimum()
+    total.require_minimum()?;
+    for (source, lines) in measured {
+        lines
+            .require_minimum()
+            .map_err(|error| format!("{source}：{error}"))?;
+    }
+    Ok(())
+}
+
+fn embedded_coverage(project: &Project) -> Result<BTreeMap<String, BTreeMap<u32, u64>>> {
+    let mut report = BTreeMap::new();
+    for entry in historia_luau::discover(&project.root().join("scenarios"))? {
+        let entry = entry?;
+        let scenario = historia_luau::load(&entry.root)?;
+        let choices: &[&[&str]] = match scenario.id.as_str() {
+            "tea-at-the-ferry" => &[&["stay"], &["leave"]],
+            "market-at-dawn" => &[&["left"], &["right"]],
+            other => return Err(format!("内置剧本 {other} 缺少覆盖率选择序列").into()),
+        };
+        let source = entry.root.join(&scenario.entry_path);
+        let source = source
+            .strip_prefix(project.root())
+            .unwrap_or(&source)
+            .display()
+            .to_string();
+        let hits = report
+            .entry(source)
+            .or_insert_with(BTreeMap::<u32, u64>::new);
+        for path in choices {
+            for (line, count) in historia_luau::measure_coverage(&scenario, path)? {
+                let total = hits.entry(line).or_default();
+                *total = total.saturating_add(count);
+            }
+        }
+    }
+    if report.is_empty() {
+        return Err("没有可采集覆盖率的内置剧本".into());
+    }
+    Ok(report)
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -93,6 +144,9 @@ struct Lines {
 
 impl Lines {
     fn summary(&self) -> String {
+        if self.executable == 0 {
+            return "无可执行行".to_owned();
+        }
         let percent = (self.covered as f64) * 100.0 / (self.executable as f64);
         format!("{}/{} ({percent:.2}%)", self.covered, self.executable)
     }

@@ -1,0 +1,385 @@
+//! 单一 Luau VM、每次独立的求值环境与资源预算。
+
+mod protocol;
+
+#[cfg(test)]
+mod tests;
+
+use std::cell::Cell;
+use std::collections::BTreeMap;
+use std::error::Error;
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use historia_core::{Command, Context, Event, Id, Rules};
+use mlua::chunk::{ChunkMode, Compiler};
+use mlua::{Error as LuaError, Function, Lua, MultiValue, Table, Value, VmState};
+
+use crate::Scenario;
+
+const MEMORY_LIMIT: usize = 8 * 1024 * 1024;
+const INTERRUPT_BUDGET: u32 = 100_000;
+const CHUNK_NAME: &str = "=historia-entry";
+
+/// 剧本诊断的阶段，供调用方选择界面提示。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ScriptPhase {
+    Compile,
+    Entry,
+    Evaluate,
+    Budget,
+    Decode,
+}
+
+/// 带包、入口、事件和可用行号的脚本诊断。
+#[derive(Debug)]
+pub struct ScriptError {
+    pub phase: ScriptPhase,
+    pub package: Id,
+    pub entry_path: PathBuf,
+    pub event: Option<Id>,
+    pub line: Option<u32>,
+    source: Box<LuaError>,
+}
+
+impl ScriptError {
+    fn new(
+        phase: ScriptPhase,
+        package: &Id,
+        entry_path: &Path,
+        event: Option<&Id>,
+        source: LuaError,
+    ) -> Self {
+        let line = match &source {
+            LuaError::SyntaxError { message, .. } => parse_line_number(message),
+            _ => source
+                .to_string()
+                .split("historia-entry:")
+                .skip(1)
+                .find_map(parse_line_number),
+        };
+        Self {
+            phase,
+            package: package.clone(),
+            entry_path: entry_path.to_path_buf(),
+            event: event.cloned(),
+            line,
+            source: Box::new(source),
+        }
+    }
+}
+
+impl fmt::Display for ScriptError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "剧本 {} 的 {}",
+            self.package,
+            self.entry_path.display()
+        )?;
+        if let Some(line) = self.line {
+            write!(formatter, "（第 {line} 行）")?;
+        }
+        if let Some(event) = &self.event {
+            write!(formatter, "处理事件 {event} 时")?;
+        }
+        let stage = match self.phase {
+            ScriptPhase::Compile => "编译失败",
+            ScriptPhase::Entry => "入口加载失败",
+            ScriptPhase::Evaluate => "求值失败",
+            ScriptPhase::Budget => "超出求值预算",
+            ScriptPhase::Decode => "命令解码失败",
+        };
+        write!(formatter, "{stage}：{}", self.source)
+    }
+}
+
+impl Error for ScriptError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        Some(self.source.as_ref())
+    }
+}
+
+fn parse_line_number(location: &str) -> Option<u32> {
+    let (number, _) = location.trim_start_matches(':').split_once(':')?;
+    number.parse().ok()
+}
+
+/// 一个已验证的剧本入口及其专用 Luau VM。
+pub struct Script {
+    lua: Lua,
+    environment_parent: Table,
+    bytecode: Vec<u8>,
+    package: Id,
+    entry_path: PathBuf,
+    remaining: Rc<Cell<Option<u32>>>,
+    coverage_memory: Option<usize>,
+    coverage: BTreeMap<u32, u64>,
+}
+
+impl Script {
+    /// 编译剧本并校验入口返回的规则函数。
+    ///
+    /// # Errors
+    /// 入口无法编译、初始化失败、未返回规则函数或超过资源预算时返回诊断。
+    pub fn new(scenario: &Scenario) -> Result<Self, ScriptError> {
+        Self::build(&scenario.id, &scenario.entry_path, &scenario.source, false)
+    }
+
+    /// 打开解释执行的行覆盖率记录并校验入口。
+    ///
+    /// # Errors
+    /// 错误与 [`Script::new`] 相同。
+    pub fn with_coverage(scenario: &Scenario) -> Result<Self, ScriptError> {
+        Self::build(&scenario.id, &scenario.entry_path, &scenario.source, true)
+    }
+
+    /// 各可执行源码行在历次求值中的命中总数，包含未执行行的零值。
+    pub fn coverage(&self) -> &BTreeMap<u32, u64> {
+        &self.coverage
+    }
+
+    fn build(
+        package: &Id,
+        entry_path: &Path,
+        source: &str,
+        collect_coverage: bool,
+    ) -> Result<Self, ScriptError> {
+        let compiler = if collect_coverage {
+            Compiler::new()
+                .set_optimization_level(0)
+                .set_coverage_level(1)
+        } else {
+            Compiler::new()
+        };
+        let bytecode = compiler.compile(source).map_err(|error| {
+            ScriptError::new(ScriptPhase::Compile, package, entry_path, None, error)
+        })?;
+
+        let lua = Lua::new();
+        let environment_parent = (|| {
+            lua.set_memory_limit(MEMORY_LIMIT)?;
+            lua.sandbox(true)?;
+            sandbox_environment(&lua)
+        })()
+        .map_err(|error| ScriptError::new(ScriptPhase::Entry, package, entry_path, None, error))?;
+
+        let remaining = Rc::new(Cell::new(None));
+        let interrupt_budget = Rc::clone(&remaining);
+        lua.set_interrupt(move |_| match interrupt_budget.get() {
+            Some(0) => Err(LuaError::runtime("Luau 执行次数超过限制")),
+            Some(left) => {
+                interrupt_budget.set(Some(left - 1));
+                Ok(VmState::Continue)
+            }
+            None => Ok(VmState::Continue),
+        });
+
+        let mut script = Self {
+            lua,
+            environment_parent,
+            bytecode,
+            package: package.clone(),
+            entry_path: entry_path.to_path_buf(),
+            remaining,
+            coverage_memory: collect_coverage.then(|| {
+                let lines = source.bytes().filter(|byte| *byte == b'\n').count() + 2;
+                MEMORY_LIMIT.saturating_add(lines.saturating_mul(size_of::<i32>()))
+            }),
+            coverage: BTreeMap::new(),
+        };
+        script.remaining.set(Some(INTERRUPT_BUDGET));
+        let validation = (|| {
+            let entry = script.load_entry()?;
+            script.record_coverage(&entry)?;
+            rule_function(&entry)?;
+            Ok(())
+        })();
+        script.finish(ScriptPhase::Entry, None, validation)?;
+        Ok(script)
+    }
+
+    fn load_entry(&self) -> mlua::Result<Function> {
+        let environment = self.lua.create_table()?;
+        environment.set_metatable(Some(self.environment_parent.clone()))?;
+        // 只装载宿主编译过的字节码。入口及其闭包每次使用新的全局环境。
+        self.lua
+            .load(self.bytecode.as_slice())
+            .set_name(CHUNK_NAME)
+            .set_mode(ChunkMode::Binary)
+            .set_environment(environment)
+            .into_function()
+    }
+
+    fn record_coverage(&mut self, entry: &Function) -> mlua::Result<()> {
+        let Some(coverage_memory) = self.coverage_memory else {
+            return Ok(());
+        };
+        // Luau 统计每行命中时分配临时数组。只在宿主采集期间增加其空间。
+        let previous_limit = self.lua.set_memory_limit(coverage_memory)?;
+        entry.coverage(|function| {
+            for (line, hits) in function.hits.into_iter().enumerate() {
+                if let (Ok(line), Ok(hits)) = (u32::try_from(line), u64::try_from(hits)) {
+                    let total = self.coverage.entry(line).or_default();
+                    *total = total.saturating_add(hits);
+                }
+            }
+        });
+        self.lua.set_memory_limit(previous_limit)?;
+        Ok(())
+    }
+
+    fn finish<T>(
+        &self,
+        phase: ScriptPhase,
+        event: Option<&Id>,
+        result: mlua::Result<T>,
+    ) -> Result<T, ScriptError> {
+        // 脚本的错误处理不会恢复已经耗尽的执行预算。
+        let exhausted = self.remaining.replace(None) == Some(0);
+        match result {
+            Err(error) if exhausted || is_memory_error(&error) => {
+                let _ = self.lua.gc_collect();
+                Err(self.error(ScriptPhase::Budget, event, error))
+            }
+            Err(error) if error.downcast_ref::<protocol::OutputLimit>().is_some() => {
+                Err(self.error(ScriptPhase::Budget, event, error))
+            }
+            Err(error) => Err(self.error(phase, event, error)),
+            Ok(_) if exhausted => Err(self.error(
+                ScriptPhase::Budget,
+                event,
+                LuaError::runtime("Luau 执行次数超过限制"),
+            )),
+            Ok(value) => Ok(value),
+        }
+    }
+
+    fn error(&self, phase: ScriptPhase, event: Option<&Id>, source: LuaError) -> ScriptError {
+        ScriptError::new(phase, &self.package, &self.entry_path, event, source)
+    }
+}
+
+impl Rules for Script {
+    type Error = ScriptError;
+
+    fn evaluate(
+        &mut self,
+        event: &Event,
+        context: Context<'_>,
+    ) -> Result<Vec<Command>, ScriptError> {
+        let id = match event {
+            Event::ScheduledEvent { event, .. } | Event::ChoiceMade { event, .. } => event,
+        };
+        self.remaining.set(Some(INTERRUPT_BUDGET));
+        let initialized = (|| {
+            let entry = self.load_entry()?;
+            let rule = rule_function(&entry)?;
+            Ok((entry, rule))
+        })();
+        let (entry, rule) = match initialized {
+            Ok(pair) => pair,
+            Err(error) => return self.finish(ScriptPhase::Entry, Some(id), Err(error)),
+        };
+
+        let returned = (|| {
+            let event = protocol::event_table(&self.lua, event)?;
+            let context = protocol::context_table(&self.lua, context)?;
+            rule.call::<MultiValue>((event, context))
+        })();
+        if returned.is_ok() {
+            self.record_coverage(&entry)
+                .map_err(|error| self.error(ScriptPhase::Evaluate, Some(id), error))?;
+        }
+        drop((entry, rule));
+        let returned = self.finish(ScriptPhase::Evaluate, Some(id), returned)?;
+
+        self.finish(ScriptPhase::Decode, Some(id), protocol::commands(returned))
+    }
+}
+
+fn rule_function(entry: &Function) -> mlua::Result<Function> {
+    let mut returned = entry.call::<MultiValue>(())?;
+    if returned.len() == 1
+        && let Some(Value::Function(rule)) = returned.pop_front()
+    {
+        return Ok(rule);
+    }
+    Err(LuaError::runtime("入口须返回一个 Luau 规则函数"))
+}
+
+fn sandbox_environment(lua: &Lua) -> mlua::Result<Table> {
+    let globals = lua.globals();
+    let base = lua.create_table()?;
+    for name in [
+        "assert",
+        "bit32",
+        "buffer",
+        "error",
+        "getmetatable",
+        "ipairs",
+        "next",
+        "pairs",
+        "rawequal",
+        "rawget",
+        "rawlen",
+        "rawset",
+        "select",
+        "setmetatable",
+        "string",
+        "table",
+        "tonumber",
+        "tostring",
+        "type",
+        "typeof",
+        "unpack",
+        "utf8",
+    ] {
+        base.raw_set(name, globals.get::<Value>(name)?)?;
+    }
+
+    // 过滤会跨求值累积状态的标准随机源。随机叙事以后由领域提供显式状态。
+    let math = lua.create_table()?;
+    for function in globals
+        .get::<Table>("math")?
+        .pairs::<mlua::LuaString, Value>()
+    {
+        let (key, value) = function?;
+        if key != "random" && key != "randomseed" {
+            math.raw_set(key, value)?;
+        }
+    }
+    math.set_readonly(true);
+    base.raw_set("math", math)?;
+    base.raw_set("pcall", lua.create_function(protected_call)?)?;
+    base.set_readonly(true);
+
+    let parent = lua.create_table()?;
+    parent.raw_set("__index", base)?;
+    parent.set_readonly(true);
+    Ok(parent)
+}
+
+fn protected_call(lua: &Lua, (function, args): (Function, MultiValue)) -> mlua::Result<MultiValue> {
+    match function.call::<MultiValue>(args) {
+        Ok(mut returned) => {
+            returned.push_front(Value::Boolean(true));
+            Ok(returned)
+        }
+        // 资源错误必须交回宿主。标准 pcall 会吞掉分配失败。
+        Err(error) if is_memory_error(&error) => Err(error),
+        Err(error) => Ok(MultiValue::from_vec(vec![
+            Value::Boolean(false),
+            Value::String(lua.create_string(error.to_string())?),
+        ])),
+    }
+}
+
+fn is_memory_error(error: &LuaError) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<LuaError>()
+            .is_some_and(|error| matches!(error, LuaError::MemoryError(_)))
+    })
+}

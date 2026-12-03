@@ -6,8 +6,8 @@
 crates/
 ├── historia-bevy/     # 启动入口、Bevy UI、session_host 与 storage 适配器
 ├── historia-core/     # 纯 Rust 领域会话、时钟、事件、命令与阶段
-└── historia-luau/     # 剧本目录加载、mlua 宿主、脚本 API 类型声明
-xtask/                # Cargo 开发调度器
+├── historia-luau/     # 剧本目录加载、mlua 宿主、脚本 API 类型声明
+└── xtask/            # Cargo 开发调度器
 scenarios/            # 随项目交付的剧本源码与数据
 ```
 

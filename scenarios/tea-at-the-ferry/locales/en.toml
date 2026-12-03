@@ -1,0 +1,10 @@
+[messages]
+"scene.title" = "Tea at the Ferry"
+"event.arrival" = "By the time you reach the ferry landing, fog has settled over the river."
+"event.conversation" = "The ferryman invites you to wait for the fog to clear over tea."
+"choice.reply" = "What will you do?"
+"option.stay" = "Wait at the tea stall"
+"option.leave" = "Take the stone bridge upstream"
+"event.closing" = "The lights come on across the river."
+"ending.stay" = "You catch the return ferry and hear the end of the ferryman's story."
+"ending.leave" = "You follow the river toward the bridge with a single light behind you."

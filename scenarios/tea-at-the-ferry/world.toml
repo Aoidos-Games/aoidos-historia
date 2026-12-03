@@ -1,0 +1,17 @@
+protagonist = "visitor"
+people = ["visitor", "host"]
+events = ["arrival", "conversation", "closing"]
+
+[facts]
+arrived = false
+staying = false
+
+[relationships]
+host = 0
+
+[choices]
+reply = ["stay", "leave"]
+
+[[schedule]]
+event = "arrival"
+minute = 5

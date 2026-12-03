@@ -7,6 +7,7 @@ town-letter/
 ├── scenario.toml
 ├── world.toml
 ├── main.luau
+├── scene.toml
 └── locales/
     ├── zh-Hans.toml
     └── en.toml
@@ -17,6 +18,13 @@ town-letter/
 | `scenario.toml` | 稳定包 ID、内容版本、`schema_version`、`api_version`、默认语言、显示键和入口文件相对路径 |
 | `world.toml` | 人物与初始事实、关系、事件定义、选项 ID、初始排程及其本地化引用 |
 | `main.luau` | 规则入口函数。接受事件与只读上下文，返回有序命令数组 |
+| `scene.toml` | 可选的场景布局。每个 `[[objects]]` 指定一个内置素材 `kind` 和整数坐标 `x`、`y` |
 | `locales/` | 按[本地化契约](../i18n/message-catalogs.md)维护的剧本词条 |
 
+`scenario.toml` 使用 `id`、`version`、`schema_version`、`api_version`、`default_locale`、`title_key` 和 `entry`。`world.toml` 使用 `protagonist` 与 `people` 声明人物，`events` 声明事件 ID，`[facts]` 记录初始值，`[relationships]` 记录主角对人物的初始关系，`[choices]` 把选择 ID 映射到可用选项，`[[schedule]]` 按 `event` 和 `minute` 描述初始排程。词表文件使用 `[messages]` 表。默认词表必须包含标题的 `title_key`、每个选择的 `choice.<ID>` 和每个选项的 `option.<ID>`。
+
 `schema_version` 版本化数据格式，`api_version` 版本化宿主与脚本的交互，内容版本识别作者发布。包 ID 和局部 ID 使用稳定 ASCII 标识。包路径相对包根，由宿主规范化并确认仍在包内，报告重复 ID、无效引用、不兼容版本和路径错误。安装集合中同一包 ID 可以有多个已发布版本，同一 ID 和版本出现多份时报告冲突并停止加载该版本。存档按[兼容性规则](../storage/lifecycle.md)恢复。
+
+清单、世界数据、入口源码、布局和每份词表都必须是 UTF-8 文件，单个文件上限为 1 MiB。超出上限的诊断携带文件路径。
+
+布局的素材 ID 为 `Building`、`Tree`、`Wall`、`Boat`。零起点坐标范围为 `0 ≤ x < 8` 和 `0 ≤ y < 6`，每格最多一个物件。无布局或空布局的包可以照常游玩。可选的 `editor_schema` 标记工坊故事模板版本。运行时兼容仍由 `schema_version` 与 `api_version` 决定。[工坊契约](workshop.md)

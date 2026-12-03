@@ -38,7 +38,18 @@ pub(crate) fn miri(project: &Project) -> Result {
         let _lock = install_lock(project, "miri-sysroot")?;
         command::run(miri_command().arg("setup"))?;
     }
-    command::run(miri_command().args(["test", "--locked", "-p", "xtask", "--bin", "xtask"]))
+    // 这里执行领域和工具单测，嵌入 Luau VM 的测试由 AddressSanitizer 原生执行。
+    command::run(miri_command().args([
+        "test",
+        "--locked",
+        "-p",
+        "historia-core",
+        "--lib",
+        "-p",
+        "xtask",
+        "--bin",
+        "xtask",
+    ]))
 }
 
 pub(crate) fn sanitize(project: &Project) -> Result {
@@ -67,7 +78,12 @@ pub(crate) fn sanitize(project: &Project) -> Result {
             .args([
                 "test",
                 "--locked",
-                "--workspace",
+                "-p",
+                "historia-core",
+                "-p",
+                "historia-luau",
+                "-p",
+                "xtask",
                 "-Zbuild-std",
                 "--target",
                 host,
