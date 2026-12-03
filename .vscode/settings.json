@@ -1,0 +1,5 @@
+{
+    "rust-analyzer.check.command": "clippy",
+    "luau-lsp.platform.type": "standard",
+    "luau-lsp.analyzeLuaFiles": false
+}
