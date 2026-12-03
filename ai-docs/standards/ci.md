@@ -4,7 +4,7 @@ CI 复用[Cargo 工具链](toolchain.md)，共享平台来源、工具版本、�
 
 | 触发 | 首期检查 | 稳定后扩展 |
 | --- | --- | --- |
-| PR、主分支 | Linux x64、Windows x64 和 macOS ARM64 运行 `cargo bootstrap` 与 `cargo quality`。 | 按 [Cargo 影响范围](toolchain.md#cargo-入口)缩短 PR 检查，保留主分支全量。 |
+| PR、主分支 | Ubuntu x64 运行 `cargo bootstrap` 与 `cargo quality`。 | 按 [Cargo 影响范围](toolchain.md#cargo-入口)缩短 PR 检查，保留主分支全量。 |
 | Nightly 与手动触发 | 每天北京时间 01:23 调度。三平台从冷缓存运行同一质量入口，Linux x64 并行运行 Miri、AddressSanitizer、Rust 覆盖率和 Luau 覆盖率，分别上传两种覆盖率报告。 | 补充代表性窗口冒烟、原生边界 sanitizer、模拟和加载基准。 |
 | 桌面打包 | 各目标平台构建，验证打开应用和发现内置剧本，产物包含必要许可及资源 | 单独演练打包，复查独立于 checkout 的启动与数据路径。 |
 

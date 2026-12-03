@@ -15,8 +15,13 @@ concurrency:
 
 jobs:
   cold-start:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, windows-2025, macos-15]
     uses: ./.github/workflows/quality.yml
     with:
+      runner: ${{ matrix.runner }}
       cold-start: true
 
   diagnostics:

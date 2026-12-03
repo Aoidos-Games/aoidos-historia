@@ -15,3 +15,5 @@ concurrency:
 jobs:
   quality:
     uses: ./.github/workflows/quality.yml
+    with:
+      runner: ubuntu-24.04
