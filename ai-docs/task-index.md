@@ -4,7 +4,7 @@
 
 | 编号 | 任务 | 状态 | 依赖 | 交付 |
 | --- | --- | --- | --- | --- |
-| 001 | [Caret Rust 脚本层](task/001-caret-rust-toolchain.md) | 规划 | 无 | 项目内依赖供给，统一格式、lint、分层和测试入口 |
+| 001 | [Caret Rust 脚本层](task/001-caret-rust-toolchain.md) | 已完成 | 无 | 项目内工具供给、质量入口、Ubuntu CI 和三平台 Nightly |
 | 002 | [game-TBD 选择性移植与优化](task/002-game-tbd-migration.md) | 规划 | 001 | 可复用的剧本加载与脚本边界，以及按新分层组织的最小桌面骨架 |
 | 003 | [离散模拟、Luau 剧本和双语 Demo](task/003-simulation-and-scenarios.md) | 规划 | 002 | 可游玩的《小镇来信》，以第二个包验证扩展能力 |
 | 004 | [SQLite 存档与续玩](task/004-save-and-resume.md) | 规划 | 003 | 手动存读档、时间线与恢复验证 |

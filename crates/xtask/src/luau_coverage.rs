@@ -1,0 +1,167 @@
+//! 执行正向 Luau 夹具并按 LCOV 的可执行行核对覆盖率。
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::fs;
+use std::io;
+use std::time::Duration;
+
+use crate::tools::{Tool, install_lock};
+use crate::{Result, command, paths::Project};
+
+#[cfg(test)]
+mod tests;
+
+const MINIMUM_PERCENT: u128 = 85;
+const FIXTURES: &[&str] = &["tests/luau/fixtures/positive/toolchain/typed-function.luau"];
+const COVERAGE_TIME: Duration = Duration::from_secs(60);
+
+pub(crate) fn run(project: &Project) -> Result {
+    let _lock = install_lock(project, "luau-coverage")?;
+    let directory = project.root().join("target/luau-coverage");
+    let report_path = directory.join("coverage.out");
+    let summary_path = directory.join("summary.txt");
+    fs::create_dir_all(&directory)?;
+    for path in [&report_path, &summary_path] {
+        match fs::remove_file(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+
+    let executable = Tool::Luau.install(project)?;
+    let fixtures: Vec<_> = FIXTURES
+        .iter()
+        .map(|path| project.root().join(path))
+        .collect();
+    if fixtures.is_empty() {
+        return Err("没有可执行的 Luau 覆盖率夹具".into());
+    }
+    // Luau 的 SF 使用长度有限的调试路径，相对路径可避开 checkout 路径的长度限制。
+    let scripts: Vec<_> = FIXTURES
+        .iter()
+        .map(|path| format!("../../{path}"))
+        .collect();
+    let originals = fixtures
+        .iter()
+        .map(fs::read)
+        .collect::<io::Result<Vec<_>>>()?;
+    let result = command::timed(
+        project
+            .command(executable)
+            .current_dir(&directory)
+            .args(["--coverage", "-O0"])
+            .args(&scripts),
+        COVERAGE_TIME,
+    );
+    for (fixture, original) in fixtures.iter().zip(originals) {
+        if fs::read(fixture)? != original {
+            return Err(format!("Luau 覆盖率检查改动了夹具 {}", fixture.display()).into());
+        }
+    }
+    result?;
+
+    let report = fs::read_to_string(&report_path).map_err(|error| {
+        format!(
+            "无法读取 Luau 覆盖率报告 {}：{error}",
+            report_path.display()
+        )
+    })?;
+    let files = parse_coverage(&report, &scripts)?;
+    let mut total = Lines::default();
+    let mut summary = format!(
+        "Luau 行覆盖率（门槛 {MINIMUM_PERCENT}%）\n范围：标准 Luau CLI 以 -O0 执行仓库正向工具链夹具。\n"
+    );
+    for (path, lines) in FIXTURES.iter().zip(files) {
+        writeln!(summary, "{path}  {}", lines.summary())?;
+        total.covered += lines.covered;
+        total.executable += lines.executable;
+    }
+    writeln!(summary, "合计  {}", total.summary())?;
+    fs::write(&summary_path, &summary)?;
+    print!("{summary}");
+    println!("报告目录：{}", directory.display());
+    total.require_minimum()
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Lines {
+    covered: usize,
+    executable: usize,
+}
+
+impl Lines {
+    fn summary(&self) -> String {
+        let percent = (self.covered as f64) * 100.0 / (self.executable as f64);
+        format!("{}/{} ({percent:.2}%)", self.covered, self.executable)
+    }
+
+    fn require_minimum(&self) -> Result {
+        if self.executable == 0 {
+            return Err("Luau 覆盖率报告没有可执行行".into());
+        }
+        if (self.covered as u128) * 100 < (self.executable as u128) * MINIMUM_PERCENT {
+            return Err(format!("Luau 行覆盖率低于 {MINIMUM_PERCENT}%：{}", self.summary()).into());
+        }
+        Ok(())
+    }
+}
+
+fn parse_coverage(report: &str, fixtures: &[String]) -> Result<Vec<Lines>> {
+    let mut sources = BTreeMap::new();
+    for (index, path) in fixtures.iter().enumerate() {
+        if sources.insert(path.as_str(), index).is_some() {
+            return Err(format!("LCOV 夹具路径重复：{path}").into());
+        }
+    }
+
+    let mut hits = vec![BTreeMap::new(); fixtures.len()];
+    let mut source = None;
+    for record in report.lines() {
+        if let Some(path) = record.strip_prefix("SF:") {
+            if source.is_some() {
+                return Err("LCOV 缺少 end_of_record".into());
+            }
+            source = Some(
+                *sources
+                    .get(path)
+                    .ok_or_else(|| format!("LCOV 出现未登记的夹具文件 {path}"))?,
+            );
+        } else if record == "end_of_record" {
+            if source.take().is_none() {
+                return Err("LCOV 缺少 SF 源文件记录".into());
+            }
+        } else if let Some(data) = record.strip_prefix("DA:") {
+            let index = source.ok_or("LCOV 的 DA 行缺少 SF 源文件记录")?;
+            let mut fields = data.split(',');
+            let line = fields.next().and_then(|value| value.parse::<usize>().ok());
+            let Some(line) = line.filter(|line| *line > 0) else {
+                return Err(format!("LCOV 行号无效：{data}").into());
+            };
+            let count = fields
+                .next()
+                .ok_or("LCOV 的 DA 行缺少命中次数")?
+                .parse::<u64>()?;
+            // 同一源文件中的多个函数可以上报同一行，任一函数命中即计为覆盖。
+            *hits[index].entry(line).or_insert(false) |= count > 0;
+        }
+    }
+    if source.is_some() {
+        return Err("LCOV 缺少 end_of_record".into());
+    }
+
+    fixtures
+        .iter()
+        .zip(hits)
+        .map(|(fixture, hits)| {
+            if hits.is_empty() {
+                return Err(format!("LCOV 缺少 {fixture} 的可执行行数据").into());
+            }
+            Ok(Lines {
+                executable: hits.len(),
+                covered: hits.values().filter(|&&hit| hit).count(),
+            })
+        })
+        .collect()
+}

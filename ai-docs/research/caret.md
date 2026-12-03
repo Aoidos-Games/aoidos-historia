@@ -22,4 +22,4 @@
 | `tests/src/toolchain.rs`、工具供给相关的 `crates/caret-build` | 工具定位、固定版本、缓存、超时和锁，缩为 Rust 入口与 `.toolchain/`。 |
 | `tests/src/coverage.rs`、`miri.rs`、`sanitize.rs`、`performance.rs`、`package.rs` 及 CI | 复用通用命令和验证思路，替换目标列表和产物格式，按本项目的可测构件逐步接入。 |
 
-桌面编辑器、`.pa`、Qt/QML、C++/CXX、CMake/Ninja、GoogleTest SDK、Python/native 专用检查和图标资产属于来源项目。移植时以 Rust、Bevy 和 Luau 工作流为边界。配置、代码和许可出处由[Rust 脚本层任务](../task/001-caret-rust-toolchain.md)逐文件登记。
+桌面编辑器、`.pa`、Qt/QML、C++/CXX、CMake/Ninja、GoogleTest SDK、Python/native 专用检查和图标资产属于来源项目。移植时以 Rust、Bevy 和 Luau 工作流为边界。适用的署名约定见[源码署名与移植来源](../standards/source-attribution.md)。

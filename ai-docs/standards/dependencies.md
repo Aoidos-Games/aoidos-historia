@@ -2,7 +2,7 @@
 
 ## 版本基线与引入顺序
 
-下表是 2026-12-03 核对的最新稳定版候选。`Cargo.lock`、平台 feature 和工具供给清单在首次使用时锁定并验证。Rust `1.100.1` 为日常工具链候选，MSRV 以实际锁文件和编译结果确定。[Rust 发布公告](https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/)
+下表记录已锁定的工具和 2026-12-03 核对的后续候选。日常工具链固定为 Rust `1.100.1`。产品 crate 的 MSRV 随锁文件和编译结果确定。[Rust 发布公告](https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/)
 
 | 阶段 | 直接依赖 | 约束与用途 |
 | --- | --- | --- |
@@ -10,7 +10,10 @@
 | 领域模拟 | 标准库 | 整数时钟、`BinaryHeap`、领域 ID 和错误类型先落在 core。随机叙事需要时再引入可版本化 RNG，先验证跨平台序列和状态恢复。 |
 | 剧本接入 | `mlua 0.12.3`、`serde 1.0.229`、`toml 1.2.3+spec-1.1.0` | `mlua` 首版只开 `luau`，单一执行上下文持有 VM。清单、世界和词表复用 TOML，脚本命令显式解码。[mlua](https://docs.rs/crate/mlua/0.12.3)、[Serde](https://docs.rs/crate/serde/1.0.229)、[TOML](https://docs.rs/crate/toml/1.2.3+spec-1.1.0) |
 | 存档与工具供给 | `rusqlite 0.43.0`、`serde_json 1.0.154`、`sha2 0.11.3` | SQLite 用 `bundled` 保持三平台来源一致，版本化 DTO 和 Cargo 元数据复用 JSON，包内容与下载产物共用 SHA-256。按消费者出现的顺序引入。[rusqlite](https://docs.rs/crate/rusqlite/0.43.0)、[serde_json](https://docs.rs/crate/serde_json/1.0.154)、[sha2](https://docs.rs/crate/sha2/0.11.3) |
-| 开发工具 | rustfmt、Clippy、StyLua `2.6.0`、Luau LSP CLI `1.70.1` | 前两项随 Rust。脚本工具从有 Luau 文件时启用，锁定后验证两者和嵌入 Luau 对同一夹具的行为。[StyLua](https://github.com/JohnnyMorganz/StyLua/releases/tag/v2.6.0)、[Luau LSP](https://github.com/JohnnyMorganz/luau-lsp/releases/tag/1.70.1) |
+| 开发工具 | rustfmt、Clippy、StyLua `2.6.0`、Luau LSP CLI `1.70.1`、`cargo-llvm-cov 0.9.1`、`nightly-2026-11-19` | 前两项随日常 Rust。StyLua 启用 `luau` feature。Luau LSP 使用发布 ZIP。覆盖率使用稳定版 LLVM 工具，Miri 和 AddressSanitizer 使用固定 nightly。[StyLua](https://github.com/JohnnyMorganz/StyLua/releases/tag/v2.6.0)、[Luau LSP](https://github.com/JohnnyMorganz/luau-lsp/releases/tag/1.70.1)、[cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) |
+| Luau 夹具运行覆盖率 | Luau CLI `0.740` | `cargo luau-coverage` 按需获取相应平台的官方 ZIP，以 `--coverage` 收集解释执行的行覆盖率。[Luau 0.740](https://github.com/luau-lang/luau/releases/tag/0.740) |
+
+`xtask` 当前使用 `serde_json` 读取 Cargo 和 LLVM 元数据，只用默认的 `std` 支持。`sha2` 关闭默认 feature，用于验证下载归档和已安装二进制。两项依赖均可按 MIT 或 Apache-2.0 使用。
 
 暂缓 3D/PBR、音频、游戏手柄和 Web 后端，避免为这些能力拉入整组 Bevy 默认 feature。`luau-jit`、`send`、脚本插件集成、Rapier、egui、rkyv、Fjall、文件监听、自定义 shader、第二套翻译库、外部异步执行器和通用 CLI 框架都由实际使用场景驱动。基准工具、覆盖率和动态检查单独进入开发管线。
 
@@ -24,7 +27,25 @@
 
 ## 工具供给与主机前置
 
-- 首次调用 Cargo 或 rustup 前，从父终端或 CI 设置 `CARGO_HOME` 和 `RUSTUP_HOME` 为仓库内 `.toolchain/cargo/` 与 `.toolchain/rustup/` 的绝对路径。宿主提供可启动的 rustup/Cargo 入口以及系统 SDK、链接器与原生系统库。外层工具的版本解析和依赖下载已经使用项目目录，Rust runner 启动后让子进程继续使用同一组路径。[Cargo 缓存](https://doc.rust-lang.org/cargo/guide/cargo-home.html)、[rustup 环境变量](https://rust-lang.github.io/rustup/environment-variables.html)
-- 在已设置项目环境的终端运行规划中的 `cargo bootstrap`。Rust runner 可用 `cargo fetch --locked` 预取 workspace 依赖，用 `cargo install --locked --version <version> --root <staging>` 安装 Cargo 工具。Luau LSP CLI 走上游平台包与摘要校验。发布后的工具放 `.toolchain/tools/<name>/<asset-id>/`。[cargo fetch](https://doc.rust-lang.org/cargo/commands/cargo-fetch.html)、[cargo install](https://doc.rust-lang.org/cargo/commands/cargo-install.html)
+- 首次调用 Cargo 或 rustup 前，从父终端或 CI 设置 `CARGO_HOME` 和 `RUSTUP_HOME` 为仓库内 `.toolchain/cargo/` 与 `.toolchain/rustup/` 的绝对路径。宿主提供 rustup/Cargo 入口、系统 SDK、链接器与 Curl。Linux、macOS 使用 `unzip` 读取工具 ZIP，Windows 使用系统 `tar.exe`。Rust runner 继承同一组路径用于子进程。[Cargo 缓存](https://doc.rust-lang.org/cargo/guide/cargo-home.html)、[rustup 环境变量](https://rust-lang.github.io/rustup/environment-variables.html)
+- `cargo bootstrap` 打印版本，预取锁定的 workspace 依赖，安装 StyLua 和 Luau LSP。Cargo 工具以 `cargo install --locked --version =<version> --root <staging>` 安装，Luau LSP 从上游平台包获取并校验摘要。发布后的工具放 `.toolchain/tools/<name>/<asset-id>/`。[cargo fetch](https://doc.rust-lang.org/cargo/commands/cargo-fetch.html)、[cargo install](https://doc.rust-lang.org/cargo/commands/cargo-install.html)
 - 工具版本、来源、平台和摘要固定在一份清单，核对兼容性后随任务更新。构建产物进 `target/`，下载缓存进 `.toolchain/`，最终桌面包只带运行所需内容。安装是显式维护动作，日常检查使用现成工具。
-- 下载、重试与解包有总时限。并行安装用锁，检查摘要和必需文件，通过后原子发布。同一资产的缓存命中也验证版本与完整性，失败时报告确切工具和恢复方式。需要系统工具旁路时显式指定并报告版本；CI 使用锁定供给。
+- 下载、重试与解包有总时限。并行安装用锁，校验摘要和版本后原子发布暂存目录。每次尝试使用独立暂存目录，调度器意外退出后可安全重试。读取缓存时再次验证二进制摘要与版本。`cargo bootstrap` 可重建失效的脚本工具安装，`cargo coverage` 和 `cargo luau-coverage` 分别供给覆盖率工具。
+
+从仓库根设置 Bash 或 Zsh 会话。
+
+```sh
+export CARGO_HOME="$PWD/.toolchain/cargo"
+export RUSTUP_HOME="$PWD/.toolchain/rustup"
+cargo bootstrap
+cargo quality
+```
+
+PowerShell 使用以下设置。
+
+```powershell
+$env:CARGO_HOME = Join-Path $PWD.Path '.toolchain/cargo'
+$env:RUSTUP_HOME = Join-Path $PWD.Path '.toolchain/rustup'
+cargo bootstrap
+if ($LASTEXITCODE -eq 0) { cargo quality }
+```
