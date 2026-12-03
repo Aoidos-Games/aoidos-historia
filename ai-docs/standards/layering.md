@@ -30,4 +30,4 @@ flowchart TD
 
 1. 先定位调用者和拥有行为的层。只改变源码组织时在现有 crate 内拆模块。存在独立消费者、不同生命周期、编译资源或真实隔离需求时再考虑新 crate。
 2. 新增边经历[依赖准入](dependencies.md)。同一变更同步 Cargo 声明、本页允许边和 lint 规则。新增的低向边也必须显式登记。分层规则覆盖普通、构建、开发、目标特定和可选依赖，将它们视为同一张有向图检查，避免 feature 或平台把反向依赖藏进另一条路径。
-3. 规划中的 `cargo lint --check` 用 `cargo metadata --locked --no-deps --format-version 1` 获取直接边，按实际 workspace 包路径解析重命名依赖。逐边检查等级和允许边，未知成员或违规边报告源 crate、目标 crate、等级及依赖种类。用样例证明合法下行边通过，同级边、隐藏在开发或可选配置里的反向边及多节点环被拒绝。人工评审核对同一 crate 的模块边界和第三方类型泄漏。
+3. `cargo lint --check` 用 `cargo metadata --locked --no-deps --format-version 1` 获取声明边，按 workspace 包路径和真实包名解析重命名依赖。无路径的同名依赖还用全 feature 的 Cargo 解析图核对实际包 ID，覆盖 `[patch]` 将依赖重定向到成员的情况。逐边检查等级和允许边，未知成员或违规边报告源 crate、目标 crate、等级及依赖种类。用样例证明合法下行边通过，同级边、隐藏在开发或可选配置里的反向边及多节点环被拒绝。人工评审核对同一 crate 的模块边界和第三方类型泄漏。

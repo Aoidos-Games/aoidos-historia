@@ -18,6 +18,8 @@
 - 文档长到难以定位或维护时，按主题或契约拆成专题页。原入口保留简短总览和索引，同时更新所有受影响的相对链接。
 - 新任务使用 `ai-docs/task/NNN-kebab-case.md` 并登记在索引，采用下一个未使用的编号。任务记录受影响的契约、成功与失败路径、已运行的检查和结果。
 - 代码任务中能独立实施的模块应并行分工。主代理先定接口、验收和文件归属，再按[验证与评审](ai-docs/standards/validation-and-review.md)委派实现、集成和评审。三个阶段的推理强度均为 `high`。
+- 如果 `brooks-review` 技能可用，最终独立评审使用该技能。
+- 第一方 Rust 和 Luau 的解释性注释与文档注释用中文，命令、类型、API 和路径保留原标识符。具体写法见[注释规范](ai-docs/standards/comments.md)。
 - 模拟层通过领域意图、事件和命令改变状态。相关改动遵循[模拟规范](ai-docs/architecture/simulation/README.md)的提交顺序和确定性约定。
 - 新增或升级依赖时按[依赖管理](ai-docs/standards/dependencies.md)核对标准库、已有依赖和启用的 feature。Rust、Luau 与数据验证复用[工具链](ai-docs/standards/toolchain.md)的 Cargo 入口。
 - 移植前从[参考项目](ai-docs/research/README.md)定位原文件，核对版本和适用许可证。新剧本从自有或许可明确的占位资源开始。

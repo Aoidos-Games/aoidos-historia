@@ -1,0 +1,102 @@
+name: Nightly diagnostics
+
+on:
+  schedule:
+    # 错峰执行，对应上海次日 01:23。
+    - cron: "23 17 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  cold-start:
+    uses: ./.github/workflows/quality.yml
+    with:
+      cold-start: true
+
+  diagnostics:
+    name: ${{ matrix.name }} (Linux x64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Miri
+            command: ub-check
+          - name: AddressSanitizer
+            command: sanitize
+          - name: Rust coverage
+            command: coverage
+            report: rust-coverage
+            tool-path: .toolchain/tools/cargo-llvm-cov/[0-9]*
+          - name: Luau coverage
+            command: luau-coverage
+            report: luau-coverage
+            tool-path: .toolchain/tools/luau/[0-9]*
+    env:
+      CARGO_HOME: ${{ github.workspace }}/.toolchain/cargo
+      RUSTUP_HOME: ${{ github.workspace }}/.toolchain/rustup
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Restore shared Cargo downloads
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          # 此步骤只恢复 quality.yml 在 main 发布的下载缓存。
+          path: |
+            .toolchain/cargo/registry/index
+            .toolchain/cargo/registry/cache
+          key: cargo-downloads-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-downloads-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
+
+      - name: Restore verified coverage tool
+        id: coverage-cache
+        if: matrix.tool-path != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ matrix.tool-path }}
+          key: ${{ matrix.report }}-tool-v1-ubuntu-24.04-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'crates/xtask/src/tools/lock.rs') }}
+
+      - name: Install pinned Rust and record the host triple
+        run: |
+          rustup toolchain install --no-self-update
+          rustc --version --verbose
+
+      - name: Run ${{ matrix.name }}
+        id: diagnostic
+        env:
+          CARGO_COMMAND: ${{ matrix.command }}
+        run: cargo "$CARGO_COMMAND"
+
+      # 覆盖率不足仍保留已生成的报告，命令成功时必须有报告。
+      - name: Upload coverage report
+        if: ${{ !cancelled() && matrix.report != '' && steps.diagnostic.outcome != 'skipped' }}
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: ${{ matrix.report }}-${{ github.run_attempt }}
+          path: target/${{ matrix.report }}/
+          if-no-files-found: ${{ steps.diagnostic.outcome == 'success' && 'error' || 'ignore' }}
+          retention-days: 30
+
+      - name: Save verified coverage tool on main
+        if: ${{
+          !cancelled() && matrix.tool-path != '' && github.ref == 'refs/heads/main'
+          && steps.coverage-cache.outputs.cache-hit != 'true'
+          && hashFiles(format('{0}/.complete', matrix.tool-path)) != ''
+          }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ matrix.tool-path }}
+          key: ${{ steps.coverage-cache.outputs.cache-primary-key }}

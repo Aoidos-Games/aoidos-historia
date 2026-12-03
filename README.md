@@ -10,3 +10,4 @@
 | [工程规范](ai-docs/standards/README.md) | 依赖、Cargo、静态检查与 CI |
 | [任务索引](ai-docs/task-index.md) | 实施顺序和各阶段验收标准 |
 | [仓库协作指南](AGENTS.md) | 在仓库中工作时的文档入口和变更约定 |
+| [Apache License 2.0](LICENSE) | 仓库许可证 |
