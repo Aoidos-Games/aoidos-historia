@@ -1,0 +1,21 @@
+[package]
+name = "historia-bevy"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "aoidos-historia"
+path = "src/main.rs"
+
+[dependencies]
+historia-core = { path = "../historia-core" }
+historia-luau = { path = "../historia-luau" }
+bevy = { version = "=0.20.1", default-features = false, features = ["std", "bevy_winit", "ui_bevy_render", "ui_picking", "bevy_ui_widgets", "default_font", "system_font_discovery", "complex_script_segmentation", "multi_threaded"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+bevy = { version = "=0.20.1", default-features = false, features = ["x11"] }
+
+[lints]
+workspace = true

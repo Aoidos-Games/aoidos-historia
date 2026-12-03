@@ -10,7 +10,11 @@ use crate::command::run;
 use crate::paths::Project;
 use crate::tools::Tool;
 
-const LUAU_SOURCE_ROOTS: [&str; 2] = ["scenarios", "tests/luau/fixtures"];
+const LUAU_SOURCE_ROOTS: [&str; 3] = [
+    "scenarios",
+    "tests/luau/fixtures",
+    "crates/historia-luau/src/workshop",
+];
 const LUAU_DEFINITIONS: &str = "crates/historia-luau/types/historia.d.luau";
 const TOOLCHAIN_DEFINITIONS: &str = "tests/luau/definitions/toolchain.d.luau";
 const NEGATIVE_FIXTURES: &str = "tests/luau/fixtures/negative";
@@ -64,6 +68,22 @@ pub(super) fn test(project: &Project) -> Result {
     check_negative_luau_fixtures(project)
 }
 
+pub(super) fn scenario(path: &Path) -> Result {
+    let scenario = historia_luau::load(path)?;
+    historia_luau::Script::new(&scenario)?;
+    println!("已校验剧本 {} {}", scenario.id, scenario.version);
+    Ok(())
+}
+
+pub(super) fn scenarios(project: &Project) -> Result {
+    for root in ["scenarios", "tests/luau/fixtures/positive/packages"] {
+        for package in historia_luau::discover(&project.root().join(root))? {
+            scenario(&package?.root)?;
+        }
+    }
+    Ok(())
+}
+
 fn stylua(project: &Project, check: bool) -> Result<Command> {
     let mut command = project.command(Tool::StyLua.resolve(project)?);
     command.args(["--syntax", "luau", "--no-editorconfig"]);
@@ -86,6 +106,7 @@ fn luau_analyze(project: &Project) -> Result<Command> {
     command.args([
         "analyze",
         "--platform=standard",
+        "--flag:LuauSolverV2=true",
         "--definitions",
         &format!("@historia={definitions}"),
     ]);

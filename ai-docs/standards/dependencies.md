@@ -6,7 +6,7 @@
 
 | 阶段 | 直接依赖 | 约束与用途 |
 | --- | --- | --- |
-| 桌面骨架 | Bevy `0.20.1` | 仅 `historia-bevy`。关闭默认 feature，从 `std`、`bevy_winit`、`ui_bevy_render` 及所需平台后端的候选组合验证起步；按实际用到的窗口、状态和字体能力补齐。Bevy 此版本 MSRV 为 `1.97.1`，日常 Rust pin 与项目 MSRV 由可编译的 lockfile 验证。[Bevy 发布说明](https://bevy.org/news/bevy-0-20/)、[v0.20.1 Cargo 清单](https://github.com/bevyengine/bevy/blob/v0.20.1/Cargo.toml) |
+| 桌面骨架 | Bevy `0.20.1` | 仅 `historia-bevy`，关闭默认 feature。使用 `std`、`bevy_winit`、`ui_bevy_render`、按钮要求的 `bevy_ui_widgets` 和 `ui_picking`，以及 `multi_threaded`。字体启用 `default_font`、`system_font_discovery` 和 `complex_script_segmentation`，Linux 额外开启 `x11`。该版本声明 MSRV 为 `1.97.1`。[Bevy 发布说明](https://bevy.org/news/bevy-0-20/)、[v0.20.1 Cargo 清单](https://github.com/bevyengine/bevy/blob/v0.20.1/Cargo.toml) |
 | 领域模拟 | 标准库 | 整数时钟、`BinaryHeap`、领域 ID 和错误类型先落在 core。随机叙事需要时再引入可版本化 RNG，先验证跨平台序列和状态恢复。 |
 | 剧本接入 | `mlua 0.12.3`、`serde 1.0.229`、`toml 1.2.3+spec-1.1.0` | `mlua` 首版只开 `luau`，单一执行上下文持有 VM。清单、世界和词表复用 TOML，脚本命令显式解码。[mlua](https://docs.rs/crate/mlua/0.12.3)、[Serde](https://docs.rs/crate/serde/1.0.229)、[TOML](https://docs.rs/crate/toml/1.2.3+spec-1.1.0) |
 | 存档与工具供给 | `rusqlite 0.43.0`、`serde_json 1.0.154`、`sha2 0.11.3` | SQLite 用 `bundled` 保持三平台来源一致，版本化 DTO 和 Cargo 元数据复用 JSON，包内容与下载产物共用 SHA-256。按消费者出现的顺序引入。[rusqlite](https://docs.rs/crate/rusqlite/0.43.0)、[serde_json](https://docs.rs/crate/serde_json/1.0.154)、[sha2](https://docs.rs/crate/sha2/0.11.3) |
@@ -14,6 +14,8 @@
 | Luau 夹具运行覆盖率 | Luau CLI `0.740` | `cargo luau-coverage` 按需获取相应平台的官方 ZIP，以 `--coverage` 收集解释执行的行覆盖率。[Luau 0.740](https://github.com/luau-lang/luau/releases/tag/0.740) |
 
 `xtask` 当前使用 `serde_json` 读取 Cargo 和 LLVM 元数据，只用默认的 `std` 支持。`sha2` 关闭默认 feature，用于验证下载归档和已安装二进制。两项依赖均可按 MIT 或 Apache-2.0 使用。
+
+`historia-luau` 使用 `serde` 的 `derive` 与 TOML 的 `parse`、`serde`、`std` 读取清单、世界和词表。`mlua` 的 `luau` feature 编译内置 Luau C++ 源码，宿主需提供 C++ 编译器。`historia-core` 只依赖标准库。Bevy、Serde 和 TOML 可用 MIT 或 Apache-2.0，mlua 与 Luau 使用 MIT。
 
 暂缓 3D/PBR、音频、游戏手柄和 Web 后端，避免为这些能力拉入整组 Bevy 默认 feature。`luau-jit`、`send`、脚本插件集成、Rapier、egui、rkyv、Fjall、文件监听、自定义 shader、第二套翻译库、外部异步执行器和通用 CLI 框架都由实际使用场景驱动。基准工具、覆盖率和动态检查单独进入开发管线。
 

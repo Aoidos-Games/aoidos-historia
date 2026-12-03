@@ -1,0 +1,257 @@
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+use super::*;
+use historia_core::{Intent, Phase, Session};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+struct Scratch(PathBuf);
+impl Scratch {
+    fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "historia workshop {} {}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&path).expect("create scratch");
+        Self(path)
+    }
+}
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn publish_reopen_and_keep_revisions() {
+    let scratch = Scratch::new();
+    let catalog = scratch.0.join("catalog");
+    let draft = Draft::default();
+    let path = draft.publish(&catalog).expect("publish");
+    assert_eq!(path.file_name().unwrap(), "my-story-0.1.0");
+    let loaded = package::load(&path).expect("load published package");
+    assert_eq!(loaded.editor_schema, Some(EDITOR_SCHEMA));
+    assert_eq!(loaded.scene, draft.scene);
+    let reopened = Draft::open(&path).expect("reopen template");
+    assert_eq!(reopened.title, draft.title);
+    assert_eq!(reopened.left_ending, draft.left_ending);
+    assert_eq!(reopened.right_ending, draft.right_ending);
+    assert!(matches!(
+        draft.publish(&catalog),
+        Err(WorkshopError::Exists(_))
+    ));
+    let mut next = reopened;
+    next.version = "0.2.0".to_owned();
+    next.publish(&catalog).expect("publish next revision");
+    assert!(catalog.join("my-story-0.1.0").exists());
+    let abandoned = unique_stage(&catalog.join(STAGING_DIR)).expect("simulate abandoned stage");
+    write_package(&draft, &abandoned).expect("write unpublished duplicate");
+    let entries = package::discover(&catalog).expect("discover only published versions");
+    assert_eq!(entries.len(), 2);
+    assert!(entries.iter().all(Result::is_ok));
+}
+
+#[test]
+fn updating_layout_preserves_a_multiline_handwritten_title() {
+    let scratch = Scratch::new();
+    let catalog = scratch.0.join("catalog");
+    let first = Draft::default()
+        .publish(&catalog)
+        .expect("publish original");
+    let entry = first.join("main.luau");
+    let source = fs::read_to_string(&entry).expect("read generated script");
+    fs::write(&entry, format!("{source}\n-- 作者维护的脚本。\n")).expect("edit entry");
+    let locale = first.join("locales/zh-Hans.toml");
+    let messages = fs::read_to_string(&locale).expect("read messages");
+    fs::write(&locale, messages.replace("一个新的故事", "第一章\\n渡口")).expect("edit title");
+
+    let mut draft = Draft::open(&first).expect("open edited package");
+    assert!(!draft.can_edit_story());
+    draft.version = "0.2.0".to_owned();
+    draft.scene = Scene::village();
+    let next = draft.publish(&catalog).expect("publish updated layout");
+    let scenario = package::load(&next).expect("load updated package");
+    assert_eq!(
+        scenario.text("zh-Hans", "scene.title"),
+        Some("第一章\n渡口")
+    );
+    assert_eq!(scenario.scene, Scene::village());
+}
+
+#[test]
+fn preserves_other_locales_and_existing_choice_prompt() {
+    let scratch = Scratch::new();
+    let catalog = scratch.0.join("catalog");
+    let first = Draft::default().publish(&catalog).expect("publish");
+    fs::write(
+        first.join("locales/zh-Hans.toml"),
+        fs::read_to_string(first.join("locales/zh-Hans.toml"))
+            .unwrap()
+            .replace("你会怎么做？", "你愿意如何选择？"),
+    )
+    .expect("edit prompt");
+    fs::write(
+        first.join("locales/en.toml"),
+        "[messages]\n\"scene.title\" = \"A new story\"\n",
+    )
+    .expect("add translation");
+    let mut reopened = Draft::open(&first).expect("open compatible package");
+    assert_eq!(
+        reopened.preserved_catalogs["zh-Hans"]["choice.reply"],
+        "你愿意如何选择？"
+    );
+    reopened.version = "0.2.0".to_owned();
+    let second = reopened.publish(&catalog).expect("publish fork");
+    let loaded = package::load(&second).expect("load fork");
+    assert_eq!(
+        loaded.text("zh-Hans", "choice.reply"),
+        Some("你愿意如何选择？")
+    );
+    assert_eq!(loaded.text("en", "scene.title"), Some("A new story"));
+}
+
+#[test]
+fn generated_script_produces_both_endings() {
+    let scratch = Scratch::new();
+    let scenario_path = Draft::default().publish(&scratch.0).expect("publish");
+    let scenario = package::load(&scenario_path).expect("load");
+    for (choice, ending) in [("left", "ending.left"), ("right", "ending.right")] {
+        let mut session = Session::new(scenario.world.clone()).expect("session");
+        let mut script = Script::new(&scenario).expect("script");
+        loop {
+            match &session.snapshot().phase {
+                Phase::Running => {
+                    let minute = session.next_event_minute().expect("opening event");
+                    session
+                        .apply(Intent::AdvanceTo(minute), &mut script)
+                        .expect("advance");
+                }
+                Phase::AwaitingChoice { instance, .. } => {
+                    session
+                        .apply(
+                            Intent::Choose {
+                                instance: *instance,
+                                option: Id::new(choice).unwrap(),
+                            },
+                            &mut script,
+                        )
+                        .expect("choose");
+                }
+                Phase::Ended { key: actual, .. } => {
+                    assert_eq!(actual.as_str(), ending);
+                    break;
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn reject_invalid_scene_and_version_components() {
+    let scratch = Scratch::new();
+    let mut draft = Draft::default();
+    draft.scene.objects.push(Placement {
+        kind: Prefab::Tree,
+        x: 1,
+        y: 1,
+    });
+    assert!(matches!(
+        draft.publish(&scratch.0),
+        Err(WorkshopError::Invalid { .. })
+    ));
+    draft.scene.objects = vec![Placement {
+        kind: Prefab::Tree,
+        x: 8,
+        y: 1,
+    }];
+    assert!(draft.publish(&scratch.0).is_err());
+    draft.scene = Scene::default();
+    for version in ["1.2", "1.2.3.", "1.2.3:fork", "1.2.3."] {
+        draft.version = version.to_owned();
+        assert!(draft.publish(&scratch.0).is_err());
+    }
+}
+
+#[test]
+fn refuses_reopening_hand_edited_script() {
+    let scratch = Scratch::new();
+    let published = Draft::default().publish(&scratch.0).expect("publish");
+    fs::write(
+        published.join("main.luau"),
+        "return function() return {} end\n",
+    )
+    .expect("edit script");
+    let draft = Draft::open(&published).expect("open package preserving authored script");
+    assert!(!draft.can_edit_story());
+}
+
+#[test]
+fn package_mode_edits_title_and_scene_without_changing_lua_or_world() {
+    let scratch = Scratch::new();
+    let official = Draft::default()
+        .publish(&scratch.0.join("official"))
+        .expect("publish official");
+    let script = "-- authored Luau remains untouched\nreturn function(_event: HistoriaEvent, _context: HistoriaContext): { HistoriaCommand }\n\treturn {}\nend\n";
+    fs::create_dir_all(official.join("script files")).expect("create entry directory");
+    fs::rename(
+        official.join("main.luau"),
+        official.join("script files/main.luau"),
+    )
+    .expect("move entry");
+    let manifest = fs::read_to_string(official.join("scenario.toml")).expect("read manifest");
+    fs::write(
+        official.join("scenario.toml"),
+        manifest.replace("main.luau", "script files/main.luau"),
+    )
+    .expect("set nested entry");
+    fs::write(official.join("script files/main.luau"), script).expect("edit source");
+    let world = fs::read_to_string(official.join("world.toml")).expect("read world");
+    fs::write(
+        official.join("world.toml"),
+        format!("# authored package data\n{world}"),
+    )
+    .expect("edit world formatting");
+    let original_world =
+        fs::read_to_string(official.join("world.toml")).expect("read updated world");
+
+    let mut draft = Draft::open(&official).expect("open regular package");
+    assert!(!draft.can_edit_story());
+    draft.title = "修改后的标题".to_owned();
+    draft.scene = Scene::village();
+    draft.version = "0.2.0".to_owned();
+    let fork = draft
+        .publish(&scratch.0.join("mods"))
+        .expect("publish fork");
+    let loaded = package::load(&fork).expect("load fork");
+    assert_eq!(loaded.source, script);
+    assert_eq!(loaded.entry_path, PathBuf::from("script files/main.luau"));
+    assert!(fork.join("script files/main.luau").is_file());
+    assert_eq!(
+        fs::read_to_string(fork.join("world.toml")).unwrap(),
+        original_world
+    );
+    assert_eq!(loaded.text("zh-Hans", "scene.title"), Some("修改后的标题"));
+    assert_eq!(loaded.scene, Scene::village());
+    let mut same_version = Draft::open(&official).expect("reopen official package");
+    same_version.version = "0.1.0".to_owned();
+    assert!(matches!(
+        same_version.publish_with_official(
+            &scratch.0.join("official-conflict"),
+            Some(&scratch.0.join("official"))
+        ),
+        Err(WorkshopError::Exists(_))
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn package_scene_rejects_paths_outside_package() {
+    let scratch = Scratch::new();
+    let published = Draft::default().publish(&scratch.0).expect("publish");
+    fs::remove_file(published.join("scene.toml")).expect("remove scene");
+    let outside = scratch.0.join("outside.toml");
+    fs::write(&outside, "objects = []\n").expect("outside file");
+    std::os::unix::fs::symlink(outside, published.join("scene.toml")).expect("scene symlink");
+    assert!(package::load(&published).is_err());
+}

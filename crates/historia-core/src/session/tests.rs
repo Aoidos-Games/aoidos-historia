@@ -1,0 +1,560 @@
+#![allow(clippy::expect_used)]
+
+use std::io;
+
+use crate::{Fact, Schedule};
+
+use super::*;
+
+struct RuleFn<F>(F);
+
+impl<F> Rules for RuleFn<F>
+where
+    F: FnMut(&Event, Context<'_>) -> Result<Vec<Command>, io::Error>,
+{
+    type Error = io::Error;
+
+    fn evaluate(
+        &mut self,
+        event: &Event,
+        context: Context<'_>,
+    ) -> Result<Vec<Command>, Self::Error> {
+        (self.0)(event, context)
+    }
+}
+
+fn rule(
+    f: impl FnMut(&Event, Context<'_>) -> Result<Vec<Command>, io::Error>,
+) -> impl Rules<Error = io::Error> {
+    RuleFn(f)
+}
+
+fn id(value: &str) -> Id {
+    Id::new(value).expect("valid fixture ID")
+}
+
+fn world(schedule: &[(&str, u32)]) -> World {
+    World {
+        protagonist: id("postman"),
+        people: BTreeSet::from([id("postman"), id("neighbor")]),
+        facts: BTreeMap::from([
+            (id("delivered"), Fact::Bool(false)),
+            (id("route"), Fact::Id(id("neighbor"))),
+        ]),
+        relationships: BTreeMap::new(),
+        events: BTreeSet::from([id("open"), id("same"), id("later"), id("chained")]),
+        choices: BTreeMap::from([(id("delivery"), BTreeSet::from([id("self"), id("delegate")]))]),
+        messages: BTreeSet::from(["timeline.arrival".to_owned(), "ending.done".to_owned()]),
+        schedule: schedule
+            .iter()
+            .map(|(event, minute)| Schedule {
+                event: id(event),
+                minute: Minute(*minute),
+            })
+            .collect(),
+    }
+}
+
+fn start(schedule: &[(&str, u32)]) -> Session {
+    Session::new(world(schedule)).expect("valid world")
+}
+
+fn deliver() -> Command {
+    Command::SetFact {
+        fact: id("delivered"),
+        value: Fact::Bool(true),
+    }
+}
+
+fn record() -> Command {
+    Command::RecordMoment {
+        key: "timeline.arrival".to_owned(),
+    }
+}
+
+fn offer() -> Command {
+    Command::OfferChoice {
+        choice: id("delivery"),
+    }
+}
+
+fn schedule(event: &str, minute: u32) -> Command {
+    Command::ScheduleEvent {
+        event: id(event),
+        minute: Minute(minute),
+    }
+}
+
+fn choose(instance: ChoiceInstance, option: &str) -> Intent {
+    Intent::Choose {
+        instance,
+        option: id(option),
+    }
+}
+
+fn pending(snapshot: &Snapshot) -> ChoiceInstance {
+    let Phase::AwaitingChoice { instance, .. } = snapshot.phase else {
+        panic!("expected a pending choice");
+    };
+    instance
+}
+
+#[test]
+fn advance_orders_by_minute_and_insertion_and_reads_prior_candidate_changes() {
+    let schedule_input = [("later", 4), ("same", 3), ("open", 2), ("later", 3)];
+    let run = || {
+        let mut session = start(&schedule_input);
+        let mut events = Vec::new();
+        session
+            .apply(
+                Intent::AdvanceTo(Minute(3)),
+                &mut rule(|event, context| {
+                    events.push(event.clone());
+                    assert_eq!(context.protagonist, &id("postman"));
+                    if event.id() == &id("open") {
+                        assert_eq!(context.facts[&id("delivered")], Fact::Bool(false));
+                        return Ok(vec![deliver(), schedule("chained", 3)]);
+                    }
+                    assert_eq!(context.facts[&id("delivered")], Fact::Bool(true));
+                    Ok(vec![record()])
+                }),
+            )
+            .expect("valid advance");
+        assert_eq!(session.next_event_minute(), Some(Minute(4)));
+        assert_eq!(session.snapshot().timeline.len(), 3);
+        (events, session.snapshot().clone())
+    };
+
+    let (events, snapshot) = run();
+    assert_eq!(
+        events
+            .iter()
+            .map(|event| event.id().as_str())
+            .collect::<Vec<_>>(),
+        ["open", "same", "later", "chained"]
+    );
+    assert_eq!(events[3].source(), Some(&id("open")));
+    assert_eq!(run(), (events, snapshot));
+}
+
+#[test]
+fn choice_stops_at_event_minute_and_rejects_wrong_or_repeated_input() {
+    let mut session = start(&[("open", 5), ("later", 6)]);
+    session
+        .apply(
+            Intent::AdvanceTo(Minute(10)),
+            &mut rule(|event, _| match event.id().as_str() {
+                "open" => Ok(vec![schedule("chained", 5)]),
+                "chained" => Ok(vec![offer(), schedule("same", 5)]),
+                id => panic!("unexpected event {id}"),
+            }),
+        )
+        .expect("offer stops advance");
+    let awaiting = session.snapshot().clone();
+    let first = pending(&awaiting);
+    assert_eq!(awaiting.minute, Minute(5));
+    assert_eq!(session.next_event_minute(), Some(Minute(5)));
+    assert_eq!(
+        awaiting.phase,
+        Phase::AwaitingChoice {
+            instance: first,
+            choice: id("delivery"),
+            options: vec![id("delegate"), id("self")],
+        }
+    );
+    let mut no_rule = rule(|_, _| panic!("rejected intent must not invoke rules"));
+    assert!(matches!(
+        session.apply(Intent::AdvanceTo(Minute(5)), &mut no_rule),
+        Err(ApplyError::Domain(DomainError::AdvanceUnavailable))
+    ));
+    assert!(matches!(
+        session.apply(choose(first, "missing"), &mut no_rule),
+        Err(ApplyError::Domain(DomainError::UnknownOption { .. }))
+    ));
+    assert_eq!(session.snapshot(), &awaiting);
+
+    session
+        .apply(
+            choose(first, "self"),
+            &mut rule(|event, _| {
+                assert_eq!(
+                    event,
+                    &Event::ChoiceMade {
+                        event: id("chained"),
+                        minute: Minute(5),
+                        source: Some(id("open")),
+                        choice: id("delivery"),
+                        option: id("self"),
+                    }
+                );
+                Ok(vec![offer()])
+            }),
+        )
+        .expect("choice offers fresh instance");
+    let second = pending(session.snapshot());
+    assert_ne!(first, second);
+    assert!(matches!(
+        session.apply(choose(first, "self"), &mut no_rule),
+        Err(ApplyError::Domain(DomainError::StaleChoice { expected, received }))
+            if expected == second && received == first
+    ));
+    session
+        .apply(choose(second, "delegate"), &mut rule(|_, _| Ok(Vec::new())))
+        .expect("second choice resumes session");
+    assert!(matches!(
+        session.apply(choose(second, "delegate"), &mut no_rule),
+        Err(ApplyError::Domain(DomainError::ChooseUnavailable))
+    ));
+
+    session
+        .apply(
+            Intent::AdvanceTo(Minute(5)),
+            &mut rule(|event, _| {
+                assert_eq!(event.id(), &id("same"));
+                Ok(vec![Command::EndSession {
+                    key: "ending.done".to_owned(),
+                }])
+            }),
+        )
+        .expect("same minute advance resumes queue");
+    assert_eq!(
+        session.snapshot().phase,
+        Phase::Ended {
+            key: "ending.done".to_owned(),
+        }
+    );
+    assert_eq!(session.next_event_minute(), Some(Minute(6)));
+    assert!(matches!(
+        session.apply(Intent::AdvanceTo(Minute(6)), &mut no_rule),
+        Err(ApplyError::Domain(DomainError::AdvanceUnavailable))
+    ));
+}
+
+#[test]
+fn invalid_command_from_second_event_rolls_back_whole_advance() {
+    let mut session = start(&[("open", 1), ("later", 2)]);
+    let before = session.snapshot().clone();
+    let error = session
+        .apply(
+            Intent::AdvanceTo(Minute(2)),
+            &mut rule(|event, context| {
+                if event.id() == &id("open") {
+                    return Ok(vec![
+                        deliver(),
+                        record(),
+                        schedule("chained", 2),
+                        Command::AdjustRelationship {
+                            person: id("neighbor"),
+                            delta: 3,
+                        },
+                    ]);
+                }
+                assert_eq!(event.id(), &id("later"));
+                assert_eq!(context.relationships[&id("neighbor")], 3);
+                assert_eq!(context.facts[&id("delivered")], Fact::Bool(true));
+                Ok(vec![record(), schedule("missing", 2)])
+            }),
+        )
+        .expect_err("second event returns invalid event ID");
+
+    assert!(matches!(
+        error,
+        ApplyError::InvalidCommand { event, position: 2, error: DomainError::UnknownEvent(missing) }
+            if event == id("later") && missing == id("missing")
+    ));
+    assert_eq!(session.snapshot(), &before);
+    assert_eq!(session.next_event_minute(), Some(Minute(1)));
+    let mut replay = Vec::new();
+    session
+        .apply(
+            Intent::AdvanceTo(Minute(2)),
+            &mut rule(|event, context| {
+                replay.push(event.id().clone());
+                assert_eq!(context.facts[&id("delivered")], Fact::Bool(false));
+                Ok(Vec::new())
+            }),
+        )
+        .expect("retry uses original queue");
+    assert_eq!(replay, [id("open"), id("later")]);
+    assert!(session.snapshot().timeline.is_empty());
+    assert_eq!(session.next_event_minute(), None);
+}
+
+#[test]
+fn rule_failure_keeps_choice_available_for_retry() {
+    let mut session = start(&[("open", 1)]);
+    session
+        .apply(
+            Intent::AdvanceTo(Minute(1)),
+            &mut rule(|_, _| Ok(vec![offer()])),
+        )
+        .expect("valid choice offer");
+    let before = session.snapshot().clone();
+    let intent = choose(pending(&before), "self");
+    let mut attempted = None;
+    let error = session
+        .apply(
+            intent.clone(),
+            &mut rule(|event, _| {
+                attempted = Some(event.clone());
+                Err(io::Error::other("script failure"))
+            }),
+        )
+        .expect_err("script fails");
+    assert!(matches!(error, ApplyError::Rules { event, .. } if event == id("open")));
+    assert_eq!(session.snapshot(), &before);
+
+    session
+        .apply(
+            intent,
+            &mut rule(|event, _| {
+                assert_eq!(Some(event), attempted.as_ref());
+                Ok(vec![deliver(), record()])
+            }),
+        )
+        .expect("choice may be retried");
+    assert_eq!(session.snapshot().phase, Phase::Running);
+    assert_eq!(session.snapshot().facts[&id("delivered")], Fact::Bool(true));
+    assert_eq!(session.snapshot().timeline[0].minute, Minute(1));
+}
+
+#[test]
+fn command_limit_accepts_boundary_and_rejects_excess_before_applying() {
+    let mut session = start(&[("open", 0)]);
+    let before = session.snapshot().clone();
+    assert!(matches!(
+        session.apply(
+            Intent::AdvanceTo(Minute(0)),
+            &mut rule(|_, _| Ok(vec![record(); MAX_COMMANDS_PER_EVENT + 1]))
+        ),
+        Err(ApplyError::CommandLimitExceeded { event, count, limit })
+            if event == id("open") && limit == MAX_COMMANDS_PER_EVENT && count == limit + 1
+    ));
+    assert_eq!(session.snapshot(), &before);
+    assert_eq!(session.next_event_minute(), Some(Minute(0)));
+    session
+        .apply(
+            Intent::AdvanceTo(Minute(0)),
+            &mut rule(|_, _| Ok(vec![record(); MAX_COMMANDS_PER_EVENT])),
+        )
+        .expect("accept exact command limit");
+    assert_eq!(session.snapshot().timeline.len(), MAX_COMMANDS_PER_EVENT);
+}
+
+#[test]
+fn event_limit_rolls_back_a_same_minute_cycle() {
+    let mut session = start(&[("open", 0)]);
+    let before = session.snapshot().clone();
+    let mut calls = 0;
+    assert!(matches!(
+        session.apply(
+            Intent::AdvanceTo(Minute(0)),
+            &mut rule(|_, _| {
+                calls += 1;
+                Ok(vec![record(), schedule("open", 0)])
+            }),
+        ),
+        Err(ApplyError::Domain(DomainError::EventLimitExceeded { limit }))
+            if limit == MAX_EVENTS_PER_INTENT
+    ));
+    assert_eq!(calls, MAX_EVENTS_PER_INTENT);
+    assert_eq!(session.snapshot(), &before);
+    assert_eq!(session.next_event_minute(), Some(Minute(0)));
+
+    calls = 0;
+    session
+        .apply(
+            Intent::AdvanceTo(Minute(1)),
+            &mut rule(|_, _| {
+                calls += 1;
+                if calls < MAX_EVENTS_PER_INTENT {
+                    return Ok(vec![schedule("open", 0)]);
+                }
+                Ok(Vec::new())
+            }),
+        )
+        .expect("accept exact event limit when no more events are due");
+    assert_eq!(calls, MAX_EVENTS_PER_INTENT);
+    assert_eq!(session.snapshot().minute, Minute(1));
+    assert_eq!(session.next_event_minute(), None);
+}
+
+#[test]
+fn initial_world_rejects_invalid_references() {
+    assert!(matches!(Id::new(""), Err(DomainError::InvalidId(_))));
+    assert!(matches!(Id::new(" bad/字"), Err(DomainError::InvalidId(_))));
+
+    let mut invalid = world(&[]);
+    invalid.protagonist = id("missing");
+    assert_eq!(
+        invalid.validate(),
+        Err(DomainError::UnknownPerson(id("missing")))
+    );
+
+    let mut invalid = world(&[]);
+    invalid.relationships.insert(id("missing"), 1);
+    assert_eq!(
+        invalid.validate(),
+        Err(DomainError::UnknownPerson(id("missing")))
+    );
+
+    let mut invalid = world(&[]);
+    invalid.choices.insert(id("empty"), BTreeSet::new());
+    assert_eq!(
+        invalid.validate(),
+        Err(DomainError::EmptyChoice(id("empty")))
+    );
+
+    let invalid = world(&[("missing", 1)]);
+    assert_eq!(
+        invalid.validate(),
+        Err(DomainError::UnknownEvent(id("missing")))
+    );
+
+    let mut invalid = world(&[]);
+    invalid.facts.insert(id("route"), Fact::Id(id("missing")));
+    assert_eq!(
+        invalid.validate(),
+        Err(DomainError::UnknownFactValue(id("missing")))
+    );
+}
+
+#[test]
+fn invalid_commands_preserve_snapshot_and_schedule() {
+    let mut world = world(&[("open", 1)]);
+    world.relationships.insert(id("neighbor"), i32::MAX);
+    let mut session = Session::new(world).expect("valid world");
+    let before = session.snapshot().clone();
+    let cases = [
+        (
+            Command::SetFact {
+                fact: id("missing"),
+                value: Fact::Integer(3),
+            },
+            DomainError::UnknownFact(id("missing")),
+        ),
+        (
+            Command::SetFact {
+                fact: id("delivered"),
+                value: Fact::Integer(3),
+            },
+            DomainError::FactTypeMismatch(id("delivered")),
+        ),
+        (
+            Command::SetFact {
+                fact: id("route"),
+                value: Fact::Id(id("missing")),
+            },
+            DomainError::UnknownFactValue(id("missing")),
+        ),
+        (
+            Command::AdjustRelationship {
+                person: id("missing"),
+                delta: 1,
+            },
+            DomainError::UnknownPerson(id("missing")),
+        ),
+        (
+            Command::AdjustRelationship {
+                person: id("neighbor"),
+                delta: 1,
+            },
+            DomainError::RelationshipOverflow(id("neighbor")),
+        ),
+        (
+            schedule("chained", 0),
+            DomainError::PastMinute {
+                current: Minute(1),
+                requested: Minute(0),
+            },
+        ),
+        (
+            Command::OfferChoice {
+                choice: id("missing"),
+            },
+            DomainError::UnknownChoice(id("missing")),
+        ),
+        (
+            Command::RecordMoment {
+                key: "timeline.missing".to_owned(),
+            },
+            DomainError::UnknownMessage("timeline.missing".to_owned()),
+        ),
+        (
+            Command::EndSession {
+                key: "ending.missing".to_owned(),
+            },
+            DomainError::UnknownMessage("ending.missing".to_owned()),
+        ),
+    ];
+    for (command, expected) in cases {
+        assert!(matches!(
+            session.apply(Intent::AdvanceTo(Minute(1)), &mut rule(|_, _| Ok(vec![command.clone()]))),
+            Err(ApplyError::InvalidCommand { error, .. }) if error == expected
+        ));
+        assert_eq!(session.snapshot(), &before);
+        assert_eq!(session.next_event_minute(), Some(Minute(1)));
+    }
+
+    assert!(matches!(
+        session.apply(
+            Intent::AdvanceTo(Minute(1)),
+            &mut rule(|_, _| Ok(vec![offer(), offer()]))
+        ),
+        Err(ApplyError::InvalidCommand {
+            position: 2,
+            error: DomainError::TransitionUnavailable,
+            ..
+        })
+    ));
+    assert_eq!(session.snapshot(), &before);
+    session
+        .apply(
+            Intent::AdvanceTo(Minute(1)),
+            &mut rule(|_, _| {
+                Ok(vec![
+                    offer(),
+                    Command::SetFact {
+                        fact: id("route"),
+                        value: Fact::Id(id("delegate")),
+                    },
+                ])
+            }),
+        )
+        .expect("a choice option is a valid fact ID");
+    assert_eq!(pending(session.snapshot()), ChoiceInstance(1));
+    assert_eq!(
+        session.snapshot().facts[&id("route")],
+        Fact::Id(id("delegate"))
+    );
+}
+
+#[test]
+fn time_bounds_and_choice_counter_overflow_are_checked() {
+    let mut no_rule = rule(|_, _| panic!("no event is due"));
+    let mut empty = start(&[]);
+    empty
+        .apply(Intent::AdvanceTo(Minute(u32::MAX)), &mut no_rule)
+        .expect("largest supported minute");
+    assert!(matches!(
+        empty.apply(Intent::AdvanceTo(Minute(u32::MAX - 1)), &mut no_rule),
+        Err(ApplyError::Domain(DomainError::PastMinute { .. }))
+    ));
+    assert_eq!(empty.snapshot().minute, Minute(u32::MAX));
+
+    let mut session = start(&[("open", 1)]);
+    session.state.next_choice = ChoiceInstance(u64::MAX);
+    let before = session.snapshot().clone();
+    assert!(matches!(
+        session.apply(
+            Intent::AdvanceTo(Minute(1)),
+            &mut rule(|_, _| Ok(vec![offer()]))
+        ),
+        Err(ApplyError::InvalidCommand {
+            error: DomainError::ChoiceInstanceOverflow,
+            ..
+        })
+    ));
+    assert_eq!(session.snapshot(), &before);
+    assert_eq!(session.next_event_minute(), Some(Minute(1)));
+}

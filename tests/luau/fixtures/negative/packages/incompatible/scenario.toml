@@ -1,0 +1,7 @@
+id = "incompatible"
+version = "0.1.0"
+schema_version = 99
+api_version = 1
+default_locale = "en"
+title_key = "scene.title"
+entry = "main.luau"
