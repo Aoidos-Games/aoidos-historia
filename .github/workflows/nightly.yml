@@ -79,6 +79,14 @@ jobs:
           rustup toolchain install --no-self-update
           rustc --version --verbose
 
+      - name: Provide Fontconfig development files
+        if: matrix.command == 'coverage'
+        run: |
+          if ! pkg-config --exists fontconfig; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends pkg-config libfontconfig-dev
+          fi
+
       - name: Run ${{ matrix.name }}
         id: diagnostic
         env:

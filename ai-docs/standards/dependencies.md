@@ -30,6 +30,7 @@
 ## 工具供给与主机前置
 
 - 首次调用 Cargo 或 rustup 前，从父终端或 CI 设置 `CARGO_HOME` 和 `RUSTUP_HOME` 为仓库内 `.toolchain/cargo/` 与 `.toolchain/rustup/` 的绝对路径。宿主提供 rustup/Cargo 入口、系统 SDK、链接器与 Curl。Linux、macOS 使用 `unzip` 读取工具 ZIP，Windows 使用系统 `tar.exe`。Rust runner 继承同一组路径用于子进程。[Cargo 缓存](https://doc.rust-lang.org/cargo/guide/cargo-home.html)、[rustup 环境变量](https://rust-lang.github.io/rustup/environment-variables.html)
+- Linux 上构建 Bevy 桌面工作区时，系统字体发现通过 `pkg-config` 查找 Fontconfig。在 Ubuntu 24.04 安装 `pkg-config` 和 `libfontconfig-dev`。CI 的 Linux 质量检查与 Rust 覆盖率作业会准备这组依赖。[Ubuntu Fontconfig 开发包](https://packages.ubuntu.com/noble/libfontconfig-dev)
 - `cargo bootstrap` 打印版本，预取锁定的 workspace 依赖，安装 StyLua 和 Luau LSP。Cargo 工具以 `cargo install --locked --version =<version> --root <staging>` 安装，Luau LSP 从上游平台包获取并校验摘要。发布后的工具放 `.toolchain/tools/<name>/<asset-id>/`。[cargo fetch](https://doc.rust-lang.org/cargo/commands/cargo-fetch.html)、[cargo install](https://doc.rust-lang.org/cargo/commands/cargo-install.html)
 - 工具版本、来源、平台和摘要固定在一份清单，核对兼容性后随任务更新。构建产物进 `target/`，下载缓存进 `.toolchain/`，最终桌面包只带运行所需内容。安装是显式维护动作，日常检查使用现成工具。
 - 下载、重试与解包有总时限。并行安装用锁，校验摘要和版本后原子发布暂存目录。每次尝试使用独立暂存目录，调度器意外退出后可安全重试。读取缓存时再次验证二进制摘要与版本。`cargo bootstrap` 可重建失效的脚本工具安装，`cargo coverage` 和 `cargo luau-coverage` 分别供给覆盖率工具。
