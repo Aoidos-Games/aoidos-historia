@@ -11,6 +11,10 @@ on:
         description: Start without restored downloads or installed tools
         type: boolean
         default: false
+      tests-only:
+        description: Run only locked workspace tests without project tools or Git hooks
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -26,6 +30,10 @@ env:
     .toolchain/archives/*.zip
     .toolchain/tools/stylua/[0-9]*
     .toolchain/tools/luau-lsp/[0-9]*
+  DEPENDENCY_CACHE_PATHS: |
+    target/debug/.fingerprint
+    target/debug/build
+    target/debug/deps
 
 jobs:
   check:
@@ -49,7 +57,7 @@ jobs:
 
       - name: Restore verified project tools
         id: tool-cache
-        if: ${{ !inputs.cold-start }}
+        if: ${{ !inputs.cold-start && !inputs.tests-only }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.TOOL_CACHE_PATHS }}
@@ -61,6 +69,14 @@ jobs:
       - name: Record the Rust host triple
         run: rustc --version --verbose
 
+      - name: Restore dependency compilation cache
+        id: dependency-cache
+        if: ${{ !inputs.cold-start && !inputs.tests-only && inputs.runner == 'ubuntu-24.04' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.DEPENDENCY_CACHE_PATHS }}
+          key: cargo-deps-compile-v1-${{ inputs.runner }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml', 'crates/*/Cargo.toml', 'Cargo.lock', '.cargo/config.toml', '.github/workflows/quality.yml') }}
+
       - name: Provide Fontconfig development files
         if: runner.os == 'Linux'
         run: |
@@ -70,15 +86,23 @@ jobs:
           fi
 
       - name: Bootstrap and verify project tools
+        if: ${{ !inputs.tests-only }}
         run: cargo bootstrap
 
       - name: Check format, lint and workspace tests
+        if: ${{ !inputs.tests-only }}
         run: cargo quality
 
+      - name: Run locked workspace tests
+        if: ${{ inputs.tests-only }}
+        run: cargo test --locked --workspace
+
       - name: Install the native Git hooks
+        if: ${{ !inputs.tests-only }}
         run: cargo hooks install
 
       - name: Verify the native Git hooks
+        if: ${{ !inputs.tests-only }}
         shell: bash
         run: |
           git switch --create hook-check
@@ -89,9 +113,33 @@ jobs:
           fi
           git hook run pre-push
 
+      - name: Remove workspace artifacts before publishing dependency cache
+        id: prepare-dependency-cache
+        if: >-
+          steps.dependency-cache.outcome == 'success' && steps.dependency-cache.outputs.cache-primary-key != ''
+          && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+          && steps.dependency-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          packages="$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[].name')"
+          package_args=()
+          while IFS= read -r package; do
+            package_args+=(--package "$package")
+          done <<< "$packages"
+          cargo clean --locked --offline "${package_args[@]}"
+
+      - name: Save dependency compilation cache on main
+        if: steps.prepare-dependency-cache.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.DEPENDENCY_CACHE_PATHS }}
+          key: ${{ steps.dependency-cache.outputs.cache-primary-key }}
+
       - name: Save Cargo downloads on main
         if: >-
-          !inputs.cold-start && github.event_name == 'push' && github.ref == 'refs/heads/main'
+          !inputs.cold-start && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
           && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -100,7 +148,8 @@ jobs:
 
       - name: Save verified project tools on main
         if: >-
-          !inputs.cold-start && github.event_name == 'push' && github.ref == 'refs/heads/main'
+          !inputs.cold-start && !inputs.tests-only && github.event_name != 'pull_request'
+          && github.ref == 'refs/heads/main'
           && steps.tool-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
