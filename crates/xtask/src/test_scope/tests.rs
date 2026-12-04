@@ -135,7 +135,7 @@ fn document_paths_leave_the_plan_for_other_paths_unchanged() {
 }
 
 #[test]
-fn crate_isolation_and_diagnostics_flags_follow_workspace_graph() {
+fn core_crate_change_triggers_full_downstream_and_diagnostics() {
     let root = Path::new("/repo");
     let packages = sample_packages(root);
 
@@ -170,6 +170,12 @@ fn crate_isolation_and_diagnostics_flags_follow_workspace_graph() {
     assert!(core.needs_desktop_prereqs);
     assert!(core.miri && core.sanitize_asan);
     assert!(!core.luau_lint && !core.luau_format && !core.scenarios && !core.negative_luau);
+}
+
+#[test]
+fn luau_crate_change_propagates_to_bevy_and_xtask() {
+    let root = Path::new("/repo");
+    let packages = sample_packages(root);
 
     let luau = make_plan_with_packages(
         &["crates/historia-luau/src/locale.rs".to_owned()],
@@ -187,6 +193,12 @@ fn crate_isolation_and_diagnostics_flags_follow_workspace_graph() {
     );
     assert!(luau.needs_desktop_prereqs);
     assert!(!luau.miri && luau.sanitize_asan);
+}
+
+#[test]
+fn bevy_crate_change_stays_isolated_with_desktop_prereqs() {
+    let root = Path::new("/repo");
+    let packages = sample_packages(root);
 
     let bevy = make_plan_with_packages(
         &["crates/historia-bevy/src/ui.rs".to_owned()],
@@ -201,6 +213,12 @@ fn crate_isolation_and_diagnostics_flags_follow_workspace_graph() {
     assert!(bevy.packages_l2.is_empty());
     assert!(bevy.needs_desktop_prereqs);
     assert!(!bevy.miri && !bevy.sanitize_asan && !bevy.runner_tests);
+}
+
+#[test]
+fn xtask_main_change_enables_all_runner_checks_without_desktop_prereqs() {
+    let root = Path::new("/repo");
+    let packages = sample_packages(root);
 
     let xtask = make_plan_with_packages(&["crates/xtask/src/main.rs".to_owned()], root, &packages);
     assert!(!xtask.full && !xtask.full_tests);
@@ -218,6 +236,12 @@ fn crate_isolation_and_diagnostics_flags_follow_workspace_graph() {
     );
     assert!(!xtask.needs_desktop_prereqs);
     assert!(xtask.miri && xtask.sanitize_asan);
+}
+
+#[test]
+fn xtask_test_scope_change_only_enables_runner_tests() {
+    let root = Path::new("/repo");
+    let packages = sample_packages(root);
 
     let xtask_scope = make_plan_with_packages(
         &["crates/xtask/src/test_scope.rs".to_owned()],
@@ -280,7 +304,7 @@ fn xtask_submodules_enable_their_owned_check_domains() {
 }
 
 #[test]
-fn luau_scenarios_definitions_and_fixtures_route_precisely() {
+fn scenario_luau_and_manifest_files_route_to_runtime_and_scenario_checks() {
     let root = Path::new("/repo");
     let packages = sample_packages(root);
 
@@ -311,6 +335,12 @@ fn luau_scenarios_definitions_and_fixtures_route_precisely() {
     assert!(scenario_toml.scenarios && !scenario_toml.luau_lint);
     assert!(!scenario_toml.luau_format && !scenario_toml.format);
     assert!(!scenario_toml.miri && scenario_toml.sanitize_asan);
+}
+
+#[test]
+fn luau_crate_type_definitions_and_templates_route_without_rust_lint() {
+    let root = Path::new("/repo");
+    let packages = sample_packages(root);
 
     let decl = make_plan_with_packages(
         &["crates/historia-luau/types/historia.d.luau".to_owned()],
@@ -336,6 +366,12 @@ fn luau_scenarios_definitions_and_fixtures_route_precisely() {
         template.packages_l1,
         BTreeSet::from(["historia-luau".to_owned()])
     );
+}
+
+#[test]
+fn negative_luau_fixtures_route_by_toolchain_and_package_scope() {
+    let root = Path::new("/repo");
+    let packages = sample_packages(root);
 
     let neg_toolchain = make_plan_with_packages(
         &["tests/luau/fixtures/negative/toolchain/type-mismatch.luau".to_owned()],
@@ -356,6 +392,12 @@ fn luau_scenarios_definitions_and_fixtures_route_precisely() {
         neg_pkg.packages_l1,
         BTreeSet::from(["historia-luau".to_owned()])
     );
+}
+
+#[test]
+fn positive_luau_package_and_script_api_fixtures_route_to_historia_luau() {
+    let root = Path::new("/repo");
+    let packages = sample_packages(root);
 
     let pos_pkg = make_plan_with_packages(
         &["tests/luau/fixtures/positive/packages/rollback/main.luau".to_owned()],
@@ -387,6 +429,12 @@ fn luau_scenarios_definitions_and_fixtures_route_precisely() {
         script_api.packages_l1,
         BTreeSet::from(["historia-luau".to_owned()])
     );
+}
+
+#[test]
+fn luau_toolchain_definitions_and_fixtures_trigger_full_luau_lint_without_rust() {
+    let root = Path::new("/repo");
+    let packages = sample_packages(root);
 
     let decl_def = make_plan_with_packages(
         &["tests/luau/definitions/toolchain.d.luau".to_owned()],
@@ -411,7 +459,7 @@ fn luau_scenarios_definitions_and_fixtures_route_precisely() {
 }
 
 #[test]
-fn infra_configs_assets_hooks_and_unknown_paths_behave_accurately() {
+fn dependency_policy_and_ci_workflow_files_route_without_rust_builds() {
     let root = Path::new("/repo");
     let packages = sample_packages(root);
 
@@ -434,6 +482,12 @@ fn infra_configs_assets_hooks_and_unknown_paths_behave_accurately() {
         assert!(plan.runner_tests, "{path}");
         assert!(!plan.rust && !plan.code && !plan.full, "{path}");
     }
+}
+
+#[test]
+fn github_actions_for_desktop_and_toolchain_route_to_owned_packages() {
+    let root = Path::new("/repo");
+    let packages = sample_packages(root);
 
     let desktop_action = make_plan_with_packages(
         &[".github/actions/linux-desktop-prereqs/action.yml".to_owned()],
@@ -468,6 +522,12 @@ fn infra_configs_assets_hooks_and_unknown_paths_behave_accurately() {
         toolchain_action.rust_lint_packages,
         BTreeSet::from(["xtask".to_owned()])
     );
+}
+
+#[test]
+fn hooks_assets_and_vscode_settings_route_to_their_target_checks() {
+    let root = Path::new("/repo");
+    let packages = sample_packages(root);
 
     let hooks = make_plan_with_packages(&[".githooks/hooks.rs".to_owned()], root, &packages);
     assert!(hooks.rust && hooks.hooks);
@@ -495,6 +555,12 @@ fn infra_configs_assets_hooks_and_unknown_paths_behave_accurately() {
     let vscode = make_plan_with_packages(&[".vscode/settings.json".to_owned()], root, &packages);
     assert!(vscode.luau_lint && vscode.luau_lint_all && vscode.code);
     assert!(!vscode.rust && !vscode.format);
+}
+
+#[test]
+fn crate_manifests_and_registered_integration_tests_route_to_owning_package() {
+    let root = Path::new("/repo");
+    let packages = sample_packages(root);
 
     let manifest = make_plan_with_packages(
         &["crates/historia-core/Cargo.toml".to_owned()],
@@ -517,6 +583,12 @@ fn infra_configs_assets_hooks_and_unknown_paths_behave_accurately() {
         integration.packages_l1,
         BTreeSet::from(["historia-luau".to_owned()])
     );
+}
+
+#[test]
+fn root_configs_and_unregistered_paths_fall_back_to_full_scope() {
+    let root = Path::new("/repo");
+    let packages = sample_packages(root);
 
     for fallback in [
         "Cargo.toml",
@@ -601,22 +673,42 @@ fn empty_ci_output_sets_full_scope_and_all_fields() -> Result {
 }
 
 #[test]
-fn cli_argument_parsers_and_scope_selection_handle_valid_and_invalid_inputs() -> Result {
+fn parse_plan_args_accepts_ci_and_base_flags_and_rejects_invalid_combinations() -> Result {
     assert_eq!(parse_plan_args(&[])?, (false, "origin/main"));
     assert_eq!(parse_plan_args(&["--ci"])?, (true, "origin/main"));
     assert_eq!(parse_plan_args(&["--base", "main"])?, (false, "main"));
-    assert!(parse_plan_args(&["--base"]).is_err());
-    assert!(parse_plan_args(&["--ci", "--base", "main"]).is_err());
-    assert!(parse_plan_args(&["--unknown"]).is_err());
+    assert!(
+        parse_plan_args(&["--base"]).is_err(),
+        "缺少 --base 参数应报错"
+    );
+    assert!(
+        parse_plan_args(&["--ci", "--base", "main"]).is_err(),
+        "--ci 与 --base 混用应报错"
+    );
+    assert!(parse_plan_args(&["--unknown"]).is_err(), "未知参数应报错");
+    Ok(())
+}
 
+#[test]
+fn parse_scope_args_parses_level_and_base_flags_and_rejects_invalid_inputs() -> Result {
     assert_eq!(parse_scope_args(&[])?, ("all", "origin/main"));
     assert_eq!(parse_scope_args(&["l1"])?, ("l1", "origin/main"));
     assert_eq!(parse_scope_args(&["--base", "HEAD~1"])?, ("all", "HEAD~1"));
     assert_eq!(parse_scope_args(&["l2", "--base", "main"])?, ("l2", "main"));
-    assert!(parse_scope_args(&["--base"]).is_err());
-    assert!(parse_scope_args(&["l1", "l2"]).is_err());
-    assert!(parse_scope_args(&["other"]).is_err());
+    assert!(
+        parse_scope_args(&["--base"]).is_err(),
+        "缺少 --base 参数应报错"
+    );
+    assert!(
+        parse_scope_args(&["l1", "l2"]).is_err(),
+        "重复范围参数应报错"
+    );
+    assert!(parse_scope_args(&["other"]).is_err(), "非法范围名应报错");
+    Ok(())
+}
 
+#[test]
+fn parse_base_args_parses_optional_base_ref_and_rejects_invalid_inputs() -> Result {
     assert_eq!(
         parse_base_args(&[], "cargo verify-changed [--base <ref>]")?,
         "origin/main"
@@ -625,26 +717,50 @@ fn cli_argument_parsers_and_scope_selection_handle_valid_and_invalid_inputs() ->
         parse_base_args(&["--base", "main"], "cargo verify-changed [--base <ref>]")?,
         "main"
     );
-    assert!(parse_base_args(&["--base"], "cargo verify-changed [--base <ref>]").is_err());
-    assert!(parse_base_args(&["extra"], "cargo verify-changed [--base <ref>]").is_err());
+    assert!(
+        parse_base_args(&["--base"], "cargo verify-changed [--base <ref>]").is_err(),
+        "缺少 --base 参数应报错"
+    );
+    assert!(
+        parse_base_args(&["extra"], "cargo verify-changed [--base <ref>]").is_err(),
+        "多余参数应报错"
+    );
+    Ok(())
+}
 
+#[test]
+fn env_parsers_validate_changed_paths_json_and_truthy_flags() -> Result {
     assert_eq!(
         parse_changed_paths_env(r#"["crates/historia-core/src/model.rs"]"#)?,
         vec!["crates/historia-core/src/model.rs"]
     );
-    assert!(parse_changed_paths_env("not-json").is_err());
-    assert!(parse_changed_paths_env("").is_err());
-    assert!(parse_changed_paths_env(r#"["a",""]"#).is_err());
+    assert!(
+        parse_changed_paths_env("not-json").is_err(),
+        "非法 JSON 应报错"
+    );
+    assert!(parse_changed_paths_env("").is_err(), "空字符串应报错");
+    assert!(
+        parse_changed_paths_env(r#"["a",""]"#).is_err(),
+        "含空路径元素应报错"
+    );
     assert!(is_truthy_flag("true") && is_truthy_flag(" TRUE "));
     assert!(!is_truthy_flag("false") && !is_truthy_flag("1"));
+    Ok(())
+}
 
+#[test]
+fn selected_packages_and_forced_plan_output_respect_scope_levels() -> Result {
     let full = Plan {
         packages_l2: BTreeSet::from(["historia-core".to_owned(), "xtask".to_owned()]),
         full: true,
         ..Plan::default()
     };
     for scope in ["l1", "l2", "all"] {
-        assert_eq!(selected_packages(scope, &full)?, full.packages());
+        assert_eq!(
+            selected_packages(scope, &full)?,
+            full.packages(),
+            "全量模式下 {scope} 应返回全部包"
+        );
     }
 
     let partial = Plan {
@@ -668,7 +784,10 @@ fn cli_argument_parsers_and_scope_selection_handle_valid_and_invalid_inputs() ->
             "xtask".to_owned()
         ])
     );
-    assert!(selected_packages("invalid", &partial).is_err());
+    assert!(
+        selected_packages("invalid", &partial).is_err(),
+        "非法范围名应报错"
+    );
 
     let mut forced = Vec::new();
     write_plan_output_with_force(&full, &["unknown/file".to_owned()], true, true, &mut forced)?;
@@ -679,17 +798,20 @@ fn cli_argument_parsers_and_scope_selection_handle_valid_and_invalid_inputs() ->
 }
 
 #[cfg(not(miri))]
-#[test]
-fn changed_format_and_lint_plans_filter_deleted_files_and_negative_fixtures() -> Result {
-    let changed_format_plan = |paths: &[String], project: &Project| -> Result<FormatPlan> {
-        let plan = make_plan(paths, project)?;
-        Ok(format_plan_from(&plan, paths, project.root()))
-    };
-    let changed_lint_plan = |paths: &[String], project: &Project| -> Result<ChangedLintPlan> {
-        let plan = make_plan(paths, project)?;
-        Ok(lint_plan_from(&plan, paths, project.root()))
-    };
+fn changed_format_plan(paths: &[String], project: &Project) -> Result<FormatPlan> {
+    let plan = make_plan(paths, project)?;
+    Ok(format_plan_from(&plan, paths, project.root()))
+}
 
+#[cfg(not(miri))]
+fn changed_lint_plan(paths: &[String], project: &Project) -> Result<ChangedLintPlan> {
+    let plan = make_plan(paths, project)?;
+    Ok(lint_plan_from(&plan, paths, project.root()))
+}
+
+#[cfg(not(miri))]
+#[test]
+fn changed_format_plan_filters_deleted_and_negative_luau_and_tracks_xtask_checks() -> Result {
     let project = Project::load()?;
     let root = project.root();
 
@@ -716,6 +838,25 @@ fn changed_format_and_lint_plans_filter_deleted_files_and_negative_fixtures() ->
     assert!(neg_only_fmt.luau_files.is_empty());
     assert!(!neg_only_fmt.luau_all && !neg_only_fmt.full);
 
+    let checks_fmt = changed_format_plan(&["crates/xtask/src/checks.rs".to_owned()], &project)?;
+    assert!(checks_fmt.luau_all);
+    assert_eq!(
+        checks_fmt.rust_packages,
+        BTreeSet::from(["xtask".to_owned()])
+    );
+    assert!(root.join(real_luau).is_file());
+    Ok(())
+}
+
+#[cfg(not(miri))]
+#[test]
+fn changed_lint_plan_filters_deleted_and_negative_luau_and_expands_declarations() -> Result {
+    let project = Project::load()?;
+
+    let real_luau = "scenarios/tea-at-the-ferry/main.luau".to_owned();
+    let deleted_luau = "scenarios/tea-at-the-ferry/deleted.luau".to_owned();
+    let neg_luau = "tests/luau/fixtures/negative/toolchain/formatting.luau".to_owned();
+
     let lint_plan = changed_lint_plan(
         &[real_luau.clone(), deleted_luau, neg_luau.clone()],
         &project,
@@ -738,13 +879,13 @@ fn changed_format_and_lint_plans_filter_deleted_files_and_negative_fixtures() ->
     )?;
     assert!(decl_lint.luau && decl_lint.luau_all && decl_lint.scenarios && decl_lint.negative_luau);
     assert!(decl_lint.luau_files.is_empty());
+    Ok(())
+}
 
-    let checks_fmt = changed_format_plan(&["crates/xtask/src/checks.rs".to_owned()], &project)?;
-    assert!(checks_fmt.luau_all);
-    assert_eq!(
-        checks_fmt.rust_packages,
-        BTreeSet::from(["xtask".to_owned()])
-    );
+#[cfg(not(miri))]
+#[test]
+fn workspace_metadata_plan_matches_core_reverse_dependency_closure() -> Result {
+    let project = Project::load()?;
 
     // 真实 workspace cargo metadata 验证：确保与样板一致。
     let core_plan = make_plan(&["crates/historia-core/src/model.rs".to_owned()], &project)?;
@@ -758,13 +899,28 @@ fn changed_format_and_lint_plans_filter_deleted_files_and_negative_fixtures() ->
         ])
     );
     assert!(core_plan.full_tests && !core_plan.full);
+    Ok(())
+}
+
+#[cfg(not(miri))]
+#[test]
+fn run_rust_packages_validates_json_package_list_arguments() -> Result {
+    let project = Project::load()?;
 
     assert!(run_rust_packages(&project, &["[]"]).is_ok());
-    assert!(run_rust_packages(&project, &[]).is_err());
-    assert!(run_rust_packages(&project, &["[]", "extra"]).is_err());
-    assert!(run_rust_packages(&project, &["not-json"]).is_err());
-    assert!(run_rust_packages(&project, &[r#"["historia-core",""]"#]).is_err());
-    assert!(root.join(real_luau).is_file());
+    assert!(run_rust_packages(&project, &[]).is_err(), "缺少参数应报错");
+    assert!(
+        run_rust_packages(&project, &["[]", "extra"]).is_err(),
+        "多余参数应报错"
+    );
+    assert!(
+        run_rust_packages(&project, &["not-json"]).is_err(),
+        "非法 JSON 应报错"
+    );
+    assert!(
+        run_rust_packages(&project, &[r#"["historia-core",""]"#]).is_err(),
+        "含空包名应报错"
+    );
     Ok(())
 }
 

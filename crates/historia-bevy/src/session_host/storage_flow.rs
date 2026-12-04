@@ -1,6 +1,7 @@
 //! 后台读写槽位，只有精确匹配的剧本通过校验后才发布恢复后的会话。
 
-use super::{Active, Host, Loaded, Page};
+use super::{Active, Host, Loaded};
+use crate::navigation::Page;
 use crate::scenario_source::LocalScenarios;
 use crate::storage::{
     LoadedSave, SaveIdentity, SaveRequest, SaveSummary, SessionId, Slot, Storage,

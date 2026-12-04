@@ -78,50 +78,64 @@ impl SourceWatch {
 
     // 只有当前请求的稳定结果可结束显式检查或解除发布与试玩等待。
     pub(super) fn poll(&mut self) -> bool {
-        if let Some(receiver) = &mut self.pending {
-            let received = match receiver.get_mut() {
-                Ok(receiver) => receiver.try_recv(),
-                Err(_) => Err(TryRecvError::Disconnected),
-            };
-            if matches!(received, Err(TryRecvError::Empty)) {
-                return false;
-            }
-            self.pending = None;
-            if !self.requested {
-                self.check_after = Instant::now() + POLL_INTERVAL;
-                match received {
-                    Ok(SourceCheck::Unchanged) => return false,
-                    Ok(SourceCheck::ChangedDuringCheck) => {
-                        self.requested = true;
-                        self.status = SourceStatus::Checking;
-                        return false;
-                    }
-                    Ok(SourceCheck::Complete {
-                        fingerprint,
-                        result,
-                    }) => {
-                        self.fingerprint = Some(fingerprint);
-                        match result {
-                            Ok(verified) => {
-                                self.opened.get_or_insert_with(|| verified.draft().clone());
-                                self.verified = Some(verified);
-                                self.status = SourceStatus::Valid;
-                            }
-                            Err(error) => self.status = SourceStatus::Invalid(error),
-                        }
-                    }
-                    Err(_) => {
-                        self.fingerprint = None;
-                        self.status = SourceStatus::Invalid("后台校验任务意外退出".to_owned());
-                    }
-                }
-                return true;
-            }
+        if let Some(changed) = self.poll_pending() {
+            return changed;
         }
-
         if Instant::now() < self.check_after || (!self.requested && !self.watches_files()) {
             return false;
         }
+        self.spawn_check()
+    }
+
+    fn poll_pending(&mut self) -> Option<bool> {
+        let receiver = self.pending.as_mut()?;
+        let received = match receiver.get_mut() {
+            Ok(receiver) => receiver.try_recv(),
+            Err(_) => Err(TryRecvError::Disconnected),
+        };
+        if matches!(received, Err(TryRecvError::Empty)) {
+            return Some(false);
+        }
+        self.pending = None;
+        if self.requested {
+            return None;
+        }
+        Some(self.handle_check_result(received))
+    }
+
+    fn handle_check_result(&mut self, received: Result<SourceCheck, TryRecvError>) -> bool {
+        self.check_after = Instant::now() + POLL_INTERVAL;
+        match received {
+            Ok(SourceCheck::Unchanged) => false,
+            Ok(SourceCheck::ChangedDuringCheck) => {
+                self.requested = true;
+                self.status = SourceStatus::Checking;
+                false
+            }
+            Ok(SourceCheck::Complete {
+                fingerprint,
+                result,
+            }) => {
+                self.fingerprint = Some(fingerprint);
+                match result {
+                    Ok(verified) => {
+                        self.opened.get_or_insert_with(|| verified.draft().clone());
+                        self.verified = Some(verified);
+                        self.status = SourceStatus::Valid;
+                    }
+                    Err(error) => self.status = SourceStatus::Invalid(error),
+                }
+                true
+            }
+            Err(_) => {
+                self.fingerprint = None;
+                self.status = SourceStatus::Invalid("后台校验任务意外退出".to_owned());
+                true
+            }
+        }
+    }
+
+    fn spawn_check(&mut self) -> bool {
         let force = std::mem::take(&mut self.requested);
         let path = self.path.clone();
         let previous = self.fingerprint.clone();

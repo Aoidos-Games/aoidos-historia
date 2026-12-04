@@ -2,6 +2,7 @@
 
 mod locale;
 mod package;
+mod scene;
 mod script;
 mod verification;
 pub mod workshop;

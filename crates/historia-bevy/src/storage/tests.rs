@@ -1,9 +1,7 @@
 #![allow(clippy::expect_used)]
 
 use std::convert::Infallible;
-use std::env;
 use std::sync::Barrier;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 use historia_core::{
@@ -11,33 +9,21 @@ use historia_core::{
     Session, TriggerRules, World,
 };
 
+use crate::test_support::Scratch;
+
 use super::*;
 
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new() -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        loop {
-            let nonce = NEXT.fetch_add(1, Ordering::Relaxed);
-            let path =
-                env::temp_dir().join(format!("historia saves {} {nonce}", std::process::id()));
-            match fs::create_dir(&path) {
-                Ok(()) => return Self(path),
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(error) => panic!("cannot create test directory: {error}"),
-            }
-        }
-    }
-
-    fn storage(&self) -> Storage {
-        Storage::new(self.0.join("我的存档"))
-    }
+fn new_scratch() -> Scratch {
+    Scratch::new("historia-saves").expect("create test directory")
 }
 
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+trait StorageExt {
+    fn storage(&self) -> Storage;
+}
+
+impl StorageExt for Scratch {
+    fn storage(&self) -> Storage {
+        Storage::new(self.path().join("我的存档"))
     }
 }
 
@@ -169,7 +155,7 @@ fn edit_sql(storage: &Storage, sql: &str) {
 
 #[test]
 fn saves_pending_choice_and_resumes_the_same_path() {
-    let scratch = Scratch::new();
+    let scratch = new_scratch();
     let storage = scratch.storage();
     for slot in Slot::ALL {
         assert_eq!(storage.summary(slot).expect("read empty slot"), None);
@@ -207,7 +193,7 @@ fn saves_pending_choice_and_resumes_the_same_path() {
 
 #[test]
 fn rolls_back_all_tables_after_timeline_write_failure_and_allows_retry() {
-    let scratch = Scratch::new();
+    let scratch = new_scratch();
     let storage = scratch.storage();
     let mut session = awaiting_choice();
     let original_checkpoint = session.checkpoint();
@@ -247,7 +233,7 @@ fn rolls_back_all_tables_after_timeline_write_failure_and_allows_retry() {
 
 #[test]
 fn only_one_writer_can_commit_the_same_slot_revision() {
-    let scratch = Scratch::new();
+    let scratch = new_scratch();
     let storage = scratch.storage();
     let checkpoint = awaiting_choice().checkpoint();
     let initial = storage
@@ -279,7 +265,7 @@ fn only_one_writer_can_commit_the_same_slot_revision() {
 
 #[test]
 fn round_trips_and_clears_package_source_hint() {
-    let scratch = Scratch::new();
+    let scratch = new_scratch();
     let storage = scratch.storage();
     let checkpoint = awaiting_choice().checkpoint();
     let source = scratch.0.join("外部剧本 package");
@@ -302,7 +288,7 @@ fn omits_non_utf8_package_source_hint() {
     use std::ffi::OsString;
     use std::os::unix::ffi::OsStringExt;
 
-    let scratch = Scratch::new();
+    let scratch = new_scratch();
     let storage = scratch.storage();
     let mut pending = request(awaiting_choice().checkpoint());
     pending.source_hint = Some(scratch.0.join(OsString::from_vec(vec![0xff])));
@@ -315,7 +301,7 @@ fn omits_non_utf8_package_source_hint() {
 
 #[test]
 fn round_trips_save_time_at_sqlite_integer_limit() {
-    let scratch = Scratch::new();
+    let scratch = new_scratch();
     let storage = scratch.storage();
     fs::create_dir_all(&storage.directory).expect("create save directory");
     let path = storage.slot_path(Slot::One);
@@ -352,7 +338,7 @@ fn round_trips_save_time_at_sqlite_integer_limit() {
 
 #[test]
 fn retries_initial_save_after_database_initialization_rolls_back() {
-    let scratch = Scratch::new();
+    let scratch = new_scratch();
     let storage = scratch.storage();
     let checkpoint = awaiting_choice().checkpoint();
     let mut invalid = request(checkpoint.clone());
@@ -370,7 +356,7 @@ fn retries_initial_save_after_database_initialization_rolls_back() {
 
 #[test]
 fn replaces_tail_when_overwriting_from_an_earlier_branch() {
-    let scratch = Scratch::new();
+    let scratch = new_scratch();
     let storage = scratch.storage();
     let mut session = awaiting_choice();
     let mut branch = session.checkpoint();
@@ -396,7 +382,7 @@ fn replaces_tail_when_overwriting_from_an_earlier_branch() {
 
 #[test]
 fn accepts_checkpoint_payload_before_random_state_and_preserves_current_rng() {
-    let scratch = Scratch::new();
+    let scratch = new_scratch();
     let storage = scratch.storage();
     let checkpoint = awaiting_choice().checkpoint();
     let mut with_rng = checkpoint.clone();
@@ -427,7 +413,7 @@ fn accepts_checkpoint_payload_before_random_state_and_preserves_current_rng() {
 
 #[test]
 fn rejects_bad_and_unsupported_slot_files_without_rewriting_them() {
-    let scratch = Scratch::new();
+    let scratch = new_scratch();
     let storage = scratch.storage();
     fs::create_dir_all(&storage.directory).expect("create save directory");
     let path = storage.slot_path(Slot::One);

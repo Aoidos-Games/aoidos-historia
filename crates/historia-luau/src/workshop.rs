@@ -9,137 +9,21 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use historia_core::{Id, Minute};
-use serde::{Deserialize, Serialize};
 
 use crate::package::{self, PackageError, Scenario};
+use crate::scene::STAGING_DIR;
 use crate::{Script, ScriptError};
 
 mod source;
 
+pub use crate::scene::{Placement, Prefab, Scene};
 pub use source::{
     SourceCheck, SourceFingerprint, VerifiedSource, check_source, source_fingerprint,
 };
 
 /// 当前内置编辑模板的兼容标记。
 pub const EDITOR_SCHEMA: u32 = 1;
-pub(super) const STAGING_DIR: &str = ".workshop";
 const STAGE_MARKER: &str = ".aoidos-workshop-stage";
-const MAX_OBJECTS: usize = 48;
-const COLUMNS: u8 = 8;
-const ROWS: u8 = 6;
-
-/// 场景中可摆放的美术占位物件。
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "PascalCase")]
-pub enum Prefab {
-    Building,
-    Tree,
-    Wall,
-    Boat,
-}
-
-/// 一个占用网格单元的场景物件。
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Placement {
-    pub kind: Prefab,
-    pub x: u8,
-    pub y: u8,
-}
-
-/// 使用 8×6 网格描述的可编辑场景。
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Scene {
-    #[serde(default)]
-    pub objects: Vec<Placement>,
-}
-
-impl Scene {
-    /// 返回渡口模板场景。
-    pub fn ferry() -> Self {
-        Self {
-            objects: vec![
-                Placement {
-                    kind: Prefab::Building,
-                    x: 3,
-                    y: 2,
-                },
-                Placement {
-                    kind: Prefab::Boat,
-                    x: 6,
-                    y: 4,
-                },
-                Placement {
-                    kind: Prefab::Tree,
-                    x: 1,
-                    y: 1,
-                },
-                Placement {
-                    kind: Prefab::Tree,
-                    x: 6,
-                    y: 1,
-                },
-            ],
-        }
-    }
-
-    /// 返回村落模板场景。
-    pub fn village() -> Self {
-        Self {
-            objects: vec![
-                Placement {
-                    kind: Prefab::Building,
-                    x: 2,
-                    y: 2,
-                },
-                Placement {
-                    kind: Prefab::Building,
-                    x: 5,
-                    y: 2,
-                },
-                Placement {
-                    kind: Prefab::Wall,
-                    x: 3,
-                    y: 4,
-                },
-                Placement {
-                    kind: Prefab::Tree,
-                    x: 0,
-                    y: 1,
-                },
-                Placement {
-                    kind: Prefab::Tree,
-                    x: 7,
-                    y: 1,
-                },
-            ],
-        }
-    }
-
-    /// 检查边界、占位数量与网格单元唯一性。
-    pub fn validate(&self) -> Result<(), String> {
-        if self.objects.len() > MAX_OBJECTS {
-            return Err(format!("场景物件最多为 {MAX_OBJECTS} 个"));
-        }
-        let mut cells = BTreeSet::new();
-        for placement in &self.objects {
-            if placement.x >= COLUMNS || placement.y >= ROWS {
-                return Err(format!(
-                    "场景位置 ({}, {}) 超出 8×6 网格",
-                    placement.x, placement.y
-                ));
-            }
-            if !cells.insert((placement.x, placement.y)) {
-                return Err(format!(
-                    "场景位置 ({}, {}) 被重复占用",
-                    placement.x, placement.y
-                ));
-            }
-        }
-        Ok(())
-    }
-}
 
 /// 可通过工作坊编辑的双选项故事草稿。
 #[derive(Clone, Debug)]
@@ -382,36 +266,6 @@ fn conflicting_package(
             }) if occupied_id.as_str() == id && occupied_version == version => Some(path),
             _ => None,
         }))
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SceneFile {
-    #[serde(default)]
-    objects: Vec<Placement>,
-}
-
-pub(super) fn load_scene(files: &mut package::PackageFiles<'_>) -> Result<Scene, PackageError> {
-    let root = files.root;
-    let path = root.join("scene.toml");
-    match fs::symlink_metadata(&path) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Scene::default()),
-        Err(error) => {
-            return Err(PackageError::Io {
-                path,
-                source: error,
-            });
-        }
-        Ok(_) => {}
-    }
-    let data: SceneFile = files.toml(Path::new("scene.toml"))?;
-    let scene = Scene {
-        objects: data.objects,
-    };
-    scene
-        .validate()
-        .map_err(|detail| package::invalid(&root.join("scene.toml"), detail))?;
-    Ok(scene)
 }
 
 fn ensure_template(scenario: &Scenario) -> Result<(), WorkshopError> {
