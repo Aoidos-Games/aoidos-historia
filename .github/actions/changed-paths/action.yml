@@ -1,0 +1,18 @@
+name: Classify changed paths
+description: Conservatively classify pull request paths for CI checks
+outputs:
+  run_quality:
+    description: Whether quality checks must run
+    value: ${{ steps.classify.outputs.run_quality }}
+  run_audit:
+    description: Whether the dependency audit must run
+    value: ${{ steps.classify.outputs.run_audit }}
+runs:
+  using: composite
+  steps:
+    - id: classify
+      shell: bash
+      env:
+        PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        MERGE_SHA: ${{ github.sha }}
+      run: bash "$GITHUB_ACTION_PATH/classify.sh"

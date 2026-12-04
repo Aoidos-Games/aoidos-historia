@@ -2,6 +2,7 @@ name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened]
   push:
     branches: [main]
 
@@ -28,41 +29,7 @@ jobs:
 
       - name: Check changed paths
         id: changes
-        shell: bash
-        env:
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          MERGE_SHA: ${{ github.sha }}
-        run: |
-          # 默认全量；只有取得非空且完整的文档路径清单才允许跳过质量检查。
-          printf 'run_quality=true\nrun_audit=true\n' >> "$GITHUB_OUTPUT"
-          if [[ ! "$PR_BASE_SHA" =~ ^[0-9a-f]{40}$ || ! "$MERGE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            exit 0
-          fi
-          if ! merge_parent="$(git rev-parse --verify "${MERGE_SHA}^1")"; then
-            exit 0
-          fi
-          if [[ "$merge_parent" != "$PR_BASE_SHA" ]]; then
-            exit 0
-          fi
-
-          if git diff --quiet --no-ext-diff --no-renames "$PR_BASE_SHA" "$MERGE_SHA" --; then
-            exit 0
-          else
-            diff_status=$?
-            if [[ "$diff_status" -ne 1 ]]; then
-              exit 0
-            fi
-          fi
-
-          if git diff --quiet --no-ext-diff --no-renames "$PR_BASE_SHA" "$MERGE_SHA" -- . ':(top,exclude,glob)ai-docs/**/*.md'; then
-            echo 'run_quality=false' >> "$GITHUB_OUTPUT"
-          fi
-          if git diff --quiet --no-ext-diff --no-renames "$PR_BASE_SHA" "$MERGE_SHA" -- \
-            ':(top,glob)**/Cargo.toml' Cargo.lock deny.toml rust-toolchain.toml .cargo/config.toml \
-            .github/workflows/ci.yml .github/workflows/dependency-audit.yml \
-            ':(top,glob)crates/xtask/src/**'; then
-            echo 'run_audit=false' >> "$GITHUB_OUTPUT"
-          fi
+        uses: ./.github/actions/changed-paths
 
   quality:
     needs: classify

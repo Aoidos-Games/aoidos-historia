@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_HOME: ${{ github.workspace }}/.toolchain/cargo
+  RUSTUP_HOME: ${{ github.workspace }}/.toolchain/rustup
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
@@ -39,25 +43,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      CARGO_HOME: ${{ github.workspace }}/.toolchain/cargo
-      RUSTUP_HOME: ${{ github.workspace }}/.toolchain/rustup
       WGPU_BACKEND: vulkan
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Restore shared Cargo downloads
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            .toolchain/cargo/registry/index
-            .toolchain/cargo/registry/cache
-          key: cargo-downloads-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: cargo-downloads-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
-
-      - name: Install pinned Rust
-        run: rustup toolchain install --no-self-update
+      - uses: ./.github/actions/project-toolchain
 
       - name: Provide X11, Fontconfig and software Vulkan
         run: |
@@ -109,9 +101,6 @@ jobs:
             command: luau-coverage
             report: luau-coverage
             tool-path: .toolchain/tools/luau/[0-9]*
-    env:
-      CARGO_HOME: ${{ github.workspace }}/.toolchain/cargo
-      RUSTUP_HOME: ${{ github.workspace }}/.toolchain/rustup
     defaults:
       run:
         shell: bash
@@ -120,16 +109,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Restore shared Cargo downloads
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          # 此步骤只恢复 quality.yml 在 main 发布的下载缓存。
-          path: |
-            .toolchain/cargo/registry/index
-            .toolchain/cargo/registry/cache
-          key: cargo-downloads-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            cargo-downloads-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
+      - uses: ./.github/actions/project-toolchain
 
       - name: Restore verified coverage tool
         id: coverage-cache
@@ -138,11 +118,6 @@ jobs:
         with:
           path: ${{ matrix.tool-path }}
           key: ${{ matrix.report }}-tool-v1-ubuntu-24.04-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'crates/xtask/src/tools/lock.rs') }}
-
-      - name: Install pinned Rust and record the host triple
-        run: |
-          rustup toolchain install --no-self-update
-          rustc --version --verbose
 
       - name: Provide Fontconfig development files
         if: matrix.command == 'coverage'

@@ -45,15 +45,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Restore Cargo downloads
-        id: cargo-cache
-        if: ${{ !inputs.cold-start }}
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore Cargo downloads and install pinned Rust
+        id: project-toolchain
+        uses: ./.github/actions/project-toolchain
         with:
-          path: ${{ env.CARGO_CACHE_PATHS }}
-          key: cargo-downloads-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            cargo-downloads-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
+          restore-downloads: ${{ !inputs.cold-start }}
 
       - name: Restore verified project tools
         id: tool-cache
@@ -62,12 +58,6 @@ jobs:
         with:
           path: ${{ env.TOOL_CACHE_PATHS }}
           key: project-tools-v1-${{ inputs.runner }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'crates/xtask/src/tools/lock.rs') }}
-
-      - name: Install pinned Rust
-        run: rustup toolchain install --no-self-update
-
-      - name: Record the Rust host triple
-        run: rustc --version --verbose
 
       - name: Restore dependency compilation cache
         id: dependency-cache
@@ -140,11 +130,12 @@ jobs:
       - name: Save Cargo downloads on main
         if: >-
           !inputs.cold-start && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-          && steps.cargo-cache.outputs.cache-hit != 'true'
+          && steps.project-toolchain.outputs.download-cache-hit != 'true'
+          && steps.project-toolchain.outputs.download-cache-primary-key != ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.CARGO_CACHE_PATHS }}
-          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+          key: ${{ steps.project-toolchain.outputs.download-cache-primary-key }}
 
       - name: Save verified project tools on main
         if: >-

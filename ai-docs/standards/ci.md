@@ -2,6 +2,8 @@
 
 CI 复用[Cargo 工具链](toolchain.md)，共享平台来源、工具版本、锁文件与 feature 选择。流程存在、实际运行通过和完成桌面冒烟分别记录。
 
+工作流定义触发条件和作业依赖。检出后，[路径分类 Action](../../.github/actions/changed-paths/action.yml)计算是否需要全量检查和依赖审计，[Rust 工具链 Action](../../.github/actions/project-toolchain/action.yml)负责恢复共享下载缓存、安装锁定 Rust 和记录宿主平台。缓存发布条件由调用作业控制。PR 由工作流入口统一触发，纯文档分流在工作流内部完成，以便每个 PR 都能得到合并门禁结果。
+
 | 触发 | 当前检查 | 后续扩展 |
 | --- | --- | --- |
 | PR、主分支 | Ubuntu x64 运行 `cargo bootstrap`、`cargo quality` 和 Git hooks 验证。PR 变更 Cargo 清单、锁文件或审计配置和入口时运行依赖审计。明确识别的纯文档 PR 走 `Merge gate`，每次主分支推送运行全量质量检查。 | 按 [Cargo 影响范围](toolchain.md#cargo-入口)缩短 PR 检查。 |

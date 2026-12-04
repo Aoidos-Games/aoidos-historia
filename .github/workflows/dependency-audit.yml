@@ -21,15 +21,17 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install pinned Rust
+        uses: ./.github/actions/project-toolchain
+        with:
+          restore-downloads: "false"
+
       - name: Restore verified audit tool
         id: tool-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.AUDIT_TOOL_PATH }}
           key: cargo-deny-v1-ubuntu-24.04-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'crates/xtask/src/tools/lock.rs') }}
-
-      - name: Install pinned Rust
-        run: rustup toolchain install --no-self-update
 
       - name: Check RustSec advisories, licenses and dependency policy
         run: cargo dependency-audit
