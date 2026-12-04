@@ -14,7 +14,7 @@
 | 层 | 首批模块与接口 | 验证边界 |
 | --- | --- | --- |
 | Core | `session` 执行意图，`schedule` 维护离散事件，规则接口接收领域事件并返回领域命令。`Session` 是运行时权威状态。 | 直接用 Rust 假规则驱动模拟，比较状态、事件顺序和时间线。 |
-| Scenario | `package` 把文件读入并校验成剧本定义，`script` 把 Luau 返回值解码成领域命令，`locale` 处理语言标签规范化与回退，`workshop` 维护工坊模板生成、场景布局与发布，`verification` 统计脚本覆盖率。文件路径、清单和脚本类型留在该层。 | 对同一测试包跑目录加载、校验和真实 Luau 回调，无窗口或数据库。 |
-| App | `ui` 提交意图并绘制视图，`session_host` 装配剧本与会话，`workshop` 提供模组编辑与试玩，`scenario_source` 解析本地目录，`desktop_smoke` 提供冒烟诊断，`storage` 读写版本化 DTO。Bevy `Entity` 和 `Handle` 属于界面。 | 宿主与工坊流程验证目录发现、发布和加载，端到端窗口用桌面冒烟验证，存档通过临时数据库验证保存与恢复。 |
+| Scenario | `package` 把文件读入并校验成剧本定义，`scene` 表达场景网格模型，`script` 把 Luau 返回值解码成领域命令，`locale` 处理语言标签规范化与回退，`workshop` 维护工坊模板生成、序列化、暂存发布与来源校验，`verification` 统计脚本覆盖率。文件路径、清单和脚本类型留在该层。 | 对同一测试包跑目录加载、校验和真实 Luau 回调，无窗口或数据库。 |
+| App | `ui` 提交意图并绘制视图，`scene_view` 与 `theme` 提供共享 UI 叶组件，`navigation` 与 `handoff` 负责纯导航与跨页面单向交接，`session_host` 装配剧本与会话，`workshop` 提供模组编辑与试玩，`scenario_source` 解析本地目录，`desktop_smoke` 提供冒烟诊断，`storage` 读写版本化 DTO。Bevy `Entity` 和 `Handle` 属于界面。 | 宿主与工坊流程验证目录发现、发布和加载，端到端窗口用桌面冒烟验证，存档通过临时数据库验证保存与恢复。 |
 
 应用间协调放在组合根。各 API 写清数据所有权、输入输出、错误与有效期。允许的直接依赖与 lint 规则见[分级依赖规范](../../standards/layering.md)。
