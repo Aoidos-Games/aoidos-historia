@@ -155,7 +155,7 @@ fn add_line(panel: &mut ChildSpawnerCommands, line: String, diagnostic: bool) {
             padding: UiRect::horizontal(Val::Px(8.0)),
             ..default()
         },
-        crate::ui::text_style(14.0),
+        crate::theme::text_style(14.0),
         TextColor(if diagnostic {
             Color::srgb(1.0, 0.60, 0.49)
         } else {

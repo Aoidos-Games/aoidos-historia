@@ -4,6 +4,8 @@ mod locale;
 mod package;
 mod scene;
 mod script;
+#[cfg(test)]
+mod test_support;
 mod verification;
 pub mod workshop;
 

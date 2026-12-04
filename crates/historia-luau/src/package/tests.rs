@@ -1,7 +1,5 @@
 #![allow(clippy::expect_used)]
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-
 use historia_core::{Fact, Minute};
 
 use super::*;
@@ -41,30 +39,10 @@ const DEFAULT_CATALOG: &str = r#"
 "option.leave" = "离开"
 "#;
 
-struct Scratch(PathBuf);
+use crate::test_support::Scratch;
 
-impl Scratch {
-    fn new() -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        loop {
-            let nonce = NEXT.fetch_add(1, Ordering::Relaxed);
-            let path = std::env::temp_dir().join(format!(
-                "historia package test {} {nonce}",
-                std::process::id()
-            ));
-            match fs::create_dir(&path) {
-                Ok(()) => return Self(path),
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(error) => panic!("cannot create test directory: {error}"),
-            }
-        }
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+fn new_scratch() -> Scratch {
+    Scratch::new("historia-package-test").expect("create test directory")
 }
 
 fn manifest(version: &str, entry: &str) -> String {
@@ -98,7 +76,7 @@ fn package(parent: &Path) -> PathBuf {
 
 #[test]
 fn loads_nested_entry_and_resolves_catalogs() {
-    let scratch = Scratch::new();
+    let scratch = new_scratch();
     let root = package(&scratch.0);
     let translation = r#"
 [messages]
@@ -142,7 +120,7 @@ fn normalizes_locale_aliases_for_manifest_catalogs_and_lookup() {
         assert_eq!(normalize_locale(input).as_deref(), Some(expected));
     }
 
-    let scratch = Scratch::new();
+    let scratch = new_scratch();
     let root = package(&scratch.0);
     let manifest = fs::read_to_string(root.join(MANIFEST)).expect("read manifest");
     fs::write(
@@ -200,7 +178,7 @@ fn normalizes_locale_aliases_for_manifest_catalogs_and_lookup() {
 
 #[test]
 fn locale_hierarchy_routes_chinese_regions_without_english_sibling_fallback() {
-    let scratch = Scratch::new();
+    let scratch = new_scratch();
     let root = package(&scratch.0);
     for (locale, title) in [
         ("zh.toml", "通用中文"),
@@ -280,7 +258,7 @@ fn locale_hierarchy_routes_chinese_regions_without_english_sibling_fallback() {
 
 #[test]
 fn falls_back_to_declared_package_locale_when_shared_english_key_is_missing() {
-    let scratch = Scratch::new();
+    let scratch = new_scratch();
     let root = package(&scratch.0);
     let loaded = load(&root).expect("load package without English catalog");
     let found = discover(&scratch.0).expect("discover package without English catalog");
@@ -294,7 +272,7 @@ fn falls_back_to_declared_package_locale_when_shared_english_key_is_missing() {
 
 #[test]
 fn rejects_locale_files_that_collide_after_normalization() {
-    let scratch = Scratch::new();
+    let scratch = new_scratch();
     let root = package(&scratch.0);
     fs::write(
         root.join("locales/en-US.toml"),
@@ -311,7 +289,7 @@ fn rejects_locale_files_that_collide_after_normalization() {
 
 #[test]
 fn discovery_reports_locale_collisions_and_malformed_files_without_title_keys() {
-    let scratch = Scratch::new();
+    let scratch = new_scratch();
     let root = package(&scratch.0);
     fs::write(
         root.join("locales/EN_us.toml"),
@@ -342,7 +320,7 @@ fn discovery_reports_locale_collisions_and_malformed_files_without_title_keys() 
 
 #[test]
 fn discovers_manifests_without_reading_package_content_and_isolates_errors() {
-    let scratch = Scratch::new();
+    let scratch = new_scratch();
     for (name, version) in [
         ("a-copy", "1.0.0"),
         ("b-version", "2.0.0"),
@@ -387,7 +365,7 @@ fn discovers_manifests_without_reading_package_content_and_isolates_errors() {
 
 #[test]
 fn rejects_invalid_manifest_and_non_utf8_entry() {
-    let scratch = Scratch::new();
+    let scratch = new_scratch();
     let root = package(&scratch.0);
     let manifest_path = root.join(MANIFEST);
     for (manifest, detail) in [
@@ -427,7 +405,7 @@ fn rejects_invalid_manifest_and_non_utf8_entry() {
 
 #[test]
 fn limits_file_size_before_utf8_validation() {
-    let scratch = Scratch::new();
+    let scratch = new_scratch();
     let root = package(&scratch.0);
     let entry = root.join("script files/main.luau");
     let mut bytes = vec![b' '; MAX_TEXT_BYTES];
@@ -445,7 +423,7 @@ fn limits_file_size_before_utf8_validation() {
 
 #[test]
 fn validates_toml_ids_and_domain_references() {
-    let scratch = Scratch::new();
+    let scratch = new_scratch();
     let root = package(&scratch.0);
     let world = root.join("world.toml");
 
@@ -477,7 +455,7 @@ fn validates_toml_ids_and_domain_references() {
 
 #[test]
 fn requires_default_messages_for_every_choice_and_option() {
-    let scratch = Scratch::new();
+    let scratch = new_scratch();
     let root = package(&scratch.0);
     let default = root.join("locales/zh-Hans.toml");
     for key in ["choice.reply", "option.leave"] {
@@ -497,7 +475,7 @@ fn requires_default_messages_for_every_choice_and_option() {
 
 #[test]
 fn rejects_missing_and_invalid_translations() {
-    let scratch = Scratch::new();
+    let scratch = new_scratch();
     let root = package(&scratch.0);
     let default = root.join("locales/zh-Hans.toml");
     fs::remove_file(&default).expect("remove default catalog");
@@ -542,8 +520,8 @@ fn rejects_missing_and_invalid_translations() {
 fn rejects_symlinks_leaving_the_package_or_discovery_root() {
     use std::os::unix::fs::symlink;
 
-    let scratch = Scratch::new();
-    let outside = Scratch::new();
+    let scratch = new_scratch();
+    let outside = new_scratch();
     let root = package(&scratch.0);
     let outside_package = package(&outside.0);
     let entry = root
