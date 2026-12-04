@@ -1,6 +1,6 @@
 # 004 — SQLite 存档与续玩
 
-- 状态：规划
+- 状态：planned
 - 依赖：[003 — 离散模拟、Luau 剧本和双语 Demo](003-simulation-and-scenarios.md)
 
 ## 目标

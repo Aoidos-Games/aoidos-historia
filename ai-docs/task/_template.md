@@ -1,6 +1,6 @@
 # NNN — 任务标题
 
-- 状态：规划 / 进行中 / 已完成 / 阻塞
+- 状态：`draft` / `planned` / `ready` / `in-progress` / `implemented` / `blocked` / `done` / `deferred` / `cancelled`（见[状态约定](../task-index.md#状态约定)）
 - 依赖：任务编号或无
 
 ## 目标与范围

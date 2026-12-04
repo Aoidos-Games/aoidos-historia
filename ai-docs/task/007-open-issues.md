@@ -1,6 +1,6 @@
 # 007 — 开放议题修复与验证
 
-- 状态：已完成并合入主分支（[PR #11](https://github.com/Aoidos-Games/aoidos-historia/pull/11)）
+- 状态：done
 - 依赖：002、005、006
 
 ## 目标与范围

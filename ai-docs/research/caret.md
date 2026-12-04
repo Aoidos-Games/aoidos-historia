@@ -4,7 +4,7 @@
 
 | Caret 通用来源 | 往事录的落点 |
 | --- | --- |
-| `standards/documentation.md`、`commits.md` | [文档维护](../standards/documentation.md)与[提交规范](../standards/commits.md) |
+| `standards/documentation.md`、`commits.md`、`task-index.md` | [文档维护](../standards/documentation.md)、[提交规范](../standards/commits.md)、[任务状态约定](../task-index.md#状态约定) |
 | `standards/baseline.md`、`dependency-acquisition.md`、`cargo.md` | [依赖管理](../standards/dependencies.md)、[Cargo 工具链](../standards/toolchain.md) |
 | `standards/rust.md`、`comments.md`、`numeric-values.md` | [Rust](../standards/rust.md)、[注释](../standards/comments.md)、[数值](../standards/numeric-values.md) |
 | `standards/code-lifecycle.md`、`source-attribution.md`、`repository-hygiene.md` | [生命周期](../standards/code-lifecycle.md)、[署名](../standards/source-attribution.md)、[仓库文件](../standards/repository-hygiene.md) |

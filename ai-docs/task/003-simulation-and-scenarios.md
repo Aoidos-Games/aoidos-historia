@@ -1,6 +1,6 @@
 # 003 — 离散模拟、Luau 剧本和双语 Demo
 
-- 状态：规划
+- 状态：planned
 - 依赖：[002 — game-TBD 选择性移植与优化](002-game-tbd-migration.md)
 
 ## 目标

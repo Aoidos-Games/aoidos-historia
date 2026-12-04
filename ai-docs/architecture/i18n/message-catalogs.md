@@ -4,4 +4,4 @@
 
 包加载阶段已实现多语言词表校验：词条可重排或重复使用命名参数（`{name}`），校验器检查同一词条各语言引用的命名参数集合是否一致，完整句子由词表提供。
 
-当前领域记录 `Moment`（及 `RecordMoment` 命令）仅记录 `{ minute, key }`，尚未携带结构化参数；由 `Moment` / `RecordMoment` 携带结构化参数（例如 `event.letter-arrived` 带 `person_id`），以及运行期切换语言后按同一快照重渲染当前文本与时间线属于规划能力（`task 003`）。出现复数、语法性别或复杂日期需求时，再按实际语言选择成熟格式化库。
+当前领域记录 `Moment`（及 `RecordMoment` 命令）仅记录 `{ minute, key }`，尚未携带结构化参数；由 `Moment` / `RecordMoment` 携带结构化参数（例如 `event.letter-arrived` 带 `person_id`），以及运行期切换语言后按同一快照重渲染当前文本与时间线属于规划能力。出现复数、语法性别或复杂日期需求时，再按实际语言选择成熟格式化库。

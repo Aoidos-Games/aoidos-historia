@@ -1,6 +1,6 @@
 # 009 — 分域 CI 拆分与共享路径选择器
 
-- 状态：已合入主分支（[PR #13](https://github.com/Aoidos-Games/aoidos-historia/pull/13)）并通过首次 `main` CI，待观察例行 Nightly 与冷启动运行
+- 状态：implemented
 - 依赖：006、007
 
 ## 目标与范围
