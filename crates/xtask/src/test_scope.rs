@@ -740,19 +740,6 @@ fn is_xtask_submodule(path: &str, module: &str) -> bool {
 }
 
 fn is_document_path(path: &str) -> bool {
-    if [
-        "crates/",
-        "tests/",
-        "scenarios/",
-        ".githooks/",
-        ".github/",
-        ".cargo/",
-    ]
-    .iter()
-    .any(|prefix| path.starts_with(prefix))
-    {
-        return false;
-    }
     path.ends_with(".md") || matches!(path, "LICENSE" | ".gitignore" | ".brooks-lint-history.json")
 }
 

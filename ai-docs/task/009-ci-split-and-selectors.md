@@ -10,8 +10,8 @@
 ## 设计与实施
 
 - 触发与门禁契约见[持续集成规范](../standards/ci.md)：
-  - `ci.yml` 在 `on.push` 与 `on.pull_request` 过滤根目录、`ai-docs/` 与 `assets/` 纯 Markdown（保留 `crates/`、`tests/`、`scenarios/`、`.githooks/`、`.github/`、`.cargo/` 内的 Markdown），纯文档 PR 不再触发 runner；移除会阻塞纯文档 PR 的固定 `Merge gate`，与远端 [`main-locked`](https://github.com/Aoidos-Games/aoidos-historia/rules/28655164) 规则集保持一致。
-  - `changes` 作业调用 `.github/actions/changed-paths` 执行 `cargo test-plan --ci`，输出 24 项受影响域、包闭包与增量路径清单，并发调度 `format`、`lint-clippy`、`lint-luau`、`dependency-audit`（PR 与 `main` 均触发）、`runner-tests`、`check`、条件 `miri` 与 `sanitize-asan`，并在 `main` 推送未全量覆盖时由 `main-full-tests` 补跑全量测试。
+  - `ci.yml` 在 `on.push` 与 `on.pull_request` 使用[纯文档过滤规则](../standards/ci.md)，允许纯文档 PR 直接跳过 runner。移除固定 `Merge gate`，与远端 [`main-locked`](https://github.com/Aoidos-Games/aoidos-historia/rules/28655164) 规则集保持一致。
+  - `changes` 作业调用 `.github/actions/changed-paths` 执行 `cargo test-plan --ci`，输出 24 项受影响域、包闭包与增量路径清单，并发调度 `format`、`lint-clippy`、`lint-luau`、`dependency-audit`（PR 与 `main` 均触发）、`runner-tests`、`check`、条件 `miri` 与 `sanitize-asan`。`main-full-tests` 按[持续集成规范](../standards/ci.md)补跑未覆盖的全量测试。
   - 移除冗余的 `workflow_call` 包装 `quality.yml` 与 `dependency-audit.yml`；`nightly.yml` 与 `cold-start.yml` 改为自包含工作流，复用 `.github/actions/project-toolchain`（按需安装 `rustfmt` / `clippy` / `llvm-tools`）、`cargo-tool-cache`、`rust-deps-cache`、`linux-apt-install` 与 `linux-desktop-prereqs`，并同步保留 [PR #12](https://github.com/Aoidos-Games/aoidos-historia/pull/12) 引入的 `actions/upload-artifact` `7.0.2`。
 - `xtask` 调度实现：
   - `crates/xtask/src/test_scope.rs` 解析 `cargo metadata` 并按反向依赖闭包计算 `packages_l1`、`packages_l2`、`rust_lint_packages`、`rust_format_packages` 与 Luau/剧本/诊断开关；未登记路径、`ai-docs/` 非 Markdown 或空 `--ci` 差异保守回退全量。
@@ -41,3 +41,7 @@
 ## 结果与剩余项
 
 分域 CI、增量选择器与多维质量基线已合入主分支并通过首次 `main` 推送 `CI`；重构后的 `nightly.yml` 与承接自[任务 006](006-ci-checks-and-nightly.md)的 `cold-start.yml`（每周冷启动）将在下一次定时或手动触发时完成托管运行观察。
+
+根目录 `LICENSE` 的单文件合并曾触发 `Detect changed paths`，空检查计划随后触发主分支全量测试。入口现统一排除全仓 Markdown 和根目录 `LICENSE`，主分支全量补跑要求计划包含代码、依赖或调度检查。[触发记录](https://github.com/Aoidos-Games/aoidos-historia/actions/runs/47314059022)
+
+回归验证覆盖各层目录 Markdown、根目录 `LICENSE`、含文档的代码改动和未知路径回退。`actionlint .github/workflows/ci.yml`、`cargo test --locked -p xtask`、`cargo clippy --locked -p xtask --all-targets -- -D warnings` 通过。

@@ -2,31 +2,19 @@
 # changed-paths（路径分类与测试闭包）、project-toolchain（Rust 工具链与 Cargo 下载恢复）、
 # rust-deps-cache（target/debug 依赖层与 downloads 仅在 main 保存）、
 # cargo-tool-cache（外部质量工具按版本独立缓存）、linux-desktop-prereqs（Fontconfig 开发包）。
-# 顶层路径过滤跳过纯根目录/文档 Markdown，代码和配置目录内 Markdown 夹具仍触发检查。
+# 纯 Markdown 和根目录 LICENSE 变更在启动路径选择器之前跳过。
 name: CI
 
 on:
   push:
     branches: [main]
-    paths:
-      - "**"
-      - "!**/*.md"
-      - "crates/**/*.md"
-      - "tests/**/*.md"
-      - "scenarios/**/*.md"
-      - ".githooks/**/*.md"
-      - ".github/**/*.md"
-      - ".cargo/**/*.md"
+    paths-ignore:
+      - "**/*.md"
+      - "LICENSE"
   pull_request:
-    paths:
-      - "**"
-      - "!**/*.md"
-      - "crates/**/*.md"
-      - "tests/**/*.md"
-      - "scenarios/**/*.md"
-      - ".githooks/**/*.md"
-      - ".github/**/*.md"
-      - ".cargo/**/*.md"
+    paths-ignore:
+      - "**/*.md"
+      - "LICENSE"
 
 permissions:
   contents: read
@@ -422,6 +410,8 @@ jobs:
     if: >-
       !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main'
       && needs.changes.result == 'success'
+      && (needs.changes.outputs.code == 'true' || needs.changes.outputs.cargo_deps == 'true'
+          || needs.changes.outputs.runner_tests == 'true')
       && needs.changes.outputs.full_tests != 'true'
       && (needs.check.result == 'success' || needs.check.result == 'skipped')
     runs-on: ubuntu-24.04
