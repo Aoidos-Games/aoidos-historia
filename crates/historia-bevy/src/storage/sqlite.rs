@@ -71,6 +71,18 @@ struct Head {
     timeline_end: i64,
 }
 
+struct SlotRecord<'a> {
+    identity: &'a SaveIdentity,
+    session_id: &'a SessionId,
+    saved_at_sql: i64,
+    revision: SaveRevision,
+    source_hint: Option<&'a str>,
+    payload: &'a [u8],
+    timeline: &'a [Moment],
+    timeline_end: i64,
+    prefix: usize,
+}
+
 impl<'a> Database<'a> {
     pub(super) fn new(path: &'a Path, slot: Slot) -> Self {
         Self { path, slot }
@@ -166,70 +178,27 @@ impl<'a> Database<'a> {
                 .checked_add(1)
                 .ok_or_else(|| self.corrupt("save revision is exhausted"))?,
         );
-        let mut prefix = 0;
-        if let Some(head) = previous {
-            self.checkpoint(&transaction)?;
-            let saved_timeline = self.timeline(&transaction, head.timeline_end)?;
-            // 同一经历可以从较早槽位继续，两个分支只共享完全相同的时间线前缀。
-            if head.summary.session_id == request.session_id
-                && head.summary.identity == request.identity
-            {
-                prefix = saved_timeline
-                    .iter()
-                    .zip(&timeline)
-                    .take_while(|(old, new)| old == new)
-                    .count();
-            }
-            let prefix_end =
-                i64::try_from(prefix).map_err(|_| self.corrupt("timeline exceeds SQLite range"))?;
-            if prefix_end < head.timeline_end {
-                transaction
-                    .execute(
-                        "DELETE FROM timeline_entries WHERE sequence > ?1",
-                        [prefix_end],
-                    )
-                    .map_err(|source| self.sqlite_error(source))?;
-            }
-        } else {
-            self.initialize(&transaction)?;
-        }
-
-        transaction
-            .execute(
-                UPDATE_META,
-                params![
-                    self.slot.name(),
-                    FORMAT_VERSION,
-                    RULES_VERSION,
-                    request.identity.id.as_str(),
-                    request.identity.version,
-                    request.identity.digest,
-                    saved_at_sql,
-                    revision.0,
-                    source_hint,
-                ],
-            )
-            .map_err(|source| self.sqlite_error(source))?;
-        transaction
-            .execute(
-                UPDATE_CHECKPOINT,
-                params![request.session_id.0, timeline_end, payload],
-            )
-            .map_err(|source| self.sqlite_error(source))?;
-        let mut insert = transaction
-            .prepare(
-                "INSERT INTO timeline_entries (sequence, minute, kind, entry_key)
-                 VALUES (?1, ?2, 'message', ?3)",
-            )
-            .map_err(|source| self.sqlite_error(source))?;
-        for (position, moment) in timeline.iter().enumerate().skip(prefix) {
-            let sequence = i64::try_from(position + 1)
-                .map_err(|_| self.corrupt("timeline exceeds SQLite range"))?;
-            insert
-                .execute(params![sequence, moment.minute.0, moment.key])
-                .map_err(|source| self.sqlite_error(source))?;
-        }
-        drop(insert);
+        let prefix = self.sync_timeline_prefix(
+            &transaction,
+            previous,
+            &request.session_id,
+            &request.identity,
+            &timeline,
+        )?;
+        self.write_slot_records(
+            &transaction,
+            &SlotRecord {
+                identity: &request.identity,
+                session_id: &request.session_id,
+                saved_at_sql,
+                revision,
+                source_hint: source_hint.as_deref(),
+                payload: &payload,
+                timeline: &timeline,
+                timeline_end,
+                prefix,
+            },
+        )?;
         transaction
             .commit()
             .map_err(|source| self.sqlite_error(source))?;
@@ -240,6 +209,87 @@ impl<'a> Database<'a> {
             saved_at,
             revision,
         })
+    }
+
+    fn sync_timeline_prefix(
+        &self,
+        transaction: &Connection,
+        previous: Option<Head>,
+        session_id: &SessionId,
+        identity: &SaveIdentity,
+        timeline: &[Moment],
+    ) -> Result<usize, StorageError> {
+        let Some(head) = previous else {
+            self.initialize(transaction)?;
+            return Ok(0);
+        };
+        self.checkpoint(transaction)?;
+        let saved_timeline = self.timeline(transaction, head.timeline_end)?;
+        // 同一经历可以从较早槽位继续，两个分支只共享完全相同的时间线前缀。
+        let prefix = if head.summary.session_id == *session_id && head.summary.identity == *identity
+        {
+            saved_timeline
+                .iter()
+                .zip(timeline)
+                .take_while(|(old, new)| old == new)
+                .count()
+        } else {
+            0
+        };
+        let prefix_end =
+            i64::try_from(prefix).map_err(|_| self.corrupt("timeline exceeds SQLite range"))?;
+        if prefix_end < head.timeline_end {
+            transaction
+                .execute(
+                    "DELETE FROM timeline_entries WHERE sequence > ?1",
+                    [prefix_end],
+                )
+                .map_err(|source| self.sqlite_error(source))?;
+        }
+        Ok(prefix)
+    }
+
+    fn write_slot_records(
+        &self,
+        transaction: &Connection,
+        record: &SlotRecord<'_>,
+    ) -> Result<(), StorageError> {
+        transaction
+            .execute(
+                UPDATE_META,
+                params![
+                    self.slot.name(),
+                    FORMAT_VERSION,
+                    RULES_VERSION,
+                    record.identity.id.as_str(),
+                    record.identity.version,
+                    record.identity.digest,
+                    record.saved_at_sql,
+                    record.revision.0,
+                    record.source_hint,
+                ],
+            )
+            .map_err(|source| self.sqlite_error(source))?;
+        transaction
+            .execute(
+                UPDATE_CHECKPOINT,
+                params![record.session_id.0, record.timeline_end, record.payload],
+            )
+            .map_err(|source| self.sqlite_error(source))?;
+        let mut insert = transaction
+            .prepare(
+                "INSERT INTO timeline_entries (sequence, minute, kind, entry_key)
+                 VALUES (?1, ?2, 'message', ?3)",
+            )
+            .map_err(|source| self.sqlite_error(source))?;
+        for (position, moment) in record.timeline.iter().enumerate().skip(record.prefix) {
+            let sequence = i64::try_from(position + 1)
+                .map_err(|_| self.corrupt("timeline exceeds SQLite range"))?;
+            insert
+                .execute(params![sequence, moment.minute.0, moment.key])
+                .map_err(|source| self.sqlite_error(source))?;
+        }
+        Ok(())
     }
 
     fn initialize(&self, connection: &Connection) -> Result<(), StorageError> {

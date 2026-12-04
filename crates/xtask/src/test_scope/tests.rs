@@ -6,6 +6,17 @@ use std::path::Path;
 use super::*;
 use crate::Result;
 
+/// 逐项校验布尔标志并在失败时输出上下文与具体字段名。
+#[track_caller]
+fn assert_flags(context: &str, checks: &[(&str, bool, bool)]) {
+    for &(field, actual, expected) in checks {
+        assert_eq!(
+            actual, expected,
+            "{context}：{field} 期望为 {expected}，实际为 {actual}"
+        );
+    }
+}
+
 fn write_plan_output(
     plan: &Plan,
     paths: &[String],
@@ -121,7 +132,14 @@ fn document_paths_leave_the_plan_for_other_paths_unchanged() {
 
     let code_path = "crates/historia-bevy/src/ui.rs".to_owned();
     let code = make_plan_with_packages(std::slice::from_ref(&code_path), root, &packages);
-    assert!(code.code && code.rust && !code.full);
+    assert_flags(
+        "historia-bevy 源码变更",
+        &[
+            ("code", code.code, true),
+            ("rust", code.rust, true),
+            ("full", code.full, false),
+        ],
+    );
     let mixed =
         make_plan_with_packages(&[license.clone(), code_readme, code_path], root, &packages);
     assert_eq!(mixed, code);
@@ -131,7 +149,15 @@ fn document_paths_leave_the_plan_for_other_paths_unchanged() {
         root,
         &packages,
     );
-    assert!(unknown.full && unknown.code && unknown.format && unknown.full_tests);
+    assert_flags(
+        "未登记资源 ai-docs/diagram.svg 混合变更",
+        &[
+            ("full", unknown.full, true),
+            ("code", unknown.code, true),
+            ("format", unknown.format, true),
+            ("full_tests", unknown.full_tests, true),
+        ],
+    );
 }
 
 #[test]
@@ -144,8 +170,23 @@ fn core_crate_change_triggers_full_downstream_and_diagnostics() {
         root,
         &packages,
     );
-    assert!(!core.full);
-    assert!(core.rust && core.code && core.format);
+    assert_flags(
+        "historia-core 源码变更",
+        &[
+            ("full", core.full, false),
+            ("rust", core.rust, true),
+            ("code", core.code, true),
+            ("format", core.format, true),
+            ("full_tests", core.full_tests, true),
+            ("needs_desktop_prereqs", core.needs_desktop_prereqs, true),
+            ("miri", core.miri, true),
+            ("sanitize_asan", core.sanitize_asan, true),
+            ("luau_lint", core.luau_lint, false),
+            ("luau_format", core.luau_format, false),
+            ("scenarios", core.scenarios, false),
+            ("negative_luau", core.negative_luau, false),
+        ],
+    );
     assert_eq!(
         core.packages_l1,
         BTreeSet::from(["historia-core".to_owned()])
@@ -166,10 +207,6 @@ fn core_crate_change_triggers_full_downstream_and_diagnostics() {
         core.rust_format_packages,
         BTreeSet::from(["historia-core".to_owned()])
     );
-    assert!(core.full_tests);
-    assert!(core.needs_desktop_prereqs);
-    assert!(core.miri && core.sanitize_asan);
-    assert!(!core.luau_lint && !core.luau_format && !core.scenarios && !core.negative_luau);
 }
 
 #[test]
@@ -182,7 +219,16 @@ fn luau_crate_change_propagates_to_bevy_and_xtask() {
         root,
         &packages,
     );
-    assert!(!luau.full && !luau.full_tests);
+    assert_flags(
+        "historia-luau 源码变更",
+        &[
+            ("full", luau.full, false),
+            ("full_tests", luau.full_tests, false),
+            ("needs_desktop_prereqs", luau.needs_desktop_prereqs, true),
+            ("miri", luau.miri, false),
+            ("sanitize_asan", luau.sanitize_asan, true),
+        ],
+    );
     assert_eq!(
         luau.packages_l1,
         BTreeSet::from(["historia-luau".to_owned()])
@@ -191,8 +237,6 @@ fn luau_crate_change_propagates_to_bevy_and_xtask() {
         luau.packages_l2,
         BTreeSet::from(["historia-bevy".to_owned(), "xtask".to_owned()])
     );
-    assert!(luau.needs_desktop_prereqs);
-    assert!(!luau.miri && luau.sanitize_asan);
 }
 
 #[test]
@@ -205,14 +249,26 @@ fn bevy_crate_change_stays_isolated_with_desktop_prereqs() {
         root,
         &packages,
     );
-    assert!(!bevy.full && !bevy.full_tests);
+    assert_flags(
+        "historia-bevy 源码变更",
+        &[
+            ("full", bevy.full, false),
+            ("full_tests", bevy.full_tests, false),
+            ("needs_desktop_prereqs", bevy.needs_desktop_prereqs, true),
+            ("miri", bevy.miri, false),
+            ("sanitize_asan", bevy.sanitize_asan, false),
+            ("runner_tests", bevy.runner_tests, false),
+        ],
+    );
     assert_eq!(
         bevy.packages_l1,
         BTreeSet::from(["historia-bevy".to_owned()])
     );
-    assert!(bevy.packages_l2.is_empty());
-    assert!(bevy.needs_desktop_prereqs);
-    assert!(!bevy.miri && !bevy.sanitize_asan && !bevy.runner_tests);
+    assert!(
+        bevy.packages_l2.is_empty(),
+        "historia-bevy 变更不应触发 L2 下游包，实际：{:?}",
+        bevy.packages_l2
+    );
 }
 
 #[test]
@@ -221,21 +277,30 @@ fn xtask_main_change_enables_all_runner_checks_without_desktop_prereqs() {
     let packages = sample_packages(root);
 
     let xtask = make_plan_with_packages(&["crates/xtask/src/main.rs".to_owned()], root, &packages);
-    assert!(!xtask.full && !xtask.full_tests);
-    assert_eq!(xtask.packages_l1, BTreeSet::from(["xtask".to_owned()]));
-    assert!(xtask.packages_l2.is_empty());
-    assert!(xtask.runner_tests);
-    assert!(
-        xtask.cargo_deps
-            && xtask.layering
-            && xtask.luau_lint_all
-            && xtask.luau_format_all
-            && xtask.scenarios
-            && xtask.negative_luau
-            && xtask.hooks
+    assert_flags(
+        "crates/xtask/src/main.rs 变更",
+        &[
+            ("full", xtask.full, false),
+            ("full_tests", xtask.full_tests, false),
+            ("runner_tests", xtask.runner_tests, true),
+            ("cargo_deps", xtask.cargo_deps, true),
+            ("layering", xtask.layering, true),
+            ("luau_lint_all", xtask.luau_lint_all, true),
+            ("luau_format_all", xtask.luau_format_all, true),
+            ("scenarios", xtask.scenarios, true),
+            ("negative_luau", xtask.negative_luau, true),
+            ("hooks", xtask.hooks, true),
+            ("needs_desktop_prereqs", xtask.needs_desktop_prereqs, false),
+            ("miri", xtask.miri, true),
+            ("sanitize_asan", xtask.sanitize_asan, true),
+        ],
     );
-    assert!(!xtask.needs_desktop_prereqs);
-    assert!(xtask.miri && xtask.sanitize_asan);
+    assert_eq!(xtask.packages_l1, BTreeSet::from(["xtask".to_owned()]));
+    assert!(
+        xtask.packages_l2.is_empty(),
+        "xtask 变更不应触发 L2 下游包，实际：{:?}",
+        xtask.packages_l2
+    );
 }
 
 #[test]
@@ -248,12 +313,17 @@ fn xtask_test_scope_change_only_enables_runner_tests() {
         root,
         &packages,
     );
-    assert!(!xtask_scope.full && !xtask_scope.full_tests && xtask_scope.runner_tests);
-    assert!(
-        !xtask_scope.layering
-            && !xtask_scope.luau_lint
-            && !xtask_scope.scenarios
-            && !xtask_scope.hooks
+    assert_flags(
+        "crates/xtask/src/test_scope.rs 变更",
+        &[
+            ("full", xtask_scope.full, false),
+            ("full_tests", xtask_scope.full_tests, false),
+            ("runner_tests", xtask_scope.runner_tests, true),
+            ("layering", xtask_scope.layering, false),
+            ("luau_lint", xtask_scope.luau_lint, false),
+            ("scenarios", xtask_scope.scenarios, false),
+            ("hooks", xtask_scope.hooks, false),
+        ],
     );
 }
 
@@ -267,40 +337,73 @@ fn xtask_submodules_enable_their_owned_check_domains() {
         root,
         &packages,
     );
-    assert!(layering.layering && layering.runner_tests && !layering.full);
-    assert!(!layering.scenarios && !layering.luau_lint);
+    assert_flags(
+        "crates/xtask/src/layering.rs 变更",
+        &[
+            ("layering", layering.layering, true),
+            ("runner_tests", layering.runner_tests, true),
+            ("full", layering.full, false),
+            ("scenarios", layering.scenarios, false),
+            ("luau_lint", layering.luau_lint, false),
+        ],
+    );
 
     let checks =
         make_plan_with_packages(&["crates/xtask/src/checks.rs".to_owned()], root, &packages);
-    assert!(checks.luau_lint && checks.luau_lint_all);
-    assert!(checks.luau_format && checks.luau_format_all);
-    assert!(checks.scenarios && checks.negative_luau);
-    assert!(!checks.full);
+    assert_flags(
+        "crates/xtask/src/checks.rs 变更",
+        &[
+            ("luau_lint", checks.luau_lint, true),
+            ("luau_lint_all", checks.luau_lint_all, true),
+            ("luau_format", checks.luau_format, true),
+            ("luau_format_all", checks.luau_format_all, true),
+            ("scenarios", checks.scenarios, true),
+            ("negative_luau", checks.negative_luau, true),
+            ("full", checks.full, false),
+        ],
+    );
 
     let diagnostics = make_plan_with_packages(
         &["crates/xtask/src/diagnostics.rs".to_owned()],
         root,
         &packages,
     );
-    assert!(diagnostics.cargo_deps && diagnostics.miri && diagnostics.sanitize_asan);
-    assert!(!diagnostics.full);
+    assert_flags(
+        "crates/xtask/src/diagnostics.rs 变更",
+        &[
+            ("cargo_deps", diagnostics.cargo_deps, true),
+            ("miri", diagnostics.miri, true),
+            ("sanitize_asan", diagnostics.sanitize_asan, true),
+            ("full", diagnostics.full, false),
+        ],
+    );
 
     let tools = make_plan_with_packages(
         &["crates/xtask/src/tools/lock.rs".to_owned()],
         root,
         &packages,
     );
-    assert!(
-        tools.cargo_deps
-            && tools.luau_lint
-            && tools.luau_format
-            && tools.negative_luau
-            && tools.hooks
+    assert_flags(
+        "crates/xtask/src/tools/lock.rs 变更",
+        &[
+            ("cargo_deps", tools.cargo_deps, true),
+            ("luau_lint", tools.luau_lint, true),
+            ("luau_lint_all", tools.luau_lint_all, true),
+            ("luau_format", tools.luau_format, true),
+            ("luau_format_all", tools.luau_format_all, true),
+            ("negative_luau", tools.negative_luau, true),
+            ("hooks", tools.hooks, true),
+        ],
     );
-    assert!(tools.luau_lint_all && tools.luau_format_all);
 
     let hooks = make_plan_with_packages(&["crates/xtask/src/hooks.rs".to_owned()], root, &packages);
-    assert!(hooks.hooks && hooks.runner_tests);
+    assert_flags(
+        "crates/xtask/src/hooks.rs 变更",
+        &[
+            ("hooks", hooks.hooks, true),
+            ("runner_tests", hooks.runner_tests, true),
+        ],
+    );
 }
 
 #[test]
@@ -313,9 +416,23 @@ fn scenario_luau_and_manifest_files_route_to_runtime_and_scenario_checks() {
         root,
         &packages,
     );
-    assert!(!scenario_luau.full);
-    assert!(scenario_luau.scenarios && scenario_luau.luau_lint && scenario_luau.luau_format);
-    assert!(scenario_luau.format && scenario_luau.code && scenario_luau.rust);
+    assert_flags(
+        "scenarios/tea-at-the-ferry/main.luau 变更",
+        &[
+            ("full", scenario_luau.full, false),
+            ("scenarios", scenario_luau.scenarios, true),
+            ("luau_lint", scenario_luau.luau_lint, true),
+            ("luau_format", scenario_luau.luau_format, true),
+            ("format", scenario_luau.format, true),
+            ("code", scenario_luau.code, true),
+            ("rust", scenario_luau.rust, true),
+            (
+                "needs_desktop_prereqs",
+                scenario_luau.needs_desktop_prereqs,
+                true,
+            ),
+        ],
+    );
     assert_eq!(
         scenario_luau.packages_l1,
         BTreeSet::from(["historia-luau".to_owned(), "historia-bevy".to_owned()])
@@ -324,17 +441,28 @@ fn scenario_luau_and_manifest_files_route_to_runtime_and_scenario_checks() {
         scenario_luau.packages_l2,
         BTreeSet::from(["xtask".to_owned()])
     );
-    assert!(scenario_luau.rust_lint_packages.is_empty());
-    assert!(scenario_luau.needs_desktop_prereqs);
+    assert!(
+        scenario_luau.rust_lint_packages.is_empty(),
+        "剧本 Luau 变更不应触发 Rust lint，实际：{:?}",
+        scenario_luau.rust_lint_packages
+    );
 
     let scenario_toml = make_plan_with_packages(
         &["scenarios/tea-at-the-ferry/scenario.toml".to_owned()],
         root,
         &packages,
     );
-    assert!(scenario_toml.scenarios && !scenario_toml.luau_lint);
-    assert!(!scenario_toml.luau_format && !scenario_toml.format);
-    assert!(!scenario_toml.miri && scenario_toml.sanitize_asan);
+    assert_flags(
+        "scenarios/tea-at-the-ferry/scenario.toml 变更",
+        &[
+            ("scenarios", scenario_toml.scenarios, true),
+            ("luau_lint", scenario_toml.luau_lint, false),
+            ("luau_format", scenario_toml.luau_format, false),
+            ("format", scenario_toml.format, false),
+            ("miri", scenario_toml.miri, false),
+            ("sanitize_asan", scenario_toml.sanitize_asan, true),
+        ],
+    );
 }
 
 #[test]
@@ -347,21 +475,48 @@ fn luau_crate_type_definitions_and_templates_route_without_rust_lint() {
         root,
         &packages,
     );
-    assert!(decl.luau_lint && decl.luau_lint_all && decl.scenarios && decl.negative_luau);
-    assert!(decl.rust && !decl.luau_format && !decl.format);
+    assert_flags(
+        "historia.d.luau 变更",
+        &[
+            ("luau_lint", decl.luau_lint, true),
+            ("luau_lint_all", decl.luau_lint_all, true),
+            ("scenarios", decl.scenarios, true),
+            ("negative_luau", decl.negative_luau, true),
+            ("rust", decl.rust, true),
+            ("luau_format", decl.luau_format, false),
+            ("format", decl.format, false),
+        ],
+    );
     assert_eq!(
         decl.packages_l1,
         BTreeSet::from(["historia-luau".to_owned()])
     );
-    assert!(decl.rust_lint_packages.is_empty());
+    assert!(
+        decl.rust_lint_packages.is_empty(),
+        "类型声明变更不应触发 Rust lint，实际：{:?}",
+        decl.rust_lint_packages
+    );
 
     let template = make_plan_with_packages(
         &["crates/historia-luau/src/workshop/template.luau".to_owned()],
         root,
         &packages,
     );
-    assert!(template.luau_format && template.luau_lint && template.scenarios && template.rust);
-    assert!(template.format && template.rust_lint_packages.is_empty());
+    assert_flags(
+        "workshop/template.luau 变更",
+        &[
+            ("luau_format", template.luau_format, true),
+            ("luau_lint", template.luau_lint, true),
+            ("scenarios", template.scenarios, true),
+            ("rust", template.rust, true),
+            ("format", template.format, true),
+        ],
+    );
+    assert!(
+        template.rust_lint_packages.is_empty(),
+        "模板 Luau 变更不应触发 Rust lint，实际：{:?}",
+        template.rust_lint_packages
+    );
     assert_eq!(
         template.packages_l1,
         BTreeSet::from(["historia-luau".to_owned()])
@@ -378,16 +533,34 @@ fn negative_luau_fixtures_route_by_toolchain_and_package_scope() {
         root,
         &packages,
     );
-    assert!(neg_toolchain.negative_luau && neg_toolchain.code);
-    assert!(!neg_toolchain.rust && !neg_toolchain.luau_lint && !neg_toolchain.luau_format);
-    assert!(neg_toolchain.packages().is_empty());
+    assert_flags(
+        "负例 toolchain 夹具变更",
+        &[
+            ("negative_luau", neg_toolchain.negative_luau, true),
+            ("code", neg_toolchain.code, true),
+            ("rust", neg_toolchain.rust, false),
+            ("luau_lint", neg_toolchain.luau_lint, false),
+            ("luau_format", neg_toolchain.luau_format, false),
+        ],
+    );
+    assert!(
+        neg_toolchain.packages().is_empty(),
+        "负例 toolchain 夹具不应触发 Rust 测试包，实际：{:?}",
+        neg_toolchain.packages()
+    );
 
     let neg_pkg = make_plan_with_packages(
         &["tests/luau/fixtures/negative/packages/incompatible/scenario.toml".to_owned()],
         root,
         &packages,
     );
-    assert!(neg_pkg.negative_luau && neg_pkg.rust);
+    assert_flags(
+        "负例 packages 夹具变更",
+        &[
+            ("negative_luau", neg_pkg.negative_luau, true),
+            ("rust", neg_pkg.rust, true),
+        ],
+    );
     assert_eq!(
         neg_pkg.packages_l1,
         BTreeSet::from(["historia-luau".to_owned()])
@@ -404,7 +577,15 @@ fn positive_luau_package_and_script_api_fixtures_route_to_historia_luau() {
         root,
         &packages,
     );
-    assert!(pos_pkg.scenarios && pos_pkg.luau_lint && pos_pkg.luau_format && pos_pkg.rust);
+    assert_flags(
+        "正例 packages main.luau 变更",
+        &[
+            ("scenarios", pos_pkg.scenarios, true),
+            ("luau_lint", pos_pkg.luau_lint, true),
+            ("luau_format", pos_pkg.luau_format, true),
+            ("rust", pos_pkg.rust, true),
+        ],
+    );
     assert_eq!(
         pos_pkg.packages_l1,
         BTreeSet::from(["historia-luau".to_owned()])
@@ -415,16 +596,30 @@ fn positive_luau_package_and_script_api_fixtures_route_to_historia_luau() {
         root,
         &packages,
     );
-    assert!(pos_pkg_toml.scenarios && pos_pkg_toml.rust);
-    assert!(!pos_pkg_toml.luau_lint && !pos_pkg_toml.luau_format);
+    assert_flags(
+        "正例 packages scenario.toml 变更",
+        &[
+            ("scenarios", pos_pkg_toml.scenarios, true),
+            ("rust", pos_pkg_toml.rust, true),
+            ("luau_lint", pos_pkg_toml.luau_lint, false),
+            ("luau_format", pos_pkg_toml.luau_format, false),
+        ],
+    );
 
     let script_api = make_plan_with_packages(
         &["tests/luau/fixtures/positive/script-api.luau".to_owned()],
         root,
         &packages,
     );
-    assert!(script_api.luau_lint && script_api.luau_format && script_api.rust);
-    assert!(!script_api.scenarios);
+    assert_flags(
+        "script-api.luau 变更",
+        &[
+            ("luau_lint", script_api.luau_lint, true),
+            ("luau_format", script_api.luau_format, true),
+            ("rust", script_api.rust, true),
+            ("scenarios", script_api.scenarios, false),
+        ],
+    );
     assert_eq!(
         script_api.packages_l1,
         BTreeSet::from(["historia-luau".to_owned()])
@@ -441,21 +636,34 @@ fn luau_toolchain_definitions_and_fixtures_trigger_full_luau_lint_without_rust()
         root,
         &packages,
     );
-    assert!(decl_def.luau_lint && decl_def.luau_lint_all && decl_def.negative_luau);
-    assert!(!decl_def.luau_format && !decl_def.rust && !decl_def.full);
+    assert_flags(
+        "toolchain.d.luau 变更",
+        &[
+            ("luau_lint", decl_def.luau_lint, true),
+            ("luau_lint_all", decl_def.luau_lint_all, true),
+            ("negative_luau", decl_def.negative_luau, true),
+            ("luau_format", decl_def.luau_format, false),
+            ("rust", decl_def.rust, false),
+            ("full", decl_def.full, false),
+        ],
+    );
 
     let pos_toolchain = make_plan_with_packages(
         &["tests/luau/fixtures/positive/toolchain/typed-function.luau".to_owned()],
         root,
         &packages,
     );
-    assert!(
-        pos_toolchain.luau_lint
-            && pos_toolchain.luau_lint_all
-            && pos_toolchain.luau_format
-            && pos_toolchain.negative_luau
+    assert_flags(
+        "正例 toolchain 夹具变更",
+        &[
+            ("luau_lint", pos_toolchain.luau_lint, true),
+            ("luau_lint_all", pos_toolchain.luau_lint_all, true),
+            ("luau_format", pos_toolchain.luau_format, true),
+            ("negative_luau", pos_toolchain.negative_luau, true),
+            ("rust", pos_toolchain.rust, false),
+            ("full", pos_toolchain.full, false),
+        ],
     );
-    assert!(!pos_toolchain.rust && !pos_toolchain.full);
 }
 
 #[test]
@@ -464,13 +672,30 @@ fn dependency_policy_and_ci_workflow_files_route_without_rust_builds() {
     let packages = sample_packages(root);
 
     let deny = make_plan_with_packages(&["deny.toml".to_owned()], root, &packages);
-    assert!(deny.cargo_deps);
-    assert!(!deny.code && !deny.format && !deny.rust && !deny.runner_tests && !deny.full);
+    assert_flags(
+        "deny.toml 变更",
+        &[
+            ("cargo_deps", deny.cargo_deps, true),
+            ("code", deny.code, false),
+            ("format", deny.format, false),
+            ("rust", deny.rust, false),
+            ("runner_tests", deny.runner_tests, false),
+            ("full", deny.full, false),
+        ],
+    );
 
     let dependabot =
         make_plan_with_packages(&[".github/dependabot.yml".to_owned()], root, &packages);
-    assert!(dependabot.runner_tests);
-    assert!(!dependabot.cargo_deps && !dependabot.code && !dependabot.rust && !dependabot.full);
+    assert_flags(
+        ".github/dependabot.yml 变更",
+        &[
+            ("runner_tests", dependabot.runner_tests, true),
+            ("cargo_deps", dependabot.cargo_deps, false),
+            ("code", dependabot.code, false),
+            ("rust", dependabot.rust, false),
+            ("full", dependabot.full, false),
+        ],
+    );
 
     for path in [
         ".github/workflows/ci.yml",
@@ -479,8 +704,15 @@ fn dependency_policy_and_ci_workflow_files_route_without_rust_builds() {
         ".github/actions/changed-paths/action.yml",
     ] {
         let plan = make_plan_with_packages(&[path.to_owned()], root, &packages);
-        assert!(plan.runner_tests, "{path}");
-        assert!(!plan.rust && !plan.code && !plan.full, "{path}");
+        assert_flags(
+            path,
+            &[
+                ("runner_tests", plan.runner_tests, true),
+                ("rust", plan.rust, false),
+                ("code", plan.code, false),
+                ("full", plan.full, false),
+            ],
+        );
     }
 }
 
@@ -494,7 +726,17 @@ fn github_actions_for_desktop_and_toolchain_route_to_owned_packages() {
         root,
         &packages,
     );
-    assert!(desktop_action.needs_desktop_prereqs && desktop_action.rust);
+    assert_flags(
+        "linux-desktop-prereqs action 变更",
+        &[
+            (
+                "needs_desktop_prereqs",
+                desktop_action.needs_desktop_prereqs,
+                true,
+            ),
+            ("rust", desktop_action.rust, true),
+        ],
+    );
     assert_eq!(
         desktop_action.packages_l1,
         BTreeSet::from(["historia-bevy".to_owned()])
@@ -505,14 +747,17 @@ fn github_actions_for_desktop_and_toolchain_route_to_owned_packages() {
         root,
         &packages,
     );
-    assert!(
-        toolchain_action.runner_tests
-            && toolchain_action.cargo_deps
-            && toolchain_action.luau_format
-            && toolchain_action.luau_format_all
-            && toolchain_action.luau_lint
-            && toolchain_action.luau_lint_all
-            && toolchain_action.rust
+    assert_flags(
+        "project-toolchain action 变更",
+        &[
+            ("runner_tests", toolchain_action.runner_tests, true),
+            ("cargo_deps", toolchain_action.cargo_deps, true),
+            ("luau_format", toolchain_action.luau_format, true),
+            ("luau_format_all", toolchain_action.luau_format_all, true),
+            ("luau_lint", toolchain_action.luau_lint, true),
+            ("luau_lint_all", toolchain_action.luau_lint_all, true),
+            ("rust", toolchain_action.rust, true),
+        ],
     );
     assert_eq!(
         toolchain_action.packages_l1,
@@ -530,7 +775,10 @@ fn hooks_assets_and_vscode_settings_route_to_their_target_checks() {
     let packages = sample_packages(root);
 
     let hooks = make_plan_with_packages(&[".githooks/hooks.rs".to_owned()], root, &packages);
-    assert!(hooks.rust && hooks.hooks);
+    assert_flags(
+        ".githooks/hooks.rs 变更",
+        &[("rust", hooks.rust, true), ("hooks", hooks.hooks, true)],
+    );
     assert_eq!(hooks.packages_l1, BTreeSet::from(["xtask".to_owned()]));
     assert_eq!(
         hooks.rust_lint_packages,
@@ -542,7 +790,14 @@ fn hooks_assets_and_vscode_settings_route_to_their_target_checks() {
         root,
         &packages,
     );
-    assert!(assets.rust && assets.needs_desktop_prereqs && !assets.miri);
+    assert_flags(
+        "assets 字体变更",
+        &[
+            ("rust", assets.rust, true),
+            ("needs_desktop_prereqs", assets.needs_desktop_prereqs, true),
+            ("miri", assets.miri, false),
+        ],
+    );
     assert_eq!(
         assets.packages_l1,
         BTreeSet::from(["historia-bevy".to_owned()])
@@ -553,8 +808,16 @@ fn hooks_assets_and_vscode_settings_route_to_their_target_checks() {
     );
 
     let vscode = make_plan_with_packages(&[".vscode/settings.json".to_owned()], root, &packages);
-    assert!(vscode.luau_lint && vscode.luau_lint_all && vscode.code);
-    assert!(!vscode.rust && !vscode.format);
+    assert_flags(
+        ".vscode/settings.json 变更",
+        &[
+            ("luau_lint", vscode.luau_lint, true),
+            ("luau_lint_all", vscode.luau_lint_all, true),
+            ("code", vscode.code, true),
+            ("rust", vscode.rust, false),
+            ("format", vscode.format, false),
+        ],
+    );
 }
 
 #[test]
@@ -567,7 +830,15 @@ fn crate_manifests_and_registered_integration_tests_route_to_owning_package() {
         root,
         &packages,
     );
-    assert!(manifest.cargo_deps && manifest.layering && manifest.rust && !manifest.full);
+    assert_flags(
+        "historia-core Cargo.toml 变更",
+        &[
+            ("cargo_deps", manifest.cargo_deps, true),
+            ("layering", manifest.layering, true),
+            ("rust", manifest.rust, true),
+            ("full", manifest.full, false),
+        ],
+    );
     assert_eq!(
         manifest.packages_l1,
         BTreeSet::from(["historia-core".to_owned()])
@@ -578,7 +849,13 @@ fn crate_manifests_and_registered_integration_tests_route_to_owning_package() {
         root,
         &packages,
     );
-    assert!(integration.rust && !integration.full);
+    assert_flags(
+        "tests/rust/scenario_migration.rs 变更",
+        &[
+            ("rust", integration.rust, true),
+            ("full", integration.full, false),
+        ],
+    );
     assert_eq!(
         integration.packages_l1,
         BTreeSet::from(["historia-luau".to_owned()])
@@ -601,21 +878,24 @@ fn root_configs_and_unregistered_paths_fall_back_to_full_scope() {
         "unregistered/file.txt",
     ] {
         let plan = make_plan_with_packages(&[fallback.to_owned()], root, &packages);
-        assert!(
-            plan.full && plan.full_tests && plan.code && plan.format,
-            "{fallback}"
-        );
-        assert!(
-            plan.rust && plan.luau_lint_all && plan.luau_format_all,
-            "{fallback}"
-        );
-        assert!(
-            plan.layering && plan.scenarios && plan.negative_luau && plan.hooks,
-            "{fallback}"
-        );
-        assert!(
-            plan.miri && plan.sanitize_asan && plan.needs_desktop_prereqs,
-            "{fallback}"
+        assert_flags(
+            fallback,
+            &[
+                ("full", plan.full, true),
+                ("full_tests", plan.full_tests, true),
+                ("code", plan.code, true),
+                ("format", plan.format, true),
+                ("rust", plan.rust, true),
+                ("luau_lint_all", plan.luau_lint_all, true),
+                ("luau_format_all", plan.luau_format_all, true),
+                ("layering", plan.layering, true),
+                ("scenarios", plan.scenarios, true),
+                ("negative_luau", plan.negative_luau, true),
+                ("hooks", plan.hooks, true),
+                ("miri", plan.miri, true),
+                ("sanitize_asan", plan.sanitize_asan, true),
+                ("needs_desktop_prereqs", plan.needs_desktop_prereqs, true),
+            ],
         );
         assert_eq!(plan.packages().len(), 4, "{fallback}");
         assert_eq!(plan.rust_lint_packages.len(), 4, "{fallback}");
@@ -628,7 +908,15 @@ fn empty_ci_output_sets_full_scope_and_all_fields() -> Result {
     let packages = sample_packages(root);
 
     let empty_plan = make_plan_with_packages(&[], root, &packages);
-    assert!(empty_plan.full && empty_plan.full_tests && empty_plan.format && empty_plan.code);
+    assert_flags(
+        "空变更路径列表",
+        &[
+            ("full", empty_plan.full, true),
+            ("full_tests", empty_plan.full_tests, true),
+            ("format", empty_plan.format, true),
+            ("code", empty_plan.code, true),
+        ],
+    );
     assert_eq!(empty_plan.packages().len(), 4);
 
     let mut ci_outputs = Vec::new();
@@ -665,10 +953,17 @@ fn empty_ci_output_sets_full_scope_and_all_fields() -> Result {
     assert!(
         !local_outputs
             .lines()
-            .any(|line| line.starts_with("full_scope="))
+            .any(|line| line.starts_with("full_scope=")),
+        "本地输出不应包含 full_scope=\n{local_outputs}"
     );
-    assert!(local_outputs.lines().any(|line| line == "format=false"));
-    assert!(local_outputs.lines().any(|line| line == "changed_paths=[]"));
+    assert!(
+        local_outputs.lines().any(|line| line == "format=false"),
+        "本地输出缺少 format=false\n{local_outputs}"
+    );
+    assert!(
+        local_outputs.lines().any(|line| line == "changed_paths=[]"),
+        "本地输出缺少 changed_paths=[]\n{local_outputs}"
+    );
     Ok(())
 }
 
@@ -743,8 +1038,15 @@ fn env_parsers_validate_changed_paths_json_and_truthy_flags() -> Result {
         parse_changed_paths_env(r#"["a",""]"#).is_err(),
         "含空路径元素应报错"
     );
-    assert!(is_truthy_flag("true") && is_truthy_flag(" TRUE "));
-    assert!(!is_truthy_flag("false") && !is_truthy_flag("1"));
+    assert_flags(
+        "is_truthy_flag",
+        &[
+            ("\"true\"", is_truthy_flag("true"), true),
+            ("\" TRUE \"", is_truthy_flag(" TRUE "), true),
+            ("\"false\"", is_truthy_flag("false"), false),
+            ("\"1\"", is_truthy_flag("1"), false),
+        ],
+    );
     Ok(())
 }
 
@@ -792,8 +1094,14 @@ fn selected_packages_and_forced_plan_output_respect_scope_levels() -> Result {
     let mut forced = Vec::new();
     write_plan_output_with_force(&full, &["unknown/file".to_owned()], true, true, &mut forced)?;
     let forced = String::from_utf8(forced)?;
-    assert!(forced.lines().any(|line| line == "full_scope=true"));
-    assert!(forced.lines().any(|line| line == "full_tests=true"));
+    assert!(
+        forced.lines().any(|line| line == "full_scope=true"),
+        "强制全量输出缺少 full_scope=true\n{forced}"
+    );
+    assert!(
+        forced.lines().any(|line| line == "full_tests=true"),
+        "强制全量输出缺少 full_tests=true\n{forced}"
+    );
     Ok(())
 }
 
@@ -827,24 +1135,58 @@ fn changed_format_plan_filters_deleted_and_negative_luau_and_tracks_xtask_checks
         fmt_plan.luau_files,
         vec![std::path::PathBuf::from(&real_luau)]
     );
-    assert!(!fmt_plan.luau_all && !fmt_plan.full);
-    assert!(fmt_plan.rust_packages.is_empty());
+    assert_flags(
+        "混合 Luau 格式化计划",
+        &[
+            ("luau_all", fmt_plan.luau_all, false),
+            ("full", fmt_plan.full, false),
+        ],
+    );
+    assert!(
+        fmt_plan.rust_packages.is_empty(),
+        "纯 Luau 格式化计划不应包含 Rust 包，实际：{:?}",
+        fmt_plan.rust_packages
+    );
 
     let deleted_only_fmt = changed_format_plan(std::slice::from_ref(&deleted_luau), &project)?;
-    assert!(deleted_only_fmt.luau_files.is_empty());
-    assert!(!deleted_only_fmt.luau_all);
+    assert!(
+        deleted_only_fmt.luau_files.is_empty(),
+        "仅已删除 Luau 文件不应产生格式化目标，实际：{:?}",
+        deleted_only_fmt.luau_files
+    );
+    assert_flags(
+        "仅已删除 Luau 格式化计划",
+        &[("luau_all", deleted_only_fmt.luau_all, false)],
+    );
 
     let neg_only_fmt = changed_format_plan(std::slice::from_ref(&neg_luau), &project)?;
-    assert!(neg_only_fmt.luau_files.is_empty());
-    assert!(!neg_only_fmt.luau_all && !neg_only_fmt.full);
+    assert!(
+        neg_only_fmt.luau_files.is_empty(),
+        "仅负例 Luau 夹具不应产生格式化目标，实际：{:?}",
+        neg_only_fmt.luau_files
+    );
+    assert_flags(
+        "仅负例 Luau 格式化计划",
+        &[
+            ("luau_all", neg_only_fmt.luau_all, false),
+            ("full", neg_only_fmt.full, false),
+        ],
+    );
 
     let checks_fmt = changed_format_plan(&["crates/xtask/src/checks.rs".to_owned()], &project)?;
-    assert!(checks_fmt.luau_all);
+    assert_flags(
+        "crates/xtask/src/checks.rs 格式化计划",
+        &[("luau_all", checks_fmt.luau_all, true)],
+    );
     assert_eq!(
         checks_fmt.rust_packages,
         BTreeSet::from(["xtask".to_owned()])
     );
-    assert!(root.join(real_luau).is_file());
+    assert!(
+        root.join(&real_luau).is_file(),
+        "测试夹具文件应存在：{}",
+        root.join(&real_luau).display()
+    );
     Ok(())
 }
 
@@ -861,24 +1203,54 @@ fn changed_lint_plan_filters_deleted_and_negative_luau_and_expands_declarations(
         &[real_luau.clone(), deleted_luau, neg_luau.clone()],
         &project,
     )?;
-    assert!(lint_plan.luau && !lint_plan.luau_all);
+    assert_flags(
+        "混合 Luau 静态检查计划",
+        &[
+            ("luau", lint_plan.luau, true),
+            ("luau_all", lint_plan.luau_all, false),
+            ("scenarios", lint_plan.scenarios, true),
+            ("negative_luau", lint_plan.negative_luau, true),
+            ("full", lint_plan.full, false),
+        ],
+    );
     assert_eq!(
         lint_plan.luau_files,
         vec![std::path::PathBuf::from(&real_luau)]
     );
-    assert!(lint_plan.scenarios && lint_plan.negative_luau && !lint_plan.full);
 
     let neg_only_lint = changed_lint_plan(&[neg_luau], &project)?;
-    assert!(!neg_only_lint.luau && !neg_only_lint.luau_all);
-    assert!(neg_only_lint.luau_files.is_empty());
-    assert!(neg_only_lint.negative_luau);
+    assert_flags(
+        "仅负例 Luau 静态检查计划",
+        &[
+            ("luau", neg_only_lint.luau, false),
+            ("luau_all", neg_only_lint.luau_all, false),
+            ("negative_luau", neg_only_lint.negative_luau, true),
+        ],
+    );
+    assert!(
+        neg_only_lint.luau_files.is_empty(),
+        "仅负例 Luau 夹具不应产生增量 Luau 文件列表，实际：{:?}",
+        neg_only_lint.luau_files
+    );
 
     let decl_lint = changed_lint_plan(
         &["crates/historia-luau/types/historia.d.luau".to_owned()],
         &project,
     )?;
-    assert!(decl_lint.luau && decl_lint.luau_all && decl_lint.scenarios && decl_lint.negative_luau);
-    assert!(decl_lint.luau_files.is_empty());
+    assert_flags(
+        "historia.d.luau 静态检查计划",
+        &[
+            ("luau", decl_lint.luau, true),
+            ("luau_all", decl_lint.luau_all, true),
+            ("scenarios", decl_lint.scenarios, true),
+            ("negative_luau", decl_lint.negative_luau, true),
+        ],
+    );
+    assert!(
+        decl_lint.luau_files.is_empty(),
+        "全量 Luau lint 模式下 luau_files 应为空，实际：{:?}",
+        decl_lint.luau_files
+    );
     Ok(())
 }
 
@@ -898,7 +1270,13 @@ fn workspace_metadata_plan_matches_core_reverse_dependency_closure() -> Result {
             "xtask".to_owned(),
         ])
     );
-    assert!(core_plan.full_tests && !core_plan.full);
+    assert_flags(
+        "workspace metadata historia-core 变更",
+        &[
+            ("full_tests", core_plan.full_tests, true),
+            ("full", core_plan.full, false),
+        ],
+    );
     Ok(())
 }
 
@@ -907,7 +1285,10 @@ fn workspace_metadata_plan_matches_core_reverse_dependency_closure() -> Result {
 fn run_rust_packages_validates_json_package_list_arguments() -> Result {
     let project = Project::load()?;
 
-    assert!(run_rust_packages(&project, &["[]"]).is_ok());
+    assert!(
+        run_rust_packages(&project, &["[]"]).is_ok(),
+        "空 JSON 包列表应被接受"
+    );
     assert!(run_rust_packages(&project, &[]).is_err(), "缺少参数应报错");
     assert!(
         run_rust_packages(&project, &["[]", "extra"]).is_err(),
@@ -942,8 +1323,12 @@ fn changed_paths_action_and_ci_workflow_expose_all_selector_outputs() -> Result 
         let output_expr = format!("value: ${{{{ steps.filter.outputs.{key} }}}}");
         let job_expr = format!("{key}: ${{{{ steps.filter.outputs.{key} }}}}");
         assert!(
-            action.contains(&output_decl) && action.contains(&output_expr),
-            "changed-paths/action.yml 缺少输出 {key}"
+            action.contains(&output_decl),
+            "changed-paths/action.yml 缺少输出声明 {key}"
+        );
+        assert!(
+            action.contains(&output_expr),
+            "changed-paths/action.yml 缺少输出表达式 {key}"
         );
         assert!(
             workflow.contains(&job_expr),
@@ -1000,11 +1385,14 @@ fn changed_paths_action_and_ci_workflow_expose_all_selector_outputs() -> Result 
         .split_once("\n    runs-on:")
         .ok_or("main-full-tests 缺少条件边界")?;
     let condition = condition.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(condition.contains(concat!(
-        "&& (needs.changes.outputs.code == 'true' ",
-        "|| needs.changes.outputs.cargo_deps == 'true' ",
-        "|| needs.changes.outputs.runner_tests == 'true')",
-    )));
+    assert!(
+        condition.contains(concat!(
+            "&& (needs.changes.outputs.code == 'true' ",
+            "|| needs.changes.outputs.cargo_deps == 'true' ",
+            "|| needs.changes.outputs.runner_tests == 'true')",
+        )),
+        "main-full-tests 条件缺少 code/cargo_deps/runner_tests 门控：{condition}"
+    );
     Ok(())
 }
 
@@ -1108,8 +1496,12 @@ cargo() {
     ] {
         let fallback = run_case(event, before, mode)?;
         assert!(
-            fallback.contains("full_scope=true\n") && fallback.contains("changed_paths=[]\n"),
-            "{event}/{before}/{mode}: {fallback}"
+            fallback.contains("full_scope=true\n"),
+            "{event}/{before}/{mode} 缺少 full_scope=true：{fallback}"
+        );
+        assert!(
+            fallback.contains("changed_paths=[]\n"),
+            "{event}/{before}/{mode} 缺少 changed_paths=[]：{fallback}"
         );
     }
     Ok(())
@@ -1192,6 +1584,9 @@ fn local_changed_paths_collects_committed_staged_unstaged_and_unicode_untracked_
             "笔记 目录/测试.md".to_owned(),
         ]
     );
-    assert!(local_changed_paths(&repo_dir, "missing-branch").is_err());
+    assert!(
+        local_changed_paths(&repo_dir, "missing-branch").is_err(),
+        "不存在的基线分支应报错"
+    );
     Ok(())
 }

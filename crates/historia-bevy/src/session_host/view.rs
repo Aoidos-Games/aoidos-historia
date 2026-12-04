@@ -37,12 +37,12 @@ impl Host {
             "選擇官方劇本或模組。",
             "Choose an official scenario or a mod.",
         ));
-        view.lines.extend(self.diagnostics.iter().cloned());
+        view.lines.extend(self.catalog.diagnostics.iter().cloned());
         view.actions.push((
             ui_locale.label("模组工坊", "模組工坊", "Mod workshop"),
             Action::Edit(None, false),
         ));
-        for entry in &self.entries {
+        for entry in &self.catalog.entries {
             let official = self.source.is_official(&entry.summary.root);
             let title = entry
                 .verified
@@ -77,7 +77,7 @@ impl Host {
             ui_locale.label("重新扫描", "重新掃描", "Rescan"),
             Action::Rescan,
         ));
-        if self.storage.is_some() {
+        if self.save.storage.is_some() {
             for slot in Slot::ALL {
                 view.controls.push((
                     format!(
@@ -101,7 +101,7 @@ impl Host {
             view.clock = self.clock_text();
             self.append_timeline(view, active, session, ui_locale);
             self.append_phase_controls(view, active, session, ui_locale);
-            if let Some(notice) = &self.notice {
+            if let Some(notice) = &self.save.notice {
                 view.lines.push(notice.clone());
             }
             if self.apply_pending_or_confirmation(view, ui_locale) {
@@ -109,7 +109,7 @@ impl Host {
             }
             self.append_runtime_controls(view, session, ui_locale);
         }
-        let label = if self.previewing {
+        let label = if self.preview.active {
             ui_locale.label("回到工坊", "返回工坊", "Back to workshop")
         } else {
             ui_locale.label("返回内容列表", "返回內容列表", "Back to content list")
@@ -227,7 +227,7 @@ impl Host {
             view.actions.clear();
             return true;
         }
-        let Some(confirmation) = &self.confirmation else {
+        let Some(confirmation) = &self.save.confirmation else {
             return false;
         };
         let label = if let Some(previous) = &confirmation.previous {
@@ -285,7 +285,7 @@ impl Host {
             ]
             .map(|(label, language)| (label.to_owned(), Action::Language(language))),
         );
-        if !self.previewing && self.storage.is_some() {
+        if !self.preview.active && self.save.storage.is_some() {
             view.controls.extend(Slot::ALL.map(|slot| {
                 (
                     format!(
@@ -297,13 +297,13 @@ impl Host {
                 )
             }));
         }
-        if self.previewing {
+        if self.preview.active {
             view.controls.push((
                 ui_locale.label("调试控制台", "除錯主控台", "Debug console"),
                 Action::ToggleConsole,
             ));
-            if self.console_open {
-                view.lines.extend(self.trace.iter().cloned());
+            if self.preview.console_open {
+                view.lines.extend(self.preview.trace.iter().cloned());
             }
         }
     }

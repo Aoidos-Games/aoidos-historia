@@ -148,25 +148,120 @@ struct Pending {
     canceled: bool,
 }
 
+#[derive(Default)]
+struct CatalogState {
+    entries: Vec<Entry>,
+    diagnostics: Vec<String>,
+}
+
+impl CatalogState {
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty() && self.diagnostics.is_empty()
+    }
+
+    fn find(&self, root: &Path) -> Option<&Entry> {
+        self.entries.iter().find(|entry| entry.summary.root == root)
+    }
+
+    fn find_mut(&mut self, root: &Path) -> Option<&mut Entry> {
+        self.entries
+            .iter_mut()
+            .find(|entry| entry.summary.root == root)
+    }
+
+    fn verified_roots(&self) -> Vec<PathBuf> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.verified.is_some())
+            .map(|entry| entry.summary.root.clone())
+            .collect()
+    }
+}
+
+#[derive(Default)]
+struct SaveState {
+    storage: Option<Storage>,
+    confirmation: Option<SaveConfirmation>,
+    notice: Option<String>,
+}
+
+impl SaveState {
+    fn new(smoke: bool) -> Self {
+        Self {
+            storage: (!smoke)
+                .then(LocalScenarios::save_directory)
+                .flatten()
+                .map(Storage::new),
+            confirmation: None,
+            notice: None,
+        }
+    }
+
+    fn clear_session(&mut self) {
+        self.confirmation = None;
+        self.notice = None;
+    }
+}
+
+#[derive(Default)]
+struct PreviewConsole {
+    active: bool,
+    console_open: bool,
+    trace: VecDeque<String>,
+    trace_changed: bool,
+    serial: u64,
+}
+
+impl PreviewConsole {
+    fn leave(&mut self) -> Page {
+        if std::mem::take(&mut self.active) {
+            self.trace_changed = true;
+            Page::Workshop
+        } else {
+            Page::Menu
+        }
+    }
+
+    fn start_run(&mut self, seed: u64) {
+        if self.active {
+            self.serial = self.serial.wrapping_add(1);
+            self.trace.clear();
+            self.push_trace(format!("#{} · seed {seed}", self.serial));
+        }
+    }
+
+    fn push_trace(&mut self, mut line: String) {
+        const MAX_LINES: usize = 96;
+        const MAX_CHARACTERS: usize = 1_024;
+        if self.trace.len() == MAX_LINES {
+            // 第一行保存试玩序号和种子，回看时始终可用。
+            let _ = self.trace.remove(1);
+        }
+        if let Some((end, _)) = line.char_indices().nth(MAX_CHARACTERS) {
+            line.truncate(end);
+            line.push('…');
+        }
+        self.trace.push_back(line);
+        self.trace_changed = true;
+    }
+
+    fn take_trace_update(&mut self) -> Option<Vec<String>> {
+        std::mem::take(&mut self.trace_changed).then(|| self.trace.iter().cloned().collect())
+    }
+}
+
 pub(super) struct Host {
     source: LocalScenarios,
     language: String,
-    entries: Vec<Entry>,
-    diagnostics: Vec<String>,
+    catalog: CatalogState,
     pending: Option<Pending>,
     active: Option<Active>,
     error: Option<String>,
     revision: u64,
     smoke: bool,
-    previewing: bool,
     clock: SessionClock,
-    storage: Option<Storage>,
-    confirmation: Option<SaveConfirmation>,
-    notice: Option<String>,
-    console_open: bool,
-    trace: VecDeque<String>,
-    trace_changed: bool,
-    preview_serial: u64,
+    save: SaveState,
+    preview: PreviewConsole,
     seed: u64,
     history_page: usize,
     unresolved_keys: RefCell<BTreeSet<(Id, String)>>,
@@ -177,25 +272,15 @@ impl Host {
         Self {
             source,
             language,
-            entries: Vec::new(),
-            diagnostics: Vec::new(),
+            catalog: CatalogState::default(),
             pending: None,
             active: None,
             error: None,
             revision: 0,
             smoke,
-            previewing: false,
             clock: SessionClock::default(),
-            storage: (!smoke)
-                .then(LocalScenarios::save_directory)
-                .flatten()
-                .map(Storage::new),
-            confirmation: None,
-            notice: None,
-            console_open: false,
-            trace: VecDeque::new(),
-            trace_changed: false,
-            preview_serial: 0,
+            save: SaveState::new(smoke),
+            preview: PreviewConsole::default(),
             seed: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |elapsed| elapsed.as_nanos() as u64),
@@ -210,7 +295,7 @@ impl Host {
 
     pub fn set_save_directory(&mut self, directory: PathBuf) {
         if !self.smoke {
-            self.storage = Some(Storage::new(directory));
+            self.save.storage = Some(Storage::new(directory));
         }
     }
 
@@ -264,12 +349,11 @@ impl Host {
             }
             (Page::InSession, Action::Exit) => {
                 self.active = None;
-                self.confirmation = None;
-                self.notice = None;
-                if self.previewing {
+                self.save.clear_session();
+                if self.preview.active {
                     next.set(self.after_preview());
                     Ok(())
-                } else if self.entries.is_empty() && self.diagnostics.is_empty() {
+                } else if self.catalog.is_empty() {
                     self.scan(false, next)
                 } else {
                     next.set(Page::Menu);
@@ -291,8 +375,8 @@ impl Host {
                 self.language = (*language).to_owned();
                 Ok(())
             }
-            (Page::InSession, Action::ToggleConsole) if self.previewing => {
-                self.console_open = !self.console_open;
+            (Page::InSession, Action::ToggleConsole) if self.preview.active => {
+                self.preview.console_open = !self.preview.console_open;
                 Ok(())
             }
             (Page::InSession, Action::OlderHistory) => {
@@ -310,7 +394,7 @@ impl Host {
             (Page::InSession, Action::InspectSave(slot)) => self.inspect_slot(*slot),
             (Page::InSession, Action::ConfirmSave) => self.confirm_save(),
             (Page::InSession, Action::CancelSave) => {
-                self.confirmation = None;
+                self.save.confirmation = None;
                 Ok(())
             }
             _ => return,
@@ -320,12 +404,7 @@ impl Host {
     }
 
     fn after_preview(&mut self) -> Page {
-        if std::mem::take(&mut self.previewing) {
-            self.trace_changed = true;
-            Page::Workshop
-        } else {
-            Page::Menu
-        }
+        self.preview.leave()
     }
 
     fn preview_prepared(
@@ -336,11 +415,11 @@ impl Host {
         if self.pending.is_some() {
             return Err("上一次目录读取还在结束，请稍后重试。".to_owned());
         }
-        self.previewing = true;
+        self.preview.active = true;
         match self.publish(Loaded::Preview(scenario)) {
             Ok(page) => next.set(page),
             Err(error) => {
-                self.previewing = false;
+                self.preview.active = false;
                 return Err(error);
             }
         }
@@ -349,7 +428,7 @@ impl Host {
     }
 
     fn open(&mut self, path: PathBuf, next: &mut NextState<Page>) -> Result<(), String> {
-        let selected = self.entries.iter().find(|entry| entry.summary.root == path);
+        let selected = self.catalog.find(&path);
         let expected =
             selected.map(|entry| (entry.summary.id.clone(), entry.summary.version.clone()));
         let previous = selected.and_then(|entry| entry.verified.clone());
@@ -369,12 +448,7 @@ impl Host {
 
     fn scan(&mut self, refreshed: bool, next: &mut NextState<Page>) -> Result<(), String> {
         let source = self.source.clone();
-        let known: Vec<_> = self
-            .entries
-            .iter()
-            .filter(|entry| entry.verified.is_some())
-            .map(|entry| entry.summary.root.clone())
-            .collect();
+        let known = self.catalog.verified_roots();
         self.start(next, move || Ok(scan_catalog(&source, refreshed, &known)))
     }
 
@@ -418,69 +492,13 @@ impl Host {
                 refreshed,
                 conflicts,
                 retained,
-            } => {
-                let mut ready = entries;
-                if refreshed && !diagnostics.is_empty() {
-                    // 同一目录或身份验证失败时保留上次已装配的源码和数据。
-                    for entry in self.entries.drain(..) {
-                        if entry.verified.is_some()
-                            && retained.contains(&entry.summary.root)
-                            && !conflicts.contains(&(
-                                entry.summary.id.clone(),
-                                entry.summary.version.clone(),
-                            ))
-                            && !ready.iter().any(|new| {
-                                new.summary.root == entry.summary.root
-                                    || (new.summary.id == entry.summary.id
-                                        && new.summary.version == entry.summary.version)
-                            })
-                        {
-                            ready.push(entry);
-                        }
-                    }
-                }
-                self.entries = ready;
-                self.diagnostics = diagnostics;
-                Ok(Page::Menu)
-            }
+            } => Ok(self.publish_catalog(entries, diagnostics, refreshed, conflicts, retained)),
             Loaded::Scenario {
                 path,
                 source_hint,
                 candidate,
                 previous,
-            } => {
-                let seed = self.next_seed();
-                let mut active = match candidate.and_then(|scenario| prepare(scenario, seed)) {
-                    Ok(active) => active,
-                    Err(error) => {
-                        let Some(previous) = previous else {
-                            return Err(error);
-                        };
-                        let active = prepare(previous, seed)?;
-                        self.error = Some(error);
-                        active
-                    }
-                };
-                if let Some(entry) = self
-                    .entries
-                    .iter_mut()
-                    .find(|entry| entry.summary.root == path)
-                {
-                    entry.verified = Some(active.scenario.clone());
-                }
-                active.source_hint = source_hint;
-                self.active = Some(active);
-                self.started(seed);
-                if self.smoke {
-                    let minute = self
-                        .active
-                        .as_ref()
-                        .and_then(|active| active.session.next_event_minute())
-                        .ok_or("没有待处理事件")?;
-                    self.advance(&Action::Advance(minute))?;
-                }
-                Ok(Page::InSession)
-            }
+            } => self.publish_scenario(path, source_hint, candidate, previous),
             Loaded::Preview(scenario) => {
                 let seed = self.next_seed();
                 self.active = Some(prepare(scenario, seed)?);
@@ -493,25 +511,95 @@ impl Host {
                 source_hint,
             } => self.publish_restore(scenario, *saved, source_hint),
             Loaded::SaveInspected(confirmation) => {
-                self.confirmation = Some(confirmation);
+                self.save.confirmation = Some(confirmation);
                 Ok(Page::InSession)
             }
-            Loaded::Saved { slot, summary } => {
-                if let Some(active) = &mut self.active {
-                    active.session_id = Some(summary.session_id);
+            Loaded::Saved { slot, summary } => Ok(self.publish_saved(slot, summary)),
+        }
+    }
+
+    fn publish_catalog(
+        &mut self,
+        mut entries: Vec<Entry>,
+        diagnostics: Vec<String>,
+        refreshed: bool,
+        conflicts: BTreeSet<(Id, String)>,
+        retained: BTreeSet<PathBuf>,
+    ) -> Page {
+        if refreshed && !diagnostics.is_empty() {
+            // 同一目录或身份验证失败时保留上次已装配的源码和数据。
+            for entry in self.catalog.entries.drain(..) {
+                let duplicate = entries.iter().any(|new| {
+                    new.summary.root == entry.summary.root
+                        || (new.summary.id == entry.summary.id
+                            && new.summary.version == entry.summary.version)
+                });
+                let conflicted =
+                    conflicts.contains(&(entry.summary.id.clone(), entry.summary.version.clone()));
+                if entry.verified.is_some()
+                    && retained.contains(&entry.summary.root)
+                    && !conflicted
+                    && !duplicate
+                {
+                    entries.push(entry);
                 }
-                self.notice = Some(format!(
-                    "{} {}",
-                    UiLocale::for_language(&self.language).label(
-                        "已保存到槽位",
-                        "已儲存至欄位",
-                        "Saved to slot"
-                    ),
-                    slot.number()
-                ));
-                Ok(Page::InSession)
             }
         }
+        self.catalog.entries = entries;
+        self.catalog.diagnostics = diagnostics;
+        Page::Menu
+    }
+
+    fn publish_scenario(
+        &mut self,
+        path: PathBuf,
+        source_hint: Option<PathBuf>,
+        candidate: Result<Arc<Scenario>, String>,
+        previous: Option<Arc<Scenario>>,
+    ) -> Result<Page, String> {
+        let seed = self.next_seed();
+        let mut active = match candidate.and_then(|scenario| prepare(scenario, seed)) {
+            Ok(active) => active,
+            Err(error) => {
+                let Some(previous) = previous else {
+                    return Err(error);
+                };
+                let active = prepare(previous, seed)?;
+                self.error = Some(error);
+                active
+            }
+        };
+        if let Some(entry) = self.catalog.find_mut(&path) {
+            entry.verified = Some(active.scenario.clone());
+        }
+        active.source_hint = source_hint;
+        self.active = Some(active);
+        self.started(seed);
+        if self.smoke {
+            let minute = self
+                .active
+                .as_ref()
+                .and_then(|active| active.session.next_event_minute())
+                .ok_or("没有待处理事件")?;
+            self.advance(&Action::Advance(minute))?;
+        }
+        Ok(Page::InSession)
+    }
+
+    fn publish_saved(&mut self, slot: Slot, summary: SaveSummary) -> Page {
+        if let Some(active) = &mut self.active {
+            active.session_id = Some(summary.session_id);
+        }
+        self.save.notice = Some(format!(
+            "{} {}",
+            UiLocale::for_language(&self.language).label(
+                "已保存到槽位",
+                "已儲存至欄位",
+                "Saved to slot"
+            ),
+            slot.number()
+        ));
+        Page::InSession
     }
 
     fn finish_pending(&mut self) -> Option<Page> {
@@ -549,13 +637,9 @@ impl Host {
 
     fn started(&mut self, seed: u64) {
         self.clock = SessionClock::default();
-        self.notice = None;
+        self.save.notice = None;
         self.history_page = 0;
-        if self.previewing {
-            self.preview_serial = self.preview_serial.wrapping_add(1);
-            self.trace.clear();
-            self.push_trace(format!("#{} · seed {seed}", self.preview_serial));
-        }
+        self.preview.start_run(seed);
     }
 
     fn advance(&mut self, action: &Action) -> Result<(), String> {
@@ -585,7 +669,7 @@ impl Host {
     fn apply_intent(&mut self, intent: Intent) -> Result<(), String> {
         let active = self.active.as_mut().ok_or("没有活动会话")?;
         let mut trace = Vec::new();
-        let result = if self.previewing {
+        let result = if self.preview.active {
             active
                 .session
                 .apply_traced(intent, &mut active.script, &mut trace)
@@ -593,7 +677,7 @@ impl Host {
             active.session.apply(intent, &mut active.script)
         }
         .map_err(|error| error.to_string());
-        if self.previewing {
+        if self.preview.active {
             let locale = UiLocale::for_language(&self.language);
             let committed = result.is_ok();
             let label = if committed {
@@ -617,40 +701,27 @@ impl Host {
                     } => (event, minute, source, Some((choice, option))),
                 };
                 let source = source.as_ref().map_or("–", Id::as_str);
-                self.push_trace(format!("{} · {event} ← {source} · {label}", minute.0));
+                self.preview
+                    .push_trace(format!("{} · {event} ← {source} · {label}", minute.0));
                 if let Some((choice, option)) = choice {
-                    self.push_trace(format!("  {choice} → {option}"));
+                    self.preview.push_trace(format!("  {choice} → {option}"));
                 }
                 if let Some(commands) = step.commands {
                     for (index, command) in commands.iter().enumerate() {
-                        self.push_trace(format!("  {} {command:?}", index + 1));
+                        self.preview
+                            .push_trace(format!("  {} {command:?}", index + 1));
                     }
                 }
             }
             if let Err(error) = &result {
-                self.push_trace(format!("{label} · {error}"));
+                self.preview.push_trace(format!("{label} · {error}"));
             }
         }
         result
     }
 
-    fn push_trace(&mut self, mut line: String) {
-        const MAX_LINES: usize = 96;
-        const MAX_CHARACTERS: usize = 1_024;
-        if self.trace.len() == MAX_LINES {
-            // 第一行保存试玩序号和种子，回看时始终可用。
-            let _ = self.trace.remove(1);
-        }
-        if let Some((end, _)) = line.char_indices().nth(MAX_CHARACTERS) {
-            line.truncate(end);
-            line.push('…');
-        }
-        self.trace.push_back(line);
-        self.trace_changed = true;
-    }
-
     fn advance_clock(&mut self, elapsed: Duration) {
-        if self.smoke || self.pending.is_some() || self.confirmation.is_some() {
+        if self.smoke || self.pending.is_some() || self.save.confirmation.is_some() {
             return;
         }
         if !self
@@ -782,11 +853,11 @@ pub(super) fn editor_updates(
     match *page.get() {
         Page::Workshop => {
             if let Some(scenario) = request.prepared_preview.take() {
-                host.console_open = request.console_open;
+                host.preview.console_open = request.console_open;
                 request.diagnostic = host.preview_prepared(scenario, &mut next).err();
             }
         }
-        Page::InSession if host.previewing => request.console_open = host.console_open,
+        Page::InSession if host.preview.active => request.console_open = host.preview.console_open,
         Page::Menu
             if request.rescan
                 && host.pending.is_none()
@@ -797,10 +868,10 @@ pub(super) fn editor_updates(
         }
         _ => {}
     }
-    if std::mem::take(&mut host.trace_changed) {
-        request.trace_lines = host.trace.iter().cloned().collect();
+    if let Some(lines) = host.preview.take_trace_update() {
+        request.trace_lines = lines;
     }
-    request.preview_active = host.previewing;
+    request.preview_active = host.preview.active;
 }
 
 pub(super) fn tick(

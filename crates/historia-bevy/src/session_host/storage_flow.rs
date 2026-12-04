@@ -19,11 +19,11 @@ pub(super) struct SaveConfirmation {
 
 impl Host {
     pub(super) fn inspect_slot(&mut self, slot: Slot) -> Result<(), String> {
-        if self.previewing || self.active.is_none() {
+        if self.preview.active || self.active.is_none() {
             return Err("当前无法保存会话".to_owned());
         }
         let storage = self.storage()?;
-        self.notice = None;
+        self.save.notice = None;
         self.spawn(move || {
             let previous = storage.summary(slot).map_err(|error| error.to_string())?;
             Ok(Loaded::SaveInspected(SaveConfirmation { slot, previous }))
@@ -33,7 +33,7 @@ impl Host {
     pub(super) fn confirm_save(&mut self) -> Result<(), String> {
         let storage = self.storage()?;
         let active = self.active.as_ref().ok_or("没有活动会话")?;
-        let confirmation = self.confirmation.take().ok_or("没有待确认的存档")?;
+        let confirmation = self.save.confirmation.take().ok_or("没有待确认的存档")?;
         let slot = confirmation.slot;
         let checkpoint = active.session.checkpoint();
         let session_id = active.session_id.clone();
@@ -107,7 +107,8 @@ impl Host {
     }
 
     fn storage(&self) -> Result<Storage, String> {
-        self.storage
+        self.save
+            .storage
             .clone()
             .ok_or_else(|| "无法确定本机存档目录".to_owned())
     }

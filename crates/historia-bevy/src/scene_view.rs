@@ -1,9 +1,105 @@
-//! 编辑器与运行时预览共用的内置场景素材。
+//! 场景预览网格与内置场景素材，供运行时界面与模组工坊共用。
 
 use bevy::picking::Pickable;
 use bevy::prelude::*;
 use bevy::ui::UiTransform;
-use historia_luau::workshop::Prefab;
+use historia_luau::workshop::{Prefab, Scene};
+
+const GRID_WIDTH: u8 = 8;
+const GRID_HEIGHT: u8 = 6;
+const EMPTY_TILE_COLOR: Color = Color::srgb(0.20, 0.27, 0.26);
+
+#[derive(Clone, Copy)]
+pub(super) struct SceneGridStyle {
+    column_gap: f32,
+    tile_width: f32,
+    tile_height: f32,
+    placeholder_size: f32,
+    flex_shrink: f32,
+}
+
+impl SceneGridStyle {
+    pub(super) const EDITOR: Self = Self {
+        column_gap: 3.0,
+        tile_width: 48.0,
+        tile_height: 40.0,
+        placeholder_size: 16.0,
+        flex_shrink: 0.0,
+    };
+
+    const PREVIEW: Self = Self {
+        column_gap: 2.0,
+        tile_width: 32.0,
+        tile_height: 28.0,
+        placeholder_size: 13.0,
+        flex_shrink: 1.0,
+    };
+}
+
+/// 以只读预览样式渲染场景网格。
+pub(super) fn spawn_scene(parent: &mut ChildSpawnerCommands, scene: &Scene) {
+    spawn_scene_grid(parent, scene, SceneGridStyle::PREVIEW, |_, _| ());
+}
+
+/// 按给定样式渲染场景网格，并为每个坐标格子附加调用方提供的额外组件。
+pub(super) fn spawn_scene_grid<B, F>(
+    parent: &mut ChildSpawnerCommands,
+    scene: &Scene,
+    style: SceneGridStyle,
+    mut tile_extra: F,
+) where
+    B: Bundle,
+    F: FnMut(u8, u8) -> B,
+{
+    for y in 0..GRID_HEIGHT {
+        parent
+            .spawn(Node {
+                flex_direction: FlexDirection::Row,
+                column_gap: Val::Px(style.column_gap),
+                ..default()
+            })
+            .with_children(|cells| {
+                for x in 0..GRID_WIDTH {
+                    spawn_scene_tile(cells, scene, x, y, style, tile_extra(x, y));
+                }
+            });
+    }
+}
+
+fn spawn_scene_tile<B: Bundle>(
+    cells: &mut ChildSpawnerCommands,
+    scene: &Scene,
+    x: u8,
+    y: u8,
+    style: SceneGridStyle,
+    extra: B,
+) {
+    let placement = scene.objects.iter().find(|item| item.x == x && item.y == y);
+    let (background, prefab) = placement
+        .map(|item| (prefab_color(item.kind), Some(item.kind)))
+        .unwrap_or((EMPTY_TILE_COLOR, None));
+    let node = Node {
+        width: Val::Px(style.tile_width),
+        height: Val::Px(style.tile_height),
+        justify_content: JustifyContent::Center,
+        align_items: AlignItems::Center,
+        flex_shrink: style.flex_shrink,
+        ..default()
+    };
+    cells
+        .spawn((extra, node, BackgroundColor(background)))
+        .with_children(|tile| {
+            if let Some(prefab) = prefab {
+                spawn_prefab(tile, prefab);
+            } else {
+                tile.spawn((
+                    Text::new("·"),
+                    crate::theme::text_style(style.placeholder_size),
+                    TextColor(Color::WHITE),
+                ));
+            }
+        });
+}
 
 pub(super) fn prefab_name(prefab: Prefab) -> &'static str {
     match prefab {

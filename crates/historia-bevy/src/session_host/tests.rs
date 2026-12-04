@@ -41,7 +41,8 @@ fn workshop_preview_uses_the_runtime_and_returns_to_the_draft() -> Result<(), Bo
     assert!(matches!(state, NextState::Pending(Page::InSession)));
     host.handle(&Action::Advance(Minute(5)), Page::InSession, &mut state);
     assert!(
-        host.trace
+        host.preview
+            .trace
             .iter()
             .any(|line| line.contains("conversation ← arrival"))
     );
@@ -51,7 +52,7 @@ fn workshop_preview_uses_the_runtime_and_returns_to_the_draft() -> Result<(), Bo
     host.handle(&Action::Exit, Page::InSession, &mut state);
     assert!(matches!(state, NextState::Pending(Page::Workshop)));
     assert!(host.active.is_none());
-    assert!(!host.previewing);
+    assert!(!host.preview.active);
     Ok(())
 }
 
@@ -73,8 +74,13 @@ fn startup_scan_shows_bundled_titles_without_loading_lua() -> Result<(), Box<dyn
         let source = LocalScenarios::new(Some(catalog.clone()));
         let mut host = Host::new(source.clone(), language.to_owned(), false);
         assert_eq!(host.publish(scan_catalog(&source, false, &[]))?, Page::Menu);
-        assert_eq!(host.entries.len(), 4);
-        assert!(host.entries.iter().all(|entry| entry.verified.is_none()));
+        assert_eq!(host.catalog.entries.len(), 4);
+        assert!(
+            host.catalog
+                .entries
+                .iter()
+                .all(|entry| entry.verified.is_none())
+        );
         let view = host.view(Page::Menu);
         for title in titles {
             assert!(view.actions.iter().any(|(label, _)| label.contains(title)));
@@ -168,11 +174,11 @@ fn failed_workshop_preview_returns_to_the_editor_with_diagnostic() -> Result<(),
         receiver,
         canceled: false,
     });
-    host.previewing = true;
+    host.preview.active = true;
     sender.send(Err("预览剧本读取失败".to_owned()))?;
     assert_eq!(host.finish_pending(), Some(Page::Workshop));
     assert_eq!(host.error.as_deref(), Some("预览剧本读取失败"));
-    assert!(!host.previewing);
+    assert!(!host.preview.active);
     Ok(())
 }
 
@@ -254,7 +260,7 @@ fn refresh_retains_only_previous_packages_still_available_without_a_conflict()
             0,
         ),
     ] {
-        host.entries = vec![Entry {
+        host.catalog.entries = vec![Entry {
             summary: ScenarioSummary {
                 root: root.clone(),
                 id: identity.0.clone(),
@@ -274,7 +280,7 @@ fn refresh_retains_only_previous_packages_still_available_without_a_conflict()
             retained,
         };
         assert_eq!(host.publish(loaded)?, Page::Menu);
-        assert_eq!(host.entries.len(), expected);
+        assert_eq!(host.catalog.entries.len(), expected);
     }
     Ok(())
 }
@@ -374,11 +380,17 @@ fn workshop_trace_reports_a_rolled_back_intent() -> Result<(), Box<dyn Error>> {
         &mut next,
     );
     assert!(
-        host.trace
+        host.preview
+            .trace
             .iter()
             .any(|line| line.contains("arrive ← – · Rolled back"))
     );
-    assert!(host.trace.iter().any(|line| line.contains("undeclared")));
+    assert!(
+        host.preview
+            .trace
+            .iter()
+            .any(|line| line.contains("undeclared"))
+    );
     let snapshot = host.active.as_ref().ok_or("没有会话")?.session.snapshot();
     assert_eq!(snapshot.minute, Minute(0));
     assert!(snapshot.timeline.is_empty());
@@ -394,19 +406,19 @@ fn host_saves_and_restores_a_pending_choice_from_a_slot() -> Result<(), Box<dyn 
     fs::create_dir(&empty)?;
     let source = LocalScenarios::new(Some(empty));
     let mut host = Host::new(source.clone(), "en".to_owned(), false);
-    host.storage = Some(storage.clone());
+    host.save.storage = Some(storage.clone());
     let mut next = NextState::default();
     open_and_wait(&mut host, &mut next, &catalog.join("town-letter"))?;
     host.handle(&Action::Advance(Minute(480)), Page::InSession, &mut next);
     let before = host.active.as_ref().ok_or("没有会话")?.session.checkpoint();
     host.handle(&Action::InspectSave(Slot::Two), Page::InSession, &mut next);
     wait_for_host(&mut host, Page::InSession)?;
-    assert!(host.confirmation.is_some());
+    assert!(host.save.confirmation.is_some());
     host.handle(&Action::ConfirmSave, Page::InSession, &mut next);
     wait_for_host(&mut host, Page::InSession)?;
-    assert!(host.notice.is_some());
+    assert!(host.save.notice.is_some());
     let mut reopened = Host::new(source, "zh-Hant".to_owned(), false);
-    reopened.storage = Some(storage);
+    reopened.save.storage = Some(storage);
     reopened.handle(&Action::LoadSlot(Slot::Two), Page::Menu, &mut next);
     wait_for_host(&mut reopened, Page::InSession)?;
     let session = &reopened.active.as_ref().ok_or("没有恢复的会话")?.session;
