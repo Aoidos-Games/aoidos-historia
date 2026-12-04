@@ -1,6 +1,12 @@
 {
     "rust-analyzer.check.command": "clippy",
     "luau-lsp.platform.type": "standard",
+    "luau-lsp.fflags.enableNewSolver": true,
+    "luau-lsp.types.definitionFiles": {
+        "@historia": "crates/historia-luau/types/historia.d.luau"
+    },
     "luau-lsp.analyzeLuaFiles": false,
-    "luau-lsp.studioPlugin.enabled": true
+    "luau-lsp.sourcemap.enabled": false,
+    "luau-lsp.sourcemap.autogenerate": false,
+    "luau-lsp.studioPlugin.enabled": false
 }

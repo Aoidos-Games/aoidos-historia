@@ -1,6 +1,6 @@
 //! 运行实际 Luau 字节码，验证宿主边界及失败后的恢复。
 
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::path::Path;
 
@@ -43,35 +43,9 @@ fn scheduled() -> Event {
 
 #[test]
 fn translates_both_event_shapes_and_all_commands() {
-    let mut script = build(
-        r#"
-        return function(event, context)
-            assert(context.protagonist == "player")
-            assert(context.facts.person == "friend" and context.facts.flag == true)
-            assert(context.facts.score == -1 and context.facts.absent == nil)
-            assert(context.relationships.friend == 7)
-            if event.kind == "ScheduledEvent" then
-                assert(event.event == "opening" and event.minute == 4 and event.source == nil)
-                assert(event.choice == nil and event.option == nil)
-                return {
-                    {kind = "SetFact", fact = "flag", value = false},
-                    {kind = "SetFact", fact = "person", value = "player"},
-                    {kind = "SetFact", fact = "score", value = -2147483648},
-                    {kind = "AdjustRelationship", person = "friend", delta = 2147483647},
-                    {kind = "ScheduleEvent", event = "later", minute = 4294967295},
-                    {kind = "OfferChoice", choice = "decision"},
-                }
-            end
-            assert(event.kind == "ChoiceMade" and event.event == "later")
-            assert(event.source == "opening" and event.minute == 4294967295)
-            assert(event.choice == "decision" and event.option == "accept")
-            return {
-                {kind = "RecordMoment", key = "entry.accepted"},
-                {kind = "EndSession", key = "entry.ended"},
-            }
-        end
-        "#,
-    )
+    let mut script = build(include_str!(
+        "../../../../tests/luau/fixtures/positive/script-api.luau"
+    ))
     .unwrap();
     assert_eq!(
         eval(&mut script, &scheduled()).unwrap(),
@@ -119,6 +93,91 @@ fn translates_both_event_shapes_and_all_commands() {
             },
         ]
     );
+}
+
+#[test]
+fn command_types_match_the_exhaustive_rust_protocol() {
+    let declarations = include_str!("../../types/historia.d.luau");
+    let command_union = declarations
+        .split_once("export type HistoriaCommand =")
+        .and_then(|(_, tail)| tail.split_once("export type HistoriaRule ="))
+        .map(|(command_union, _)| command_union)
+        .expect("historia.d.luau 必须声明 HistoriaCommand 和 HistoriaRule");
+
+    let normalized = command_union
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut declared = normalized
+        .split('|')
+        .map(|variant| {
+            let variant = variant
+                .trim()
+                .strip_prefix('{')
+                .and_then(|variant| variant.strip_suffix('}'))
+                .expect("HistoriaCommand 的每个成员必须是对象类型");
+            let mut fields = variant.split(',').map(str::trim);
+            let kind = fields
+                .next()
+                .and_then(|field| field.strip_prefix("kind: \"")?.strip_suffix('"'))
+                .expect("命令成员必须以字符串字面量 kind 开始");
+            let mut field_names = fields
+                .map(|field| {
+                    field
+                        .split_once(':')
+                        .map(|(name, _)| name.trim())
+                        .expect("命令字段必须声明类型")
+                })
+                .collect::<Vec<_>>();
+            field_names.sort_unstable();
+            (kind, field_names)
+        })
+        .collect::<Vec<_>>();
+    declared.sort_unstable_by_key(|(kind, _)| *kind);
+
+    let rust = [
+        Command::SetFact {
+            fact: id("fact"),
+            value: Fact::Bool(true),
+        },
+        Command::AdjustRelationship {
+            person: id("person"),
+            delta: 0,
+        },
+        Command::ScheduleEvent {
+            event: id("event"),
+            minute: Minute(0),
+        },
+        Command::OfferChoice {
+            choice: id("choice"),
+        },
+        Command::RecordMoment { key: String::new() },
+        Command::EndSession { key: String::new() },
+    ];
+    let mut actual = rust
+        .iter()
+        .map(|command| match command {
+            Command::SetFact { fact: _, value: _ } => ("SetFact", vec!["fact", "value"]),
+            Command::AdjustRelationship {
+                person: _,
+                delta: _,
+            } => ("AdjustRelationship", vec!["person", "delta"]),
+            Command::ScheduleEvent {
+                event: _,
+                minute: _,
+            } => ("ScheduleEvent", vec!["event", "minute"]),
+            Command::OfferChoice { choice: _ } => ("OfferChoice", vec!["choice"]),
+            Command::RecordMoment { key: _ } => ("RecordMoment", vec!["key"]),
+            Command::EndSession { key: _ } => ("EndSession", vec!["key"]),
+        })
+        .map(|(kind, mut fields)| {
+            fields.sort_unstable();
+            (kind, fields)
+        })
+        .collect::<Vec<_>>();
+    actual.sort_unstable_by_key(|(kind, _)| *kind);
+
+    assert_eq!(declared, actual, "Rust 命令与 historia.d.luau 必须一一对应");
 }
 
 #[test]

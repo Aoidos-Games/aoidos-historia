@@ -16,7 +16,6 @@ const LUAU_SOURCE_ROOTS: [&str; 3] = [
     "crates/historia-luau/src/workshop",
 ];
 const LUAU_DEFINITIONS: &str = "crates/historia-luau/types/historia.d.luau";
-const TOOLCHAIN_DEFINITIONS: &str = "tests/luau/definitions/toolchain.d.luau";
 const NEGATIVE_FIXTURES: &str = "tests/luau/fixtures/negative";
 const BAD_FORMAT: &str = "tests/luau/fixtures/negative/toolchain/formatting.luau";
 const BAD_TYPE: &str = "tests/luau/fixtures/negative/toolchain/type-mismatch.luau";
@@ -41,6 +40,7 @@ pub(super) fn format(project: &Project, check: bool) -> Result {
 
 pub(super) fn lint(project: &Project) -> Result {
     crate::layering::check(project)?;
+    require_luau_definitions(project)?;
     run(project.cargo().args([
         "clippy",
         "--locked",
@@ -95,22 +95,22 @@ fn stylua(project: &Project, check: bool) -> Result<Command> {
 
 fn luau_analyze(project: &Project) -> Result<Command> {
     let mut command = project.command(Tool::LuauLsp.resolve(project)?);
-    let definitions = if project.root().join(LUAU_DEFINITIONS).try_exists()? {
-        LUAU_DEFINITIONS
-    } else {
-        TOOLCHAIN_DEFINITIONS
-    };
-    if !project.root().join(definitions).is_file() {
-        return Err(format!("缺少 Luau 声明文件 {definitions}").into());
-    }
+    require_luau_definitions(project)?;
     command.args([
         "analyze",
         "--platform=standard",
         "--flag:LuauSolverV2=true",
         "--definitions",
-        &format!("@historia={definitions}"),
+        &format!("@historia={LUAU_DEFINITIONS}"),
     ]);
     Ok(command)
+}
+
+fn require_luau_definitions(project: &Project) -> Result {
+    if !project.root().join(LUAU_DEFINITIONS).is_file() {
+        return Err(format!("缺少 Luau 声明文件 {LUAU_DEFINITIONS}").into());
+    }
+    Ok(())
 }
 
 fn luau_sources(root: &Path) -> Result<Vec<PathBuf>> {
