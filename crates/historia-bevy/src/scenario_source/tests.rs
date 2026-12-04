@@ -1,32 +1,13 @@
 #![allow(clippy::expect_used)]
 
 use std::fs;
-use std::sync::atomic::{AtomicUsize, Ordering};
+
+use crate::test_support::Scratch as SharedScratch;
 
 use super::*;
 
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new() -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        loop {
-            let nonce = NEXT.fetch_add(1, Ordering::Relaxed);
-            let path =
-                env::temp_dir().join(format!("historia source {} {nonce}", std::process::id()));
-            match fs::create_dir(&path) {
-                Ok(()) => return Self(path),
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(error) => panic!("cannot create test directory: {error}"),
-            }
-        }
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+fn scratch() -> SharedScratch {
+    SharedScratch::new("historia-source").expect("create test directory")
 }
 
 fn manifest(path: &Path, version: &str) {
@@ -97,7 +78,7 @@ fn uses_platform_data_directories_with_absolute_environment_paths() {
 
 #[test]
 fn chooses_install_location_and_only_falls_back_inside_checkout() {
-    let scratch = Scratch::new();
+    let scratch = scratch();
     let checkout = scratch.0.join("checkout");
     let development = checkout.join("scenarios");
     let foreign = scratch.0.join("foreign working directory");
@@ -124,7 +105,7 @@ fn chooses_install_location_and_only_falls_back_inside_checkout() {
 
 #[test]
 fn honors_explicit_catalog_override() {
-    let scratch = Scratch::new();
+    let scratch = scratch();
     let override_root = scratch.0.join("only my scenarios");
     let source = LocalScenarios::new(Some(override_root.clone()));
     assert_eq!(
@@ -144,7 +125,7 @@ fn honors_explicit_catalog_override() {
 
 #[test]
 fn isolates_primary_failure_and_ignores_absent_optional_root() {
-    let scratch = Scratch::new();
+    let scratch = scratch();
     let missing = scratch.0.join("missing catalog");
     let available = scratch.0.join("available catalog");
     manifest(&available.join("one"), "1.0.0");
@@ -168,7 +149,7 @@ fn isolates_primary_failure_and_ignores_absent_optional_root() {
 
 #[test]
 fn rejects_all_copies_of_a_version_across_sources() {
-    let scratch = Scratch::new();
+    let scratch = scratch();
     let primary = scratch.0.join("installation");
     let player = scratch.0.join("player");
     manifest(&primary.join("cross root"), "1.0.0");
@@ -211,7 +192,7 @@ fn rejects_all_copies_of_a_version_across_sources() {
 
 #[test]
 fn scans_canonical_aliases_of_a_source_once() {
-    let scratch = Scratch::new();
+    let scratch = scratch();
     let primary = scratch.0.join("shared");
     manifest(&primary.join("one"), "1.0.0");
     let player = primary.join("..").join("shared");

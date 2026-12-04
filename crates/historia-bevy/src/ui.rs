@@ -7,8 +7,9 @@ use bevy::text::EditableText;
 use bevy::ui_widgets::{Activate, Button, TextInput, observe};
 use historia_core::Minute;
 
-use crate::session_host::{Action, Host, Page};
-use crate::workshop::{self, EditorRequest};
+use crate::navigation::{EditorRequest, Page};
+use crate::session_host::{Action, Host};
+use crate::workshop;
 
 const UI_FONT: Handle<Font> = bevy::asset::uuid_handle!("f10948e8-3275-49ae-a39b-fc5e31e262b2");
 
@@ -155,126 +156,153 @@ pub(super) fn render(
             ScrollPosition(scroll),
         ))
         .with_children(|panel| {
-            panel.spawn((
-                Text::new(view.title),
-                Node {
-                    flex_shrink: 0.0,
-                    ..default()
-                },
-                text_style(32.0),
-                TextColor(Color::srgb(0.98, 0.88, 0.70)),
-            ));
-            if let Some((minute, clock)) = view.clock {
-                panel.spawn((
-                    ClockLabel(minute),
-                    Text::new(clock),
-                    text_style(17.0),
-                    TextColor(Color::WHITE),
-                ));
-            }
-            if !view.controls.is_empty() {
-                panel
-                    .spawn(Node {
-                        flex_wrap: FlexWrap::Wrap,
-                        column_gap: Val::Px(8.0),
-                        row_gap: Val::Px(6.0),
-                        flex_shrink: 0.0,
-                        ..default()
-                    })
-                    .with_children(|row| {
-                        for (label, action) in view.controls {
-                            row.spawn((
-                                Button,
-                                ActionButton(action),
-                                observe(enqueue),
-                                button_node(),
-                                button_color(),
-                            ))
-                            .with_child((
-                                Text::new(label),
-                                text_style(15.0),
-                                TextColor(Color::WHITE),
-                            ));
-                        }
-                    });
-            }
+            spawn_header(panel, view.title, view.clock);
+            spawn_controls(panel, view.controls);
             if let Some((label, submit)) = view.fast_forward {
-                panel
-                    .spawn(Node {
-                        align_items: AlignItems::Center,
-                        column_gap: Val::Px(8.0),
-                        flex_shrink: 0.0,
-                        ..default()
-                    })
-                    .with_children(|row| {
-                        row.spawn((Text::new(label), text_style(15.0), TextColor(Color::WHITE)));
-                        let mut input = EditableText::new(target);
-                        input.max_characters = Some(10);
-                        row.spawn((
-                            FastForwardField,
-                            TextInput,
-                            TabIndex(0),
-                            input,
-                            Node {
-                                width: Val::Px(124.0),
-                                min_height: Val::Px(34.0),
-                                padding: UiRect::all(Val::Px(6.0)),
-                                ..default()
-                            },
-                            BackgroundColor(Color::srgb(0.23, 0.29, 0.27)),
-                            text_style(15.0),
-                            TextColor(Color::WHITE),
-                        ));
-                        row.spawn((
-                            Button,
-                            observe(enqueue_fast_forward),
-                            button_node(),
-                            button_color(),
-                        ))
-                        .with_child((
-                            Text::new(submit),
-                            text_style(15.0),
-                            TextColor(Color::WHITE),
-                        ));
-                    });
+                spawn_fast_forward(panel, label, submit, target);
             }
             if let Some(scene) = &view.scene {
                 workshop::spawn_scene(panel, scene);
             }
-            for line in view.lines {
-                panel.spawn((
-                    Text::new(line),
-                    Node {
-                        flex_shrink: 0.0,
-                        ..default()
-                    },
-                    text_style(17.0),
-                    TextColor(Color::srgb(0.93, 0.91, 0.87)),
+            spawn_body_and_actions(panel, view.lines, view.error, view.actions);
+        });
+}
+
+fn spawn_header(panel: &mut ChildSpawnerCommands, title: String, clock: Option<(Minute, String)>) {
+    panel.spawn((
+        Text::new(title),
+        Node {
+            flex_shrink: 0.0,
+            ..default()
+        },
+        text_style(32.0),
+        TextColor(Color::srgb(0.98, 0.88, 0.70)),
+    ));
+    if let Some((minute, clock)) = clock {
+        panel.spawn((
+            ClockLabel(minute),
+            Text::new(clock),
+            text_style(17.0),
+            TextColor(Color::WHITE),
+        ));
+    }
+}
+
+fn spawn_controls(panel: &mut ChildSpawnerCommands, controls: Vec<(String, Action)>) {
+    if controls.is_empty() {
+        return;
+    }
+    panel
+        .spawn(Node {
+            flex_wrap: FlexWrap::Wrap,
+            column_gap: Val::Px(8.0),
+            row_gap: Val::Px(6.0),
+            flex_shrink: 0.0,
+            ..default()
+        })
+        .with_children(|row| {
+            for (label, action) in controls {
+                row.spawn((
+                    Button,
+                    ActionButton(action),
+                    observe(enqueue),
+                    button_node(),
+                    button_color(),
+                ))
+                .with_child((
+                    Text::new(label),
+                    text_style(15.0),
+                    TextColor(Color::WHITE),
                 ));
-            }
-            if let Some(error) = view.error {
-                panel.spawn((
-                    Text::new(error),
-                    Node {
-                        flex_shrink: 0.0,
-                        ..default()
-                    },
-                    text_style(17.0),
-                    TextColor(Color::srgb(1.0, 0.62, 0.52)),
-                ));
-            }
-            for (label, action) in view.actions {
-                panel
-                    .spawn((
-                        Button,
-                        ActionButton(action),
-                        observe(enqueue),
-                        button_node(),
-                        button_color(),
-                    ))
-                    .with_child((Text::new(label), text_style(17.0), TextColor(Color::WHITE)));
             }
         });
+}
+
+fn spawn_fast_forward(
+    panel: &mut ChildSpawnerCommands,
+    label: String,
+    submit: String,
+    target: String,
+) {
+    panel
+        .spawn(Node {
+            align_items: AlignItems::Center,
+            column_gap: Val::Px(8.0),
+            flex_shrink: 0.0,
+            ..default()
+        })
+        .with_children(|row| {
+            row.spawn((Text::new(label), text_style(15.0), TextColor(Color::WHITE)));
+            let mut input = EditableText::new(target);
+            input.max_characters = Some(10);
+            row.spawn((
+                FastForwardField,
+                TextInput,
+                TabIndex(0),
+                input,
+                Node {
+                    width: Val::Px(124.0),
+                    min_height: Val::Px(34.0),
+                    padding: UiRect::all(Val::Px(6.0)),
+                    ..default()
+                },
+                BackgroundColor(Color::srgb(0.23, 0.29, 0.27)),
+                text_style(15.0),
+                TextColor(Color::WHITE),
+            ));
+            row.spawn((
+                Button,
+                observe(enqueue_fast_forward),
+                button_node(),
+                button_color(),
+            ))
+            .with_child((
+                Text::new(submit),
+                text_style(15.0),
+                TextColor(Color::WHITE),
+            ));
+        });
+}
+
+fn spawn_body_and_actions(
+    panel: &mut ChildSpawnerCommands,
+    lines: Vec<String>,
+    error: Option<String>,
+    actions: Vec<(String, Action)>,
+) {
+    for line in lines {
+        panel.spawn((
+            Text::new(line),
+            Node {
+                flex_shrink: 0.0,
+                ..default()
+            },
+            text_style(17.0),
+            TextColor(Color::srgb(0.93, 0.91, 0.87)),
+        ));
+    }
+    if let Some(error) = error {
+        panel.spawn((
+            Text::new(error),
+            Node {
+                flex_shrink: 0.0,
+                ..default()
+            },
+            text_style(17.0),
+            TextColor(Color::srgb(1.0, 0.62, 0.52)),
+        ));
+    }
+    for (label, action) in actions {
+        panel
+            .spawn((
+                Button,
+                ActionButton(action),
+                observe(enqueue),
+                button_node(),
+                button_color(),
+            ))
+            .with_child((Text::new(label), text_style(17.0), TextColor(Color::WHITE)));
+    }
 }
 
 fn button_node() -> Node {
@@ -294,5 +322,94 @@ pub(super) fn text_style(size: f32) -> TextFont {
     TextFont {
         font: FontSource::list([FontSource::Handle(UI_FONT), FontSource::sans_serif()]),
         ..TextFont::from_font_size(size)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::scenario_source::LocalScenarios;
+
+    #[test]
+    fn menu_edit_action_populates_editor_request_and_transitions_to_workshop() {
+        let mut app = App::new();
+        let source = LocalScenarios::new(None);
+        let target = PathBuf::from("scenarios/tea-at-the-ferry");
+        app.insert_resource(Actions(Some(Action::Edit(Some(target.clone()), true))))
+            .insert_resource(EditorRequest {
+                diagnostic: Some("旧诊断".to_owned()),
+                ..default()
+            })
+            .insert_resource(State::new(Page::Menu))
+            .insert_resource(NextState::<Page>::Unchanged)
+            .insert_non_send(Host::new(source, "zh-Hans".to_owned(), false))
+            .add_systems(Update, input);
+
+        app.update();
+
+        assert!(app.world().resource::<Actions>().0.is_none());
+        let request = app.world().resource::<EditorRequest>();
+        assert!(request.fresh);
+        assert!(request.copy);
+        assert_eq!(request.open.as_ref(), Some(&target));
+        assert!(request.diagnostic.is_none());
+        assert!(matches!(
+            *app.world().resource::<NextState<Page>>(),
+            NextState::Pending(Page::Workshop)
+        ));
+    }
+
+    #[test]
+    fn edit_action_outside_menu_does_not_overwrite_editor_request() {
+        let mut app = App::new();
+        let existing = PathBuf::from("scenarios/kept");
+        app.insert_resource(Actions(Some(Action::Edit(
+            Some(PathBuf::from("scenarios/ignored")),
+            true,
+        ))))
+        .insert_resource(EditorRequest {
+            open: Some(existing.clone()),
+            diagnostic: Some("保留诊断".to_owned()),
+            ..default()
+        })
+        .insert_resource(State::new(Page::InSession))
+        .insert_resource(NextState::<Page>::Unchanged)
+        .insert_non_send(Host::new(LocalScenarios::new(None), "en".to_owned(), false))
+        .add_systems(Update, input);
+
+        app.update();
+
+        let request = app.world().resource::<EditorRequest>();
+        assert_eq!(request.open.as_ref(), Some(&existing));
+        assert_eq!(request.diagnostic.as_deref(), Some("保留诊断"));
+        assert!(!request.fresh);
+        assert!(matches!(
+            *app.world().resource::<NextState<Page>>(),
+            NextState::Unchanged
+        ));
+    }
+
+    #[test]
+    fn update_clock_label_leaves_cached_text_untouched_when_no_session_is_active() {
+        let mut app = App::new();
+        app.insert_non_send(Host::new(
+            LocalScenarios::new(None),
+            "zh-Hans".to_owned(),
+            false,
+        ))
+        .add_systems(Update, update_clock_label);
+        let label = app
+            .world_mut()
+            .spawn((ClockLabel(Minute(0)), Text::new("初始时钟")))
+            .id();
+
+        app.update();
+
+        assert_eq!(
+            app.world().get::<Text>(label).map(|text| text.0.as_str()),
+            Some("初始时钟")
+        );
     }
 }

@@ -3,8 +3,10 @@
 use bevy::prelude::*;
 use bevy::ui_widgets::ScrollArea;
 
+use crate::navigation::EditorRequest;
+
 use super::source::SourceStatus;
-use super::{Action, Editor, EditorRequest, add_button};
+use super::{Action, Editor, add_button};
 
 #[derive(Component)]
 pub(super) struct Console;
@@ -160,4 +162,71 @@ fn add_line(panel: &mut ChildSpawnerCommands, line: String, diagnostic: bool) {
             Color::srgb(0.82, 0.88, 0.82)
         }),
     ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn console_texts(world: &mut World) -> Vec<String> {
+        let mut query = world.query::<&Text>();
+        query.iter(world).map(|text| text.0.clone()).collect()
+    }
+
+    #[test]
+    fn console_projects_collapsed_and_expanded_states_with_diagnostic_and_trace() {
+        let mut app = App::new();
+        app.insert_resource(Editor::default())
+            .insert_resource(EditorRequest {
+                console_open: false,
+                diagnostic: Some("剧本校验失败".to_owned()),
+                trace_lines: vec!["event -> arrival".to_owned()],
+                ..default()
+            })
+            .add_systems(Update, update);
+        let console_entity = app.world_mut().spawn(Console).id();
+
+        app.update();
+        assert!(console_texts(app.world_mut()).is_empty());
+
+        app.world_mut().resource_mut::<EditorRequest>().console_open = true;
+        app.update();
+        let texts = console_texts(app.world_mut());
+        assert!(texts.iter().any(|line| line == "剧本校验失败"));
+        assert!(texts.iter().any(|line| line == "event -> arrival"));
+        let children_after_open = app
+            .world()
+            .get::<Children>(console_entity)
+            .map_or(0, Children::len);
+        assert_eq!(children_after_open, 2);
+
+        // 状态未变时跳过重建，保留已有子节点。
+        let first_child = app
+            .world()
+            .get::<Children>(console_entity)
+            .and_then(|children| children.first().copied());
+        app.update();
+        let first_child_again = app
+            .world()
+            .get::<Children>(console_entity)
+            .and_then(|children| children.first().copied());
+        assert_eq!(first_child, first_child_again);
+    }
+
+    #[test]
+    fn open_console_without_trace_shows_empty_placeholder() {
+        let mut app = App::new();
+        app.insert_resource(Editor::default())
+            .insert_resource(EditorRequest {
+                console_open: true,
+                ..default()
+            })
+            .add_systems(Update, update);
+        app.world_mut().spawn(Console);
+
+        app.update();
+
+        let texts = console_texts(app.world_mut());
+        assert_eq!(texts, ["暂无试玩记录 / No preview trace yet"]);
+    }
 }

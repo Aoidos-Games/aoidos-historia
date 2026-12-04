@@ -1,10 +1,13 @@
 //! 桌面启动入口与会话插件装配。
 
 mod desktop_smoke;
+mod navigation;
 mod scenario_source;
 mod session_clock;
 mod session_host;
 mod storage;
+#[cfg(test)]
+mod test_support;
 mod ui;
 mod workshop;
 
@@ -15,7 +18,8 @@ use std::process::ExitCode;
 
 use bevy::prelude::*;
 use historia_luau::normalize_locale;
-use session_host::{Host, Page, UiLocale};
+use navigation::Page;
+use session_host::{Host, UiLocale};
 
 struct Launch {
     catalog: Option<PathBuf>,

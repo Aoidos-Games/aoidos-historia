@@ -1,0 +1,328 @@
+//! 将宿主与会话状态投影为界面只读视图。
+
+use historia_core::{Minute, Phase, Snapshot};
+use historia_luau::{choice_key, option_key};
+
+use crate::navigation::Page;
+use crate::session_clock::RATES;
+use crate::storage::Slot;
+
+use super::{Action, Active, HISTORY_PAGE_SIZE, Host, UiLocale, View};
+
+impl Host {
+    pub fn view(&self, page: Page) -> View {
+        let ui_locale = UiLocale::for_language(&self.language);
+        let mut view = View {
+            title: ui_locale.label("往事录", "往事錄", "Aoidos Historia"),
+            lines: Vec::new(),
+            actions: Vec::new(),
+            controls: Vec::new(),
+            error: self.error.clone(),
+            scene: None,
+            fast_forward: None,
+            clock: None,
+        };
+        match page {
+            Page::Menu => self.populate_menu(&mut view, ui_locale),
+            Page::Loading => populate_loading(&mut view, ui_locale),
+            Page::InSession => self.populate_in_session(&mut view, ui_locale),
+            Page::Workshop => {}
+        }
+        view
+    }
+
+    fn populate_menu(&self, view: &mut View, ui_locale: UiLocale) {
+        view.lines.push(ui_locale.label(
+            "选择官方剧本或模组。",
+            "選擇官方劇本或模組。",
+            "Choose an official scenario or a mod.",
+        ));
+        view.lines.extend(self.diagnostics.iter().cloned());
+        view.actions.push((
+            ui_locale.label("模组工坊", "模組工坊", "Mod workshop"),
+            Action::Edit(None, false),
+        ));
+        for entry in &self.entries {
+            let official = self.source.is_official(&entry.summary.root);
+            let title = entry
+                .verified
+                .as_ref()
+                .and_then(|scenario| scenario.text(&self.language, &scenario.title_key))
+                .or_else(|| entry.summary.title(&self.language))
+                .unwrap_or(entry.summary.id.as_str());
+            let source = if official {
+                ui_locale.label("官方剧本", "官方劇本", "Official scenario")
+            } else {
+                ui_locale.label("模组", "模組", "Mod")
+            };
+            view.actions.push((
+                format!("{title} · {} · {source}", entry.summary.version),
+                Action::Open(entry.summary.root.clone()),
+            ));
+            let label = if official {
+                ui_locale.label(
+                    "从剧本创建模组",
+                    "從劇本建立模組",
+                    "Create a mod from scenario",
+                )
+            } else {
+                ui_locale.label("编辑模组", "編輯模組", "Edit mod")
+            };
+            view.actions.push((
+                format!("{label} · {title} · {}", entry.summary.version),
+                Action::Edit(Some(entry.summary.root.clone()), official),
+            ));
+        }
+        view.actions.push((
+            ui_locale.label("重新扫描", "重新掃描", "Rescan"),
+            Action::Rescan,
+        ));
+        if self.storage.is_some() {
+            for slot in Slot::ALL {
+                view.controls.push((
+                    format!(
+                        "{} {}",
+                        ui_locale.label("读取槽位", "讀取欄位", "Load slot"),
+                        slot.number()
+                    ),
+                    Action::LoadSlot(slot),
+                ));
+            }
+        }
+    }
+
+    fn populate_in_session(&self, view: &mut View, ui_locale: UiLocale) {
+        if let Some(active) = &self.active {
+            let session = active.session.snapshot();
+            view.title = self.resolve_message(active, &active.scenario.title_key);
+            if !active.scenario.scene.objects.is_empty() {
+                view.scene = Some(active.scenario.scene.clone());
+            }
+            view.clock = self.clock_text();
+            self.append_timeline(view, active, session, ui_locale);
+            self.append_phase_controls(view, active, session, ui_locale);
+            if let Some(notice) = &self.notice {
+                view.lines.push(notice.clone());
+            }
+            if self.apply_pending_or_confirmation(view, ui_locale) {
+                return;
+            }
+            self.append_runtime_controls(view, session, ui_locale);
+        }
+        let label = if self.previewing {
+            ui_locale.label("回到工坊", "返回工坊", "Back to workshop")
+        } else {
+            ui_locale.label("返回内容列表", "返回內容列表", "Back to content list")
+        };
+        view.actions.push((label, Action::Exit));
+    }
+
+    fn resolve_message(&self, active: &Active, key: &str) -> String {
+        if let Some(message) = active.scenario.text(&self.language, key) {
+            return message.to_owned();
+        }
+        if self
+            .unresolved_keys
+            .borrow_mut()
+            .insert((active.scenario.id.clone(), key.to_owned()))
+        {
+            eprintln!(
+                "unresolved scenario message key {:?} in {}",
+                key, active.scenario.id
+            );
+        }
+        key.to_owned()
+    }
+
+    fn append_timeline(
+        &self,
+        view: &mut View,
+        active: &Active,
+        session: &Snapshot,
+        ui_locale: UiLocale,
+    ) {
+        let ended = matches!(session.phase, Phase::Ended { .. });
+        let history = if ended { HISTORY_PAGE_SIZE } else { 7 };
+        let skip = if ended {
+            self.history_page.saturating_mul(HISTORY_PAGE_SIZE)
+        } else {
+            0
+        };
+        view.lines.extend(
+            session
+                .timeline
+                .iter()
+                .rev()
+                .skip(skip)
+                .take(history)
+                .rev()
+                .map(|moment| {
+                    format!(
+                        "{} · {}",
+                        format_minute(ui_locale, moment.minute),
+                        self.resolve_message(active, &moment.key)
+                    )
+                }),
+        );
+        if ended {
+            if skip > 0 {
+                view.controls.push((
+                    ui_locale.label("较新记录", "較新紀錄", "Newer entries"),
+                    Action::NewerHistory,
+                ));
+            }
+            if session.timeline.len() > skip.saturating_add(history) {
+                view.controls.push((
+                    ui_locale.label("较早记录", "較早紀錄", "Older entries"),
+                    Action::OlderHistory,
+                ));
+            }
+        }
+    }
+
+    fn append_phase_controls(
+        &self,
+        view: &mut View,
+        active: &Active,
+        session: &Snapshot,
+        ui_locale: UiLocale,
+    ) {
+        match &session.phase {
+            Phase::Running => {
+                if let Some(minute) = active.session.next_event_minute() {
+                    view.actions.push((
+                        ui_locale.label("推进到下一事件", "推進至下一事件", "Next event"),
+                        Action::Advance(minute),
+                    ));
+                }
+            }
+            Phase::AwaitingChoice {
+                instance,
+                choice,
+                options,
+            } => {
+                view.lines
+                    .push(self.resolve_message(active, &choice_key(choice)));
+                view.actions.extend(options.iter().map(|option| {
+                    (
+                        self.resolve_message(active, &option_key(option)),
+                        Action::Choose(*instance, option.clone()),
+                    )
+                }));
+            }
+            Phase::Ended { key } => {
+                view.lines.push(self.resolve_message(active, key));
+            }
+        }
+    }
+
+    /// 当存档后台任务进行中或等待覆盖确认时接管操作按钮，返回 `true` 表示跳过常规控件。
+    fn apply_pending_or_confirmation(&self, view: &mut View, ui_locale: UiLocale) -> bool {
+        if self.pending.is_some() {
+            view.lines.push(ui_locale.label(
+                "正在处理存档…",
+                "正在處理存檔…",
+                "Working with save slot…",
+            ));
+            view.actions.clear();
+            return true;
+        }
+        let Some(confirmation) = &self.confirmation else {
+            return false;
+        };
+        let label = if let Some(previous) = &confirmation.previous {
+            format!(
+                "{} {} · {} {}",
+                ui_locale.label("确认覆盖槽位", "確認覆寫欄位", "Overwrite slot"),
+                confirmation.slot.number(),
+                previous.identity.id,
+                previous.identity.version
+            )
+        } else {
+            format!(
+                "{} {}",
+                ui_locale.label("确认保存到槽位", "確認儲存至欄位", "Confirm save to slot"),
+                confirmation.slot.number()
+            )
+        };
+        view.actions.clear();
+        view.actions.push((label, Action::ConfirmSave));
+        view.actions.push((
+            ui_locale.label("取消", "取消", "Cancel"),
+            Action::CancelSave,
+        ));
+        true
+    }
+
+    fn append_runtime_controls(&self, view: &mut View, session: &Snapshot, ui_locale: UiLocale) {
+        if session.phase == Phase::Running {
+            let toggle = if self.clock.paused() {
+                ui_locale.label("继续时间", "繼續時間", "Resume time")
+            } else {
+                ui_locale.label("暂停时间", "暫停時間", "Pause time")
+            };
+            view.controls.push((toggle, Action::TogglePause));
+            view.controls.extend(RATES.into_iter().map(|rate| {
+                let selected = if self.clock.rate() == rate {
+                    "● "
+                } else {
+                    ""
+                };
+                (format!("{selected}{rate}×"), Action::Rate(rate))
+            }));
+            if self.clock.paused() {
+                view.fast_forward = Some((
+                    ui_locale.label("模拟分钟", "模擬分鐘", "Simulation minute"),
+                    ui_locale.label("快进", "快轉", "Fast-forward"),
+                ));
+            }
+        }
+        view.controls.extend(
+            [
+                ("简体中文", "zh-Hans"),
+                ("繁體中文", "zh-Hant"),
+                ("English", "en"),
+            ]
+            .map(|(label, language)| (label.to_owned(), Action::Language(language))),
+        );
+        if !self.previewing && self.storage.is_some() {
+            view.controls.extend(Slot::ALL.map(|slot| {
+                (
+                    format!(
+                        "{} {}",
+                        ui_locale.label("存到槽位", "儲存至欄位", "Save to slot"),
+                        slot.number()
+                    ),
+                    Action::InspectSave(slot),
+                )
+            }));
+        }
+        if self.previewing {
+            view.controls.push((
+                ui_locale.label("调试控制台", "除錯主控台", "Debug console"),
+                Action::ToggleConsole,
+            ));
+            if self.console_open {
+                view.lines.extend(self.trace.iter().cloned());
+            }
+        }
+    }
+}
+
+fn populate_loading(view: &mut View, ui_locale: UiLocale) {
+    view.lines
+        .push(ui_locale.label("正在加载内容…", "正在載入內容…", "Loading content…"));
+    view.actions
+        .push((ui_locale.label("取消", "取消", "Cancel"), Action::Cancel));
+}
+
+pub(super) fn format_minute(locale: UiLocale, minute: Minute) -> String {
+    let day = locale.label("日序", "日序", "Day");
+    let minutes = minute.0;
+    format!(
+        "{day} {} · {:02}:{:02}",
+        minutes / 1_440 + 1,
+        minutes % 1_440 / 60,
+        minutes % 60
+    )
+}

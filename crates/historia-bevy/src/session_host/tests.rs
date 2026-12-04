@@ -4,6 +4,8 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
+use crate::test_support::Scratch;
+
 use super::*;
 
 #[test]
@@ -177,10 +179,8 @@ fn failed_workshop_preview_returns_to_the_editor_with_diagnostic() -> Result<(),
 #[test]
 fn reopening_reads_updates_and_retains_last_usable_scenario_on_error() -> Result<(), Box<dyn Error>>
 {
-    let sandbox = std::env::temp_dir().join(format!("historia reload {}", std::process::id()));
-    fs::create_dir(&sandbox)?;
-    let sandbox = TemporaryPackage(sandbox);
-    let root = sandbox.0.join("tea-at-the-ferry");
+    let sandbox = Scratch::new("historia-reload")?;
+    let root = sandbox.path().join("tea-at-the-ferry");
     fs::create_dir_all(root.join("locales"))?;
     let source = Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -388,9 +388,7 @@ fn workshop_trace_reports_a_rolled_back_intent() -> Result<(), Box<dyn Error>> {
 #[test]
 fn host_saves_and_restores_a_pending_choice_from_a_slot() -> Result<(), Box<dyn Error>> {
     let catalog = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenarios"));
-    let sandbox = std::env::temp_dir().join(format!("historia host save {}", std::process::id()));
-    fs::create_dir(&sandbox)?;
-    let sandbox = TemporaryPackage(sandbox);
+    let sandbox = Scratch::new("historia-host-save")?;
     let storage = Storage::new(sandbox.0.clone());
     let empty = sandbox.0.join("empty catalog");
     fs::create_dir(&empty)?;
@@ -425,12 +423,4 @@ fn wait_for_host(host: &mut Host, expected: Page) -> Result<(), Box<dyn Error>> 
         expected
     );
     Ok(())
-}
-
-struct TemporaryPackage(PathBuf);
-
-impl Drop for TemporaryPackage {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
 }

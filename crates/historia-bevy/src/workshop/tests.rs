@@ -1,28 +1,11 @@
 use super::*;
+use crate::test_support::Scratch;
 use std::error::Error;
 use std::fs;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new() -> Result<Self, std::io::Error> {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "aoidos-workshop-test-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path)?;
-        Ok(Self(path))
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+fn new_scratch() -> Result<Scratch, std::io::Error> {
+    Scratch::new("aoidos-workshop-test")
 }
 
 fn update_until(app: &mut App, ready: impl Fn(&World) -> bool) -> Result<(), Box<dyn Error>> {
@@ -34,7 +17,18 @@ fn update_until(app: &mut App, ready: impl Fn(&World) -> bool) -> Result<(), Box
         }
         thread::sleep(Duration::from_millis(5));
     }
-    Err("后台工坊操作超时".into())
+    let diagnostic = app
+        .world()
+        .get_resource::<EditorRequest>()
+        .and_then(|request| request.diagnostic.clone());
+    let state = app.world().get_resource::<Editor>().map(|editor| {
+        (
+            editor.open_failed,
+            editor.busy(),
+            editor.published_path.clone(),
+        )
+    });
+    Err(format!("后台工坊操作超时（diagnostic={diagnostic:?}, editor={state:?}）").into())
 }
 
 fn open_editor(app: &mut App) -> Result<(), Box<dyn Error>> {
@@ -277,7 +271,7 @@ fn duplicate_save_reuses_the_published_path_without_starting_a_job() {
 
 #[test]
 fn save_uses_latest_source_and_refuses_to_publish_invalid_source() -> Result<(), Box<dyn Error>> {
-    let scratch = Scratch::new()?;
+    let scratch = new_scratch()?;
     let path = Draft::default().publish(&scratch.0)?;
     let entry = path.join("main.luau");
     let script = fs::read_to_string(&entry)?;
@@ -353,7 +347,7 @@ fn request_preview(app: &mut App) -> Result<Arc<Scenario>, Box<dyn Error>> {
 
 #[test]
 fn preview_prepares_unsaved_draft_without_creating_a_mod() -> Result<(), Box<dyn Error>> {
-    let scratch = Scratch::new()?;
+    let scratch = new_scratch()?;
     let catalog = scratch.0.join("mods");
     let mut app = working_editor(EditorRequest {
         catalog: Some(catalog.clone()),
@@ -377,7 +371,7 @@ fn watched_source_changes_only_future_previews_and_preserves_draft_edits()
 -> Result<(), Box<dyn Error>> {
     use super::source::SourceStatus;
 
-    let scratch = Scratch::new()?;
+    let scratch = new_scratch()?;
     let source = Draft::default().publish(&scratch.0)?;
     let entry = source.join("main.luau");
     let original_script = fs::read_to_string(&entry)?;
@@ -444,7 +438,7 @@ fn watched_source_changes_only_future_previews_and_preserves_draft_edits()
 fn switching_packages_replaces_an_in_progress_source_check() -> Result<(), Box<dyn Error>> {
     use super::source::SourceStatus;
 
-    let scratch = Scratch::new()?;
+    let scratch = new_scratch()?;
     let incoming = Draft::default().publish(&scratch.0)?;
     let mut app = working_editor(EditorRequest {
         open: Some(scratch.0.join("removed-package")),
@@ -469,7 +463,7 @@ fn switching_packages_replaces_an_in_progress_source_check() -> Result<(), Box<d
 fn source_watcher_keeps_validating_during_workshop_preview() -> Result<(), Box<dyn Error>> {
     use super::source::SourceStatus;
 
-    let scratch = Scratch::new()?;
+    let scratch = new_scratch()?;
     let path = Draft::default().publish(&scratch.0)?;
     let entry = path.join("main.luau");
     let script = fs::read_to_string(&entry)?;
@@ -509,7 +503,7 @@ fn source_watcher_keeps_validating_during_workshop_preview() -> Result<(), Box<d
 fn manual_validation_keeps_the_title_input_and_draft_changes() -> Result<(), Box<dyn Error>> {
     use super::source::SourceStatus;
 
-    let scratch = Scratch::new()?;
+    let scratch = new_scratch()?;
     let source = Draft::default().publish(&scratch.0)?;
     let mut app = App::new();
     app.add_plugins(bevy::state::app::StatesPlugin)

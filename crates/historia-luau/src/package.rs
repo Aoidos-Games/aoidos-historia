@@ -12,7 +12,7 @@ use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
 use crate::locale::{lookup, normalize_locale};
-use crate::workshop::{STAGING_DIR, Scene};
+use crate::scene::{Placement, STAGING_DIR, Scene};
 use historia_core::{DomainError, Id, Session, TriggerRules, World};
 use serde::{Deserialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
@@ -198,7 +198,7 @@ pub fn load(path: &Path) -> Result<Scenario, PackageError> {
     }
     catalogs::validate_choice_keys(&root, &catalog_paths, &manifest.default_locale, &world)?;
     let source = files.text(&manifest.entry_path)?.to_owned();
-    let scene = crate::workshop::load_scene(&mut files)?;
+    let scene = load_scene(&mut files)?;
     let digest = files.digest();
     let world_source = files.take_text(Path::new("world.toml"))?;
     let catalog_sources = catalog_paths
@@ -594,6 +594,36 @@ pub(super) fn contained_path(root: &Path, path: &Path) -> Result<PathBuf, Packag
         return Err(invalid(path, "path resolves outside its directory"));
     }
     Ok(target)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SceneFile {
+    #[serde(default)]
+    objects: Vec<Placement>,
+}
+
+fn load_scene(files: &mut PackageFiles<'_>) -> Result<Scene, PackageError> {
+    let root = files.root;
+    let path = root.join("scene.toml");
+    match fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Scene::default()),
+        Err(error) => {
+            return Err(PackageError::Io {
+                path,
+                source: error,
+            });
+        }
+        Ok(_) => {}
+    }
+    let data: SceneFile = files.toml(Path::new("scene.toml"))?;
+    let scene = Scene {
+        objects: data.objects,
+    };
+    scene
+        .validate()
+        .map_err(|detail| invalid(&root.join("scene.toml"), detail))?;
+    Ok(scene)
 }
 
 fn parse_id(path: &Path, field: impl fmt::Display, value: String) -> Result<Id, PackageError> {
