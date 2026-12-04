@@ -1,6 +1,6 @@
 //! 后台读写槽位，只有精确匹配的剧本通过校验后才发布恢复后的会话。
 
-use super::{Active, Host, Loaded};
+use super::{Active, Host, Loaded, UiLocale};
 use crate::navigation::Page;
 use crate::scenario_source::LocalScenarios;
 use crate::storage::{
@@ -19,8 +19,9 @@ pub(super) struct SaveConfirmation {
 
 impl Host {
     pub(super) fn inspect_slot(&mut self, slot: Slot) -> Result<(), String> {
+        let locale = self.ui_locale();
         if self.preview.active || self.active.is_none() {
-            return Err("当前无法保存会话".to_owned());
+            return Err(locale.cannot_save_session_error());
         }
         let storage = self.storage()?;
         self.save.notice = None;
@@ -31,9 +32,17 @@ impl Host {
     }
 
     pub(super) fn confirm_save(&mut self) -> Result<(), String> {
+        let locale = self.ui_locale();
         let storage = self.storage()?;
-        let active = self.active.as_ref().ok_or("没有活动会话")?;
-        let confirmation = self.save.confirmation.take().ok_or("没有待确认的存档")?;
+        let active = self
+            .active
+            .as_ref()
+            .ok_or_else(|| locale.no_active_session_error())?;
+        let confirmation = self
+            .save
+            .confirmation
+            .take()
+            .ok_or_else(|| locale.no_pending_save_error())?;
         let slot = confirmation.slot;
         let checkpoint = active.session.checkpoint();
         let session_id = active.session_id.clone();
@@ -65,14 +74,15 @@ impl Host {
         slot: Slot,
         next: &mut NextState<Page>,
     ) -> Result<(), String> {
+        let locale = self.ui_locale();
         let storage = self.storage()?;
         let source = self.source.clone();
         self.start(next, move || {
             let saved = storage
                 .load(slot)
                 .map_err(|error| error.to_string())?
-                .ok_or_else(|| format!("槽位 {} 没有存档", slot.number()))?;
-            let (scenario, source_hint) = load_saved_scenario(&source, &saved.summary)?;
+                .ok_or_else(|| locale.empty_save_slot_error(slot))?;
+            let (scenario, source_hint) = load_saved_scenario(&source, &saved.summary, locale)?;
             Ok(Loaded::Restored {
                 scenario: Arc::new(scenario),
                 saved: Box::new(saved),
@@ -110,13 +120,14 @@ impl Host {
         self.save
             .storage
             .clone()
-            .ok_or_else(|| "无法确定本机存档目录".to_owned())
+            .ok_or_else(|| self.ui_locale().missing_save_directory_error())
     }
 }
 
 fn load_saved_scenario(
     source: &LocalScenarios,
     saved: &SaveSummary,
+    locale: UiLocale,
 ) -> Result<(Scenario, PathBuf), String> {
     let expected = &saved.identity;
     for candidate in source.discover() {
@@ -135,22 +146,23 @@ fn load_saved_scenario(
         if summary.id != expected.id || summary.version != expected.version {
             continue;
         }
-        return load_matching(&summary.root, expected);
+        return load_matching(&summary.root, expected, locale);
     }
     if let Some(path) = saved
         .source_hint
         .as_deref()
         .filter(|path| path.is_absolute() && LocalScenarios::may_exist(path))
     {
-        return load_matching(path, expected);
+        return load_matching(path, expected, locale);
     }
-    Err(format!(
-        "缺少存档所需的剧本 {} {}",
-        expected.id, expected.version
-    ))
+    Err(locale.missing_saved_scenario_error(&expected.id, &expected.version))
 }
 
-fn load_matching(path: &Path, expected: &SaveIdentity) -> Result<(Scenario, PathBuf), String> {
+fn load_matching(
+    path: &Path,
+    expected: &SaveIdentity,
+    locale: UiLocale,
+) -> Result<(Scenario, PathBuf), String> {
     let canonical = path
         .canonicalize()
         .map_err(|error| format!("{}: {error}", path.display()))?;
@@ -159,11 +171,10 @@ fn load_matching(path: &Path, expected: &SaveIdentity) -> Result<(Scenario, Path
         || scenario.version != expected.version
         || scenario.content_digest() != expected.digest
     {
-        return Err(format!(
-            "存档的剧本 {} {} 与 {} 的内容不匹配",
-            expected.id,
-            expected.version,
-            canonical.display()
+        return Err(locale.mismatched_saved_scenario_error(
+            &expected.id,
+            &expected.version,
+            &canonical,
         ));
     }
     Ok((scenario, canonical))

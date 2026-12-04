@@ -17,8 +17,8 @@ type Catalog = BTreeMap<String, String>;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct CatalogData {
-    messages: Catalog,
+pub(super) struct CatalogData {
+    pub(super) messages: Catalog,
 }
 
 pub(super) struct LocaleFile {
@@ -66,13 +66,12 @@ pub(super) fn locale_files(root: &Path) -> Result<LocaleFiles, PackageError> {
             diagnostics.push(invalid(&path, "locale filename must be UTF-8"));
             continue;
         };
-        if let Err(error) = validate_language(&path, filename) {
-            diagnostics.push(error);
-            continue;
-        }
-        let Some(locale) = normalize_locale(filename) else {
-            diagnostics.push(invalid(&path, format_args!("invalid locale {filename:?}")));
-            continue;
+        let locale = match validate_language(&path, filename) {
+            Ok(locale) => locale,
+            Err(error) => {
+                diagnostics.push(error);
+                continue;
+            }
         };
         if let Some(other) = seen.insert(locale.clone(), relative.clone()) {
             collisions.insert(locale.clone());
@@ -95,17 +94,14 @@ pub(super) fn locale_files(root: &Path) -> Result<LocaleFiles, PackageError> {
 
 pub(super) fn load(
     files: &mut PackageFiles<'_>,
+    locale_files: Vec<LocaleFile>,
     default: &str,
     title_key: &str,
 ) -> Result<LoadedCatalogs, PackageError> {
     let root = files.root;
-    let locale_files = locale_files(root)?;
-    if let Some(error) = locale_files.diagnostics.into_iter().next() {
-        return Err(error);
-    }
     let mut catalogs = BTreeMap::new();
     let mut catalog_paths = BTreeMap::new();
-    for LocaleFile { locale, relative } in locale_files.files {
+    for LocaleFile { locale, relative } in locale_files {
         let catalog: CatalogData = files.toml(&relative)?;
         catalog_paths.insert(locale.clone(), relative);
         catalogs.insert(locale, catalog.messages);
@@ -118,9 +114,8 @@ pub(super) fn load(
     })
 }
 
-pub(super) fn validate_language(path: &Path, language: &str) -> Result<(), PackageError> {
+pub(super) fn validate_language(path: &Path, language: &str) -> Result<String, PackageError> {
     normalize_locale(language)
-        .map(|_| ())
         .ok_or_else(|| invalid(path, format_args!("invalid locale {language:?}")))
 }
 

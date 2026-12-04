@@ -30,6 +30,7 @@ pub(super) struct SourceWatch {
     pending: Option<Mutex<Receiver<SourceCheck>>>,
     requested: bool,
     check_after: Instant,
+    poll_interval: Duration,
 }
 
 impl SourceWatch {
@@ -43,7 +44,14 @@ impl SourceWatch {
             pending: None,
             requested: true,
             check_after: Instant::now(),
+            poll_interval: POLL_INTERVAL,
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_poll_interval(&mut self, interval: Duration) {
+        self.poll_interval = interval;
+        self.check_after = Instant::now();
     }
 
     pub(super) fn request_check(&mut self) {
@@ -104,7 +112,7 @@ impl SourceWatch {
     }
 
     fn handle_check_result(&mut self, received: Result<SourceCheck, TryRecvError>) -> bool {
-        self.check_after = Instant::now() + POLL_INTERVAL;
+        self.check_after = Instant::now() + self.poll_interval;
         match received {
             Ok(SourceCheck::Unchanged) => false,
             Ok(SourceCheck::ChangedDuringCheck) => {
@@ -152,7 +160,7 @@ impl SourceWatch {
             }
             Err(error) => {
                 self.fingerprint = None;
-                self.check_after = Instant::now() + POLL_INTERVAL;
+                self.check_after = Instant::now() + self.poll_interval;
                 self.status = SourceStatus::Invalid(format!("无法启动后台校验：{error}"));
                 true
             }

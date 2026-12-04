@@ -1,11 +1,14 @@
 //! 使用 Cargo 元数据检查 workspace 的直接依赖边。
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use serde_json::Value;
 
-use crate::{command, paths::Project};
+use crate::metadata::{
+    self, DeclaredDependency, WorkspaceMetadata, required_array, required_string,
+};
+use crate::paths::{self, Project};
 
 #[cfg(test)]
 mod tests;
@@ -42,98 +45,81 @@ const LAYERS: &[Layer] = &[
 
 struct Member<'a> {
     layer: &'a Layer,
-    directory: &'a Path,
-    dependencies: &'a [Value],
+    directory: PathBuf,
+    dependencies: Vec<DeclaredDependency>,
 }
 
 pub(crate) fn check(project: &Project) -> crate::Result {
-    let metadata = cargo_metadata(project, "--no-deps")?;
+    let metadata = WorkspaceMetadata::load_no_deps(project)?;
     let validate = |error| format!("Cargo 分层检查失败：\n{error}");
-    let members = workspace_members(&metadata, LAYERS).map_err(validate)?;
+    let members = map_workspace_members(metadata, LAYERS).map_err(validate)?;
     if validate_declared_edges(&members).map_err(validate)? {
-        let resolved = cargo_metadata(project, "--all-features")?;
+        let resolved = metadata::load_raw(project, "--all-features")?;
         validate_resolved_edges(&members, &resolved).map_err(validate)?;
     }
     Ok(())
 }
 
-fn cargo_metadata(project: &Project, scope: &str) -> crate::Result<Value> {
-    let output = command::output(project.cargo().args([
-        "metadata",
-        "--locked",
-        scope,
-        "--format-version",
-        "1",
-    ]))?;
-    serde_json::from_slice(&output.stdout)
-        .map_err(|error| format!("无法读取 Cargo 元数据：{error}").into())
+#[cfg(test)]
+fn workspace_members<'a>(
+    raw: &Value,
+    layers: &'a [Layer],
+) -> Result<BTreeMap<String, Member<'a>>, String> {
+    map_workspace_members(metadata::parse_workspace_metadata(raw)?, layers)
 }
 
-fn workspace_members<'a>(
-    metadata: &'a Value,
+fn map_workspace_members<'a>(
+    metadata: WorkspaceMetadata,
     layers: &'a [Layer],
-) -> Result<BTreeMap<&'a str, Member<'a>>, String> {
-    let mut member_ids = required_array(metadata, "workspace_members")?
-        .iter()
-        .map(|id| {
-            id.as_str()
-                .ok_or_else(|| "workspace member id 不是字符串".to_owned())
-        })
-        .collect::<Result<BTreeSet<_>, _>>()?;
-
+) -> Result<BTreeMap<String, Member<'a>>, String> {
     let mut members = BTreeMap::new();
-    for package in required_array(metadata, "packages")? {
-        let id = required_string(package, "id")?;
-        if !member_ids.remove(id) {
-            continue;
-        }
-        let name = required_string(package, "name")?;
-        let manifest = required_string(package, "manifest_path")?;
-        let directory = Path::new(manifest)
-            .parent()
-            .ok_or_else(|| format!("{name} 的 manifest 缺少父目录：{manifest}"))?;
+    for package in metadata.packages {
         let layer = layers
             .iter()
-            .find(|layer| layer.package == name)
-            .ok_or_else(|| format!("workspace crate 未登记分层：{name}（{manifest}）"))?;
-        let dependencies = required_array(package, "dependencies")?;
+            .find(|layer| layer.package == package.name)
+            .ok_or_else(|| {
+                format!(
+                    "workspace crate 未登记分层：{}（{}）",
+                    package.name,
+                    package.manifest_path.display()
+                )
+            })?;
         members.insert(
-            id,
+            package.id,
             Member {
                 layer,
-                directory,
-                dependencies,
+                directory: package.directory,
+                dependencies: package.dependencies,
             },
         );
-    }
-    if let Some(missing) = member_ids.first() {
-        return Err(format!("workspace member 在 packages 中缺失：{missing}"));
     }
     Ok(members)
 }
 
 // 直接声明保留 Cargo 解析器可能省去的依赖边，如未启用的可选依赖。
-fn validate_declared_edges(members: &BTreeMap<&str, Member<'_>>) -> Result<bool, String> {
+fn validate_declared_edges(members: &BTreeMap<String, Member<'_>>) -> Result<bool, String> {
     let mut resolve_needed = false;
     let mut violations = Vec::new();
     for source in members.values() {
-        for dependency in source.dependencies {
+        for dependency in &source.dependencies {
             // Cargo 的 name 是实际包名，重命名只记录在 rename 字段。
-            let name = required_string(dependency, "name")?;
-            let Some(destination) = members.values().find(|member| member.layer.package == name)
+            let Some(destination) = members
+                .values()
+                .find(|member| member.layer.package == dependency.name)
             else {
                 continue;
             };
-            let Some(path) = dependency.get("path").and_then(Value::as_str) else {
+            let Some(path) = dependency.path.as_deref() else {
                 // 同名的注册表或 Git 声明可能经 Cargo 补丁解析为 workspace 包。
                 resolve_needed = true;
                 continue;
             };
-            if Path::new(path) == destination.directory
+            if paths::normalize_path(path) == paths::normalize_path(&destination.directory)
                 && let Some(violation) = edge_violation(
                     source.layer,
                     destination.layer,
-                    dependency,
+                    dependency.kind.as_deref(),
+                    dependency.target.as_deref(),
                     Some(dependency),
                 )
             {
@@ -149,7 +135,7 @@ fn validate_declared_edges(members: &BTreeMap<&str, Member<'_>>) -> Result<bool,
 }
 
 fn validate_resolved_edges(
-    members: &BTreeMap<&str, Member<'_>>,
+    members: &BTreeMap<String, Member<'_>>,
     resolved: &Value,
 ) -> Result<(), String> {
     let mut violations = Vec::new();
@@ -165,17 +151,24 @@ fn validate_resolved_edges(
             };
             let alias = required_string(edge, "name")?;
             for kind in required_array(edge, "dep_kinds")? {
+                let kind_name = kind["kind"].as_str();
+                let target = kind["target"].as_str();
                 let declaration = source.dependencies.iter().find(|declaration| {
-                    declaration["name"] == destination.layer.package
-                        && declaration["kind"] == kind["kind"]
-                        && declaration["target"] == kind["target"]
-                        && declaration["rename"]
-                            .as_str()
+                    declaration.name == destination.layer.package
+                        && declaration.kind.as_deref() == kind_name
+                        && declaration.target.as_deref() == target
+                        && declaration
+                            .rename
+                            .as_deref()
                             .is_none_or(|name| name.replace('-', "_") == alias)
                 });
-                if let Some(violation) =
-                    edge_violation(source.layer, destination.layer, kind, declaration)
-                {
+                if let Some(violation) = edge_violation(
+                    source.layer,
+                    destination.layer,
+                    kind_name,
+                    target,
+                    declaration,
+                ) {
                     violations.push(violation);
                 }
             }
@@ -191,8 +184,9 @@ fn validate_resolved_edges(
 fn edge_violation(
     source: &Layer,
     destination: &Layer,
-    kind: &Value,
-    declaration: Option<&Value>,
+    kind: Option<&str>,
+    target: Option<&str>,
+    declaration: Option<&DeclaredDependency>,
 ) -> Option<String> {
     let reason = if source.rank <= destination.rank {
         "依赖必须指向严格更低的等级"
@@ -201,15 +195,15 @@ fn edge_violation(
     } else {
         return None;
     };
-    let mut description = kind["kind"].as_str().unwrap_or("normal").to_owned();
-    if declaration.is_some_and(|value| value["optional"] == true) {
+    let mut description = kind.unwrap_or("normal").to_owned();
+    if declaration.is_some_and(|value| value.optional) {
         description.push_str(", optional");
     }
-    if let Some(target) = kind["target"].as_str() {
+    if let Some(target) = target {
         description.push_str(", target = ");
         description.push_str(target);
     }
-    if let Some(alias) = declaration.and_then(|value| value["rename"].as_str()) {
+    if let Some(alias) = declaration.and_then(|value| value.rename.as_deref()) {
         description.push_str(", rename = ");
         description.push_str(alias);
     }
@@ -217,19 +211,4 @@ fn edge_violation(
         "禁止的 workspace 依赖边：{} (L{}) -> {} (L{})（{description}）：{reason}",
         source.package, source.rank, destination.package, destination.rank,
     ))
-}
-
-fn required_array<'a>(value: &'a Value, key: &str) -> Result<&'a [Value], String> {
-    value
-        .get(key)
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .ok_or_else(|| format!("metadata 字段 {key} 缺失或不是数组"))
-}
-
-fn required_string<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
-    value
-        .get(key)
-        .and_then(Value::as_str)
-        .ok_or_else(|| format!("metadata 字段 {key} 缺失或不是字符串"))
 }

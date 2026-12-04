@@ -3,7 +3,7 @@
 use bevy::prelude::*;
 use bevy::ui_widgets::ScrollArea;
 
-use crate::navigation::EditorRequest;
+use crate::handoff::{PreviewStatus, WorkshopFeedback};
 
 use super::source::SourceStatus;
 use super::{Action, Editor, add_button};
@@ -39,23 +39,20 @@ pub(super) fn spawn(parent: &mut ChildSpawnerCommands) {
 pub(super) fn update(
     mut commands: Commands,
     editor: Option<Res<Editor>>,
-    request: Res<EditorRequest>,
+    preview: Res<PreviewStatus>,
+    feedback: Res<WorkshopFeedback>,
     consoles: Query<Entity, With<Console>>,
     mut rendered: Local<Option<(Entity, ConsoleView)>>,
 ) {
     let (Some(editor), Ok(entity)) = (editor, consoles.single()) else {
         return;
     };
-    let open = request.console_open;
+    let open = feedback.console_open();
     let can_validate = open && editor.source.is_some() && !editor.busy();
     let status = editor.source.as_ref().map(|source| &source.status);
-    let diagnostic = if open {
-        request.diagnostic.as_deref()
-    } else {
-        None
-    };
+    let diagnostic = if open { feedback.diagnostic() } else { None };
     let trace = if open {
-        request.trace_lines.as_slice()
+        preview.trace_lines.as_slice()
     } else {
         &[]
     };
@@ -82,7 +79,7 @@ pub(super) fn update(
                 );
             }
             if let Some(source) = &editor.source {
-                show_status(panel, source, open, editor.open_failed);
+                show_status(panel, source, open, editor.is_loading_source());
             }
             if let Some(diagnostic) = diagnostic {
                 add_line(panel, diagnostic.to_owned(), true);
@@ -176,20 +173,23 @@ mod tests {
     #[test]
     fn console_projects_collapsed_and_expanded_states_with_diagnostic_and_trace() {
         let mut app = App::new();
+        let mut feedback = WorkshopFeedback::default();
+        feedback.set_diagnostic("剧本校验失败");
         app.insert_resource(Editor::default())
-            .insert_resource(EditorRequest {
-                console_open: false,
-                diagnostic: Some("剧本校验失败".to_owned()),
+            .insert_resource(PreviewStatus {
+                active: false,
                 trace_lines: vec!["event -> arrival".to_owned()],
-                ..default()
             })
+            .insert_resource(feedback)
             .add_systems(Update, update);
         let console_entity = app.world_mut().spawn(Console).id();
 
         app.update();
         assert!(console_texts(app.world_mut()).is_empty());
 
-        app.world_mut().resource_mut::<EditorRequest>().console_open = true;
+        app.world_mut()
+            .resource_mut::<WorkshopFeedback>()
+            .set_console_open(true);
         app.update();
         let texts = console_texts(app.world_mut());
         assert!(texts.iter().any(|line| line == "剧本校验失败"));
@@ -216,11 +216,11 @@ mod tests {
     #[test]
     fn open_console_without_trace_shows_empty_placeholder() {
         let mut app = App::new();
+        let mut feedback = WorkshopFeedback::default();
+        feedback.set_console_open(true);
         app.insert_resource(Editor::default())
-            .insert_resource(EditorRequest {
-                console_open: true,
-                ..default()
-            })
+            .init_resource::<PreviewStatus>()
+            .insert_resource(feedback)
             .add_systems(Update, update);
         app.world_mut().spawn(Console);
 

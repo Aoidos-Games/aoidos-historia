@@ -1,11 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::mem::discriminant;
 
-use crate::model::validate_fact_value;
+use crate::model::DeclarationView;
 use crate::triggers::matches_conditions;
 use crate::{
-    ApplyError, ChoiceInstance, Command, Context, DomainError, Event, Id, Intent, Minute, Moment,
-    Phase, Rules, Snapshot, TraceStep, TriggerRules, World,
+    ApplyError, ChoiceInstance, Command, Context, DomainError, Event, Fact, Id, Intent, Minute,
+    Moment, Phase, Rules, Snapshot, TraceStep, TriggerRules, World,
 };
 
 mod checkpoint;
@@ -39,12 +38,19 @@ struct Declarations {
     triggers: TriggerRules,
 }
 
+/// 当前待选操作的事件和安排该事件的来源。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct ChoiceOrigin {
+    pub(super) event: Id,
+    pub(super) source: Option<Id>,
+}
+
 #[derive(Clone, Debug)]
 struct State {
     snapshot: Snapshot,
     queue: EventQueue,
     next_choice: ChoiceInstance,
-    choice_origin: Option<ChoiceOriginCheckpoint>,
+    choice_origin: Option<ChoiceOrigin>,
     triggered: BTreeSet<Id>,
     random: u64,
 }
@@ -322,24 +328,18 @@ impl State {
     ) -> Result<(), DomainError> {
         match command {
             Command::SetFact { fact, value } => {
+                declarations
+                    .view(&self.snapshot.facts)
+                    .validate_fact_assignment(&fact, &value)?;
                 let Some(current) = self.snapshot.facts.get_mut(&fact) else {
                     return Err(DomainError::UnknownFact(fact));
                 };
-                if discriminant(current) != discriminant(&value) {
-                    return Err(DomainError::FactTypeMismatch(fact));
-                }
-                validate_fact_value(
-                    &value,
-                    &declarations.people,
-                    &declarations.events,
-                    &declarations.choices,
-                )?;
                 *current = value;
             }
             Command::AdjustRelationship { person, delta } => {
-                if !declarations.people.contains(&person) {
-                    return Err(DomainError::UnknownPerson(person));
-                }
+                declarations
+                    .view(&self.snapshot.facts)
+                    .validate_person(&person)?;
                 let current = self
                     .snapshot
                     .relationships
@@ -350,7 +350,9 @@ impl State {
                     .ok_or(DomainError::RelationshipOverflow(person))?;
             }
             Command::ScheduleEvent { event, minute } => {
-                declarations.validate_event(&event)?;
+                declarations
+                    .view(&self.snapshot.facts)
+                    .validate_event(&event)?;
                 self.validate_minute(minute)?;
                 self.queue.push(minute, event, Some(source.id().clone()))?;
             }
@@ -379,7 +381,7 @@ impl State {
                         .checked_add(1)
                         .ok_or(DomainError::ChoiceInstanceOverflow)?,
                 );
-                self.choice_origin = Some(ChoiceOriginCheckpoint {
+                self.choice_origin = Some(ChoiceOrigin {
                     event: source.id().clone(),
                     source: source.source().cloned(),
                 });
@@ -390,7 +392,9 @@ impl State {
                 };
             }
             Command::RecordMoment { key } => {
-                declarations.validate_message(&key)?;
+                declarations
+                    .view(&self.snapshot.facts)
+                    .validate_message(&key)?;
                 self.snapshot.timeline.push(Moment {
                     minute: self.snapshot.minute,
                     key,
@@ -398,7 +402,9 @@ impl State {
             }
             Command::EndSession { key } => {
                 self.validate_transition()?;
-                declarations.validate_message(&key)?;
+                declarations
+                    .view(&self.snapshot.facts)
+                    .validate_message(&key)?;
                 self.snapshot.phase = Phase::Ended { key };
             }
         }
@@ -414,18 +420,14 @@ impl State {
 }
 
 impl Declarations {
-    fn validate_event(&self, id: &Id) -> Result<(), DomainError> {
-        if !self.events.contains(id) {
-            return Err(DomainError::UnknownEvent(id.clone()));
+    pub(super) fn view<'a>(&'a self, facts: &'a BTreeMap<Id, Fact>) -> DeclarationView<'a> {
+        DeclarationView {
+            people: &self.people,
+            events: &self.events,
+            choices: &self.choices,
+            facts,
+            messages: &self.messages,
         }
-        Ok(())
-    }
-
-    fn validate_message(&self, key: &str) -> Result<(), DomainError> {
-        if !self.messages.contains(key) {
-            return Err(DomainError::UnknownMessage(key.to_owned()));
-        }
-        Ok(())
     }
 }
 

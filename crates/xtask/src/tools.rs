@@ -247,44 +247,59 @@ pub(crate) fn install_lock(project: &Project, name: &str) -> Result<File> {
 }
 
 fn install_release(project: &Project, version: &str, asset: &lock::Asset, binary: &Path) -> Result {
+    let archive = ensure_release_archive(project, version, asset)?;
+    extract_release_binary(project, &archive, binary)
+}
+
+fn ensure_release_archive(
+    project: &Project,
+    version: &str,
+    asset: &lock::Asset,
+) -> Result<PathBuf> {
     let archives = project.cache().join("archives");
     fs::create_dir_all(&archives)?;
     let archive = archives.join(format!("{}-{}", asset.sha256, asset.archive));
-    if verify_file(&archive, asset.sha256).is_err() {
-        let download = Staging::create(&archives, asset.archive)?;
-        let partial = download.0.join("download.partial");
-        let curl = if cfg!(windows) { "curl.exe" } else { "curl" };
-        let url = format!(
-            "https://github.com/{}/releases/download/{version}/{}",
-            asset.repository, asset.archive
-        );
-        command::timed(
-            project
-                .command(curl)
-                .args([
-                    "-q",
-                    "--fail",
-                    "--location",
-                    "--silent",
-                    "--show-error",
-                    "--retry",
-                    "2",
-                    "--connect-timeout",
-                    "30",
-                    "--proto",
-                    "=https",
-                    "--proto-redir",
-                    "=https",
-                    "--output",
-                ])
-                .arg(&partial)
-                .arg(url),
-            DOWNLOAD_TIME,
-        )?;
-        verify_file(&partial, asset.sha256)?;
-        remove_entry(&archive)?;
-        fs::rename(&partial, &archive)?;
+    if verify_file(&archive, asset.sha256).is_ok() {
+        return Ok(archive);
     }
+
+    let download = Staging::create(&archives, asset.archive)?;
+    let partial = download.0.join("download.partial");
+    let curl = if cfg!(windows) { "curl.exe" } else { "curl" };
+    let url = format!(
+        "https://github.com/{}/releases/download/{version}/{}",
+        asset.repository, asset.archive
+    );
+    command::timed(
+        project
+            .command(curl)
+            .args([
+                "-q",
+                "--fail",
+                "--location",
+                "--silent",
+                "--show-error",
+                "--retry",
+                "2",
+                "--connect-timeout",
+                "30",
+                "--proto",
+                "=https",
+                "--proto-redir",
+                "=https",
+                "--output",
+            ])
+            .arg(&partial)
+            .arg(url),
+        DOWNLOAD_TIME,
+    )?;
+    verify_file(&partial, asset.sha256)?;
+    remove_entry(&archive)?;
+    fs::rename(&partial, &archive)?;
+    Ok(archive)
+}
+
+fn extract_release_binary(project: &Project, archive: &Path, binary: &Path) -> Result {
     let parent = binary
         .parent()
         .ok_or("Executable must have a parent directory")?;
@@ -304,7 +319,7 @@ fn install_release(project: &Project, version: &str, asset: &lock::Asset, binary
     };
     command::timed(
         extract
-            .arg(&archive)
+            .arg(archive)
             .arg(member)
             .stdout(Stdio::from(File::create(binary)?)),
         DOWNLOAD_TIME,

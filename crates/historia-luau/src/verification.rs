@@ -228,3 +228,166 @@ fn event_report(event: Event, committed: bool) -> RunEvent {
         committed,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used, clippy::unwrap_used)]
+
+    use std::fs;
+    use std::path::Path;
+
+    use super::*;
+    use crate::load;
+    use crate::test_support::Scratch;
+
+    fn write_test_package(root: &Path, entry_source: &str) -> Scenario {
+        fs::create_dir_all(root.join("locales")).expect("create locales");
+        fs::write(
+            root.join("scenario.toml"),
+            r#"
+id = "verify-sample"
+version = "0.1.0"
+schema_version = 1
+api_version = 2
+default_locale = "zh-Hans"
+title_key = "scene.title"
+entry = "main.luau"
+"#,
+        )
+        .expect("write manifest");
+        fs::write(
+            root.join("world.toml"),
+            r#"
+protagonist = "player"
+people = ["player"]
+events = ["opening", "loop"]
+
+[choices]
+reply = ["stay"]
+
+[[schedule]]
+event = "opening"
+minute = 0
+"#,
+        )
+        .expect("write world");
+        fs::write(
+            root.join("locales/zh-Hans.toml"),
+            r#"
+[messages]
+"scene.title" = "试跑示例"
+"event.opening" = "开场"
+"choice.reply" = "怎么选？"
+"option.stay" = "留下"
+"ending.done" = "结束"
+"#,
+        )
+        .expect("write catalog");
+        fs::write(root.join("main.luau"), entry_source).expect("write entry");
+        load(root).expect("load test scenario")
+    }
+
+    #[test]
+    fn run_scenario_stops_with_exhausted_when_schedule_finishes_without_ending() {
+        let scratch = Scratch::new("historia-verify").expect("create scratch");
+        let scenario = write_test_package(
+            &scratch.0,
+            r#"
+return function()
+    return { { kind = "RecordMoment", key = "event.opening" } }
+end
+"#,
+        );
+
+        let report = run_scenario(&scenario, 42, &[]);
+        assert!(matches!(report.stop, RunStop::Exhausted));
+        assert_eq!(report.phase, Some("running"));
+        assert_eq!(report.minute, Some(0));
+        assert_eq!(report.events.len(), 1);
+        assert!(report.events[0].committed);
+        assert_eq!(report.timeline.len(), 1);
+        assert_eq!(report.timeline[0].key, "event.opening");
+    }
+
+    #[test]
+    fn cyclic_schedule_triggers_max_steps_failure_in_run_and_drive() {
+        let scratch = Scratch::new("historia-verify").expect("create scratch");
+        let scenario = write_test_package(
+            &scratch.0,
+            r#"
+return function(event)
+    return { { kind = "ScheduleEvent", event = "loop", minute = event.minute + 1 } }
+end
+"#,
+        );
+
+        let report = run_scenario(&scenario, 0, &[]);
+        assert!(
+            matches!(&report.stop, RunStop::Failed { diagnostic } if diagnostic.contains(&MAX_STEPS.to_string())),
+            "{:?}",
+            report.stop
+        );
+
+        let mut session = scenario.new_session(0).expect("create session");
+        let mut script = Script::new(&scenario).expect("compile script");
+        let error = drive_scenario(&mut session, &mut script, &[])
+            .expect_err("cyclic schedule should exceed MAX_STEPS");
+        assert!(
+            error.to_string().contains(&MAX_STEPS.to_string()),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn run_scenario_reports_failed_when_script_initialization_fails() {
+        let scratch = Scratch::new("historia-verify").expect("create scratch");
+        let scenario = write_test_package(&scratch.0, "return false\n");
+
+        let report = run_scenario(&scenario, 7, &[]);
+        assert!(
+            matches!(&report.stop, RunStop::Failed { diagnostic } if diagnostic.contains("入口加载失败")),
+            "{:?}",
+            report.stop
+        );
+        assert_eq!(report.minute, None);
+        assert_eq!(report.phase, None);
+        assert!(report.events.is_empty());
+        assert!(report.timeline.is_empty());
+    }
+
+    #[test]
+    fn drive_scenario_reaches_ending_and_rejects_mismatched_choices() {
+        let scratch = Scratch::new("historia-verify").expect("create scratch");
+        let scenario = write_test_package(
+            &scratch.0,
+            r#"
+return function(event)
+    if event.kind == "ChoiceMade" then
+        return { { kind = "EndSession", key = "ending.done" } }
+    end
+    return { { kind = "OfferChoice", choice = "reply" } }
+end
+"#,
+        );
+
+        let mut session = scenario.new_session(0).expect("create session");
+        let mut script = Script::new(&scenario).expect("compile script");
+        let stop = drive_scenario(&mut session, &mut script, &["stay"]).expect("reach ending");
+        assert!(matches!(stop, RunStop::Ended { key } if key == "ending.done"));
+
+        let mut session = scenario.new_session(0).expect("create session");
+        let mut script = Script::new(&scenario).expect("compile script");
+        let missing =
+            drive_scenario(&mut session, &mut script, &[]).expect_err("missing choice should fail");
+        assert!(missing.to_string().contains("缺少选择 reply"), "{missing}");
+
+        let mut session = scenario.new_session(0).expect("create session");
+        let mut script = Script::new(&scenario).expect("compile script");
+        let extra = drive_scenario(&mut session, &mut script, &["stay", "extra"])
+            .expect_err("extra choice should fail");
+        assert!(
+            extra.to_string().contains("包含未消费选项 extra"),
+            "{extra}"
+        );
+    }
+}

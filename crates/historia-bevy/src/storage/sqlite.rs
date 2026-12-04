@@ -71,6 +71,13 @@ struct Head {
     timeline_end: i64,
 }
 
+struct SaveMetaRow {
+    identity: SaveIdentity,
+    source_hint: Option<PathBuf>,
+    saved_at: u64,
+    revision: SaveRevision,
+}
+
 struct SlotRecord<'a> {
     identity: &'a SaveIdentity,
     session_id: &'a SessionId,
@@ -325,6 +332,21 @@ impl<'a> Database<'a> {
         }
         self.check_version("SQLite schema", schema_version, SCHEMA_VERSION)?;
 
+        let meta = self.read_save_meta(connection)?;
+        let (session_id, timeline_end) = self.read_checkpoint_meta(connection)?;
+        Ok(Some(Head {
+            summary: SaveSummary {
+                identity: meta.identity,
+                source_hint: meta.source_hint,
+                session_id,
+                saved_at: meta.saved_at,
+                revision: meta.revision,
+            },
+            timeline_end,
+        }))
+    }
+
+    fn read_save_meta(&self, connection: &Connection) -> Result<SaveMetaRow, StorageError> {
         let (slot, format, rules, id, version, digest, saved_at, revision, source_hint) = connection
             .query_row(
                 "SELECT slot_name, format_version, rules_version, scenario_id, scenario_version,
@@ -350,6 +372,26 @@ impl<'a> Database<'a> {
         self.check_version("rules", rules, RULES_VERSION)?;
         let saved_at = u64::try_from(saved_at)
             .map_err(|source| self.corrupt_from("invalid save timestamp", source))?;
+        if slot != self.slot.name() || version.is_empty() || digest.is_empty() || revision <= 0 {
+            return Err(self.corrupt("invalid slot metadata"));
+        }
+        Ok(SaveMetaRow {
+            identity: SaveIdentity {
+                id: Id::new(id)
+                    .map_err(|source| self.corrupt_from("invalid scenario ID", source))?,
+                version,
+                digest,
+            },
+            source_hint: source_hint.map(PathBuf::from),
+            saved_at,
+            revision: SaveRevision(revision),
+        })
+    }
+
+    fn read_checkpoint_meta(
+        &self,
+        connection: &Connection,
+    ) -> Result<(SessionId, i64), StorageError> {
         let (session_id, timeline_end) = connection
             .query_row(
                 "SELECT session_id, timeline_end FROM checkpoint WHERE singleton = 1",
@@ -357,32 +399,10 @@ impl<'a> Database<'a> {
                 |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
             )
             .map_err(|source| self.read_error(source))?;
-        if slot != self.slot.name() || version.is_empty() || digest.is_empty() || revision <= 0 {
-            return Err(self.corrupt("invalid slot metadata"));
-        }
-        if timeline_end < 0
-            || session_id.len() != 32
-            || !session_id
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        {
+        if timeline_end < 0 || !is_valid_session_id(&session_id) {
             return Err(self.corrupt("invalid checkpoint metadata"));
         }
-        Ok(Some(Head {
-            summary: SaveSummary {
-                identity: SaveIdentity {
-                    id: Id::new(id)
-                        .map_err(|source| self.corrupt_from("invalid scenario ID", source))?,
-                    version,
-                    digest,
-                },
-                source_hint: source_hint.map(PathBuf::from),
-                session_id: SessionId(session_id),
-                saved_at,
-                revision: SaveRevision(revision),
-            },
-            timeline_end,
-        }))
+        Ok((SessionId(session_id), timeline_end))
     }
 
     fn timeline(
@@ -491,4 +511,11 @@ impl<'a> Database<'a> {
             source: Some(Box::new(source)),
         }
     }
+}
+
+fn is_valid_session_id(session_id: &str) -> bool {
+    session_id.len() == 32
+        && session_id
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }

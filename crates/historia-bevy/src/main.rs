@@ -1,6 +1,7 @@
 //! 桌面启动入口与会话插件装配。
 
 mod desktop_smoke;
+mod handoff;
 mod navigation;
 mod scenario_source;
 mod scene_view;
@@ -130,6 +131,8 @@ fn run(launch: Launch) -> AppExit {
                 ui::scroll,
                 session_host::tick,
                 ui::input,
+                // 紧随 ui::input 之后在同帧将 Host::pending_workshop_open 刷入 WorkshopOpenRequest，
+                // 确保下一帧 OnEnter(Page::Workshop) 读取到最新的工坊打开参数与已清理的诊断。
                 session_host::editor_updates,
                 session_host::poll,
                 session_host::sync_window_title,

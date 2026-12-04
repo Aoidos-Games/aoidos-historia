@@ -117,110 +117,237 @@ fn checkpoint_rejects_corrupt_state_before_publishing() {
     let (world, triggers) = fixture();
     let saved = waiting(world.clone(), triggers.clone()).checkpoint();
     type Corrupt = fn(&mut SessionCheckpoint);
-    let corruptions: [(&str, Corrupt); 25] = [
-        ("missing fact", |saved| {
-            saved.snapshot.facts.remove(&id("delivered"));
-        }),
-        ("undeclared fact", |saved| {
-            saved
-                .snapshot
-                .facts
-                .insert(id("unknown"), Fact::Bool(false));
-        }),
-        ("wrong fact type", |saved| {
-            saved
-                .snapshot
-                .facts
-                .insert(id("delivered"), Fact::Integer(1));
-        }),
-        ("unknown fact value", |saved| {
-            saved
-                .snapshot
-                .facts
-                .insert(id("route"), Fact::Id(id("unknown")));
-        }),
-        ("missing relationship", |saved| {
-            saved.snapshot.relationships.remove(&id("neighbor"));
-        }),
-        ("unknown relationship", |saved| {
-            saved.snapshot.relationships.insert(id("unknown"), 3);
-        }),
-        ("future timeline minute", |saved| {
-            saved.snapshot.timeline[0].minute = Minute(2)
-        }),
-        ("unordered timeline", |saved| {
-            saved.snapshot.timeline.push(Moment {
-                minute: Minute(0),
-                key: "timeline.arrival".to_owned(),
-            })
-        }),
-        ("unknown timeline message", |saved| {
-            saved.snapshot.timeline[0].key = "timeline.unknown".to_owned()
-        }),
-        ("zero choice counter", |saved| {
-            saved.next_choice = ChoiceInstance(0)
-        }),
-        ("stale choice counter", |saved| {
-            saved.next_choice = ChoiceInstance(3)
-        }),
-        ("wrong choice options", |saved| {
-            if let Phase::AwaitingChoice { options, .. } = &mut saved.snapshot.phase {
-                options.reverse();
-            }
-        }),
-        ("missing choice origin", |saved| saved.choice_origin = None),
-        ("choice origin for running phase", |saved| {
-            saved.snapshot.phase = Phase::Running
-        }),
-        ("unknown choice origin event", |saved| {
-            saved.choice_origin.as_mut().expect("pending choice").event = id("unknown")
-        }),
-        ("unknown choice origin source", |saved| {
-            saved.choice_origin.as_mut().expect("pending choice").source = Some(id("unknown"))
-        }),
-        ("unordered pending", |saved| saved.pending.swap(0, 1)),
-        ("past pending event", |saved| {
-            saved.pending[0].minute = Minute(0)
-        }),
-        ("used pending sequence", |saved| {
-            saved.pending[0].sequence = saved.next_sequence
-        }),
-        ("missing initial event", |saved| {
-            saved.pending.pop();
-        }),
-        ("unknown scheduled source", |saved| {
-            saved.pending[0].source = Some(id("unknown"))
-        }),
-        ("missing runtime event source", |saved| {
-            saved.pending[0].source = None
-        }),
-        ("unknown trigger", |saved| {
-            saved.triggered.insert(id("unknown"));
-        }),
-        ("missing initial trigger", |saved| {
-            saved.triggered.remove(&id("initial"));
-        }),
-        ("missing random state", |saved| saved.rng = None),
+    let corruptions: [(&str, Corrupt, DomainError); 32] = [
+        (
+            "missing fact",
+            |saved| {
+                saved.snapshot.facts.remove(&id("delivered"));
+            },
+            DomainError::InvalidCheckpoint("missing declared fact"),
+        ),
+        (
+            "undeclared fact",
+            |saved| {
+                saved
+                    .snapshot
+                    .facts
+                    .insert(id("unknown"), Fact::Bool(false));
+            },
+            DomainError::UnknownFact(id("unknown")),
+        ),
+        (
+            "wrong fact type",
+            |saved| {
+                saved
+                    .snapshot
+                    .facts
+                    .insert(id("delivered"), Fact::Integer(1));
+            },
+            DomainError::FactTypeMismatch(id("delivered")),
+        ),
+        (
+            "unknown fact value",
+            |saved| {
+                saved
+                    .snapshot
+                    .facts
+                    .insert(id("route"), Fact::Id(id("unknown")));
+            },
+            DomainError::UnknownFactValue(id("unknown")),
+        ),
+        (
+            "missing relationship",
+            |saved| {
+                saved.snapshot.relationships.remove(&id("neighbor"));
+            },
+            DomainError::InvalidCheckpoint("missing initial relationship"),
+        ),
+        (
+            "unknown relationship",
+            |saved| {
+                saved.snapshot.relationships.insert(id("unknown"), 3);
+            },
+            DomainError::UnknownPerson(id("unknown")),
+        ),
+        (
+            "future timeline minute",
+            |saved| saved.snapshot.timeline[0].minute = Minute(2),
+            DomainError::InvalidCheckpoint("timeline minute is out of order"),
+        ),
+        (
+            "unordered timeline",
+            |saved| {
+                saved.snapshot.timeline.push(Moment {
+                    minute: Minute(0),
+                    key: "timeline.arrival".to_owned(),
+                })
+            },
+            DomainError::InvalidCheckpoint("timeline minute is out of order"),
+        ),
+        (
+            "unknown timeline message",
+            |saved| saved.snapshot.timeline[0].key = "timeline.unknown".to_owned(),
+            DomainError::UnknownMessage("timeline.unknown".to_owned()),
+        ),
+        (
+            "zero choice counter",
+            |saved| saved.next_choice = ChoiceInstance(0),
+            DomainError::InvalidCheckpoint("choice counter is zero"),
+        ),
+        (
+            "zero choice instance with counter one",
+            |saved| {
+                saved.next_choice = ChoiceInstance(1);
+                if let Phase::AwaitingChoice { instance, .. } = &mut saved.snapshot.phase {
+                    *instance = ChoiceInstance(0);
+                }
+            },
+            DomainError::InvalidCheckpoint("choice instance does not match its counter"),
+        ),
+        (
+            "stale choice counter",
+            |saved| saved.next_choice = ChoiceInstance(3),
+            DomainError::InvalidCheckpoint("choice instance does not match its counter"),
+        ),
+        (
+            "unknown choice declaration",
+            |saved| {
+                if let Phase::AwaitingChoice { choice, .. } = &mut saved.snapshot.phase {
+                    *choice = id("unknown");
+                }
+            },
+            DomainError::UnknownChoice(id("unknown")),
+        ),
+        (
+            "wrong choice options",
+            |saved| {
+                if let Phase::AwaitingChoice { options, .. } = &mut saved.snapshot.phase {
+                    options.reverse();
+                }
+            },
+            DomainError::InvalidCheckpoint("choice options differ from the declaration"),
+        ),
+        (
+            "missing choice origin",
+            |saved| saved.choice_origin = None,
+            DomainError::InvalidCheckpoint("choice origin does not match the phase"),
+        ),
+        (
+            "choice origin for running phase",
+            |saved| saved.snapshot.phase = Phase::Running,
+            DomainError::InvalidCheckpoint("choice origin does not match the phase"),
+        ),
+        (
+            "unknown choice origin event",
+            |saved| saved.choice_origin.as_mut().expect("pending choice").event = id("unknown"),
+            DomainError::UnknownEvent(id("unknown")),
+        ),
+        (
+            "unknown choice origin source",
+            |saved| {
+                saved.choice_origin.as_mut().expect("pending choice").source = Some(id("unknown"))
+            },
+            DomainError::UnknownEvent(id("unknown")),
+        ),
+        (
+            "sequence counter precedes initial queue",
+            |saved| saved.next_sequence = 0,
+            DomainError::InvalidCheckpoint("event sequence counter precedes the initial queue"),
+        ),
+        (
+            "unordered pending",
+            |saved| saved.pending.swap(0, 1),
+            DomainError::InvalidCheckpoint("pending events are out of order"),
+        ),
+        (
+            "past pending event",
+            |saved| saved.pending[0].minute = Minute(0),
+            DomainError::InvalidCheckpoint("pending events are out of order"),
+        ),
+        (
+            "used pending sequence",
+            |saved| saved.pending[0].sequence = saved.next_sequence,
+            DomainError::InvalidCheckpoint("invalid pending event sequence"),
+        ),
+        (
+            "duplicate pending sequence",
+            |saved| {
+                let first_sequence = saved.pending[0].sequence;
+                saved.pending.last_mut().expect("pending entries").sequence = first_sequence;
+            },
+            DomainError::InvalidCheckpoint("invalid pending event sequence"),
+        ),
+        (
+            "unknown pending event",
+            |saved| saved.pending[0].event = id("unknown"),
+            DomainError::UnknownEvent(id("unknown")),
+        ),
+        (
+            "changed initial pending event",
+            |saved| {
+                let initial_entry = saved
+                    .pending
+                    .iter_mut()
+                    .find(|entry| entry.source.is_none())
+                    .expect("remaining initial pending event");
+                initial_entry.event = id("open");
+            },
+            DomainError::InvalidCheckpoint("initial pending event was changed"),
+        ),
+        (
+            "missing initial event",
+            |saved| {
+                saved.pending.pop();
+            },
+            DomainError::InvalidCheckpoint("missing pending initial event"),
+        ),
+        (
+            "unknown scheduled source",
+            |saved| saved.pending[0].source = Some(id("unknown")),
+            DomainError::UnknownEvent(id("unknown")),
+        ),
+        (
+            "missing runtime event source",
+            |saved| saved.pending[0].source = None,
+            DomainError::InvalidCheckpoint("queued event has no source"),
+        ),
+        (
+            "unknown trigger",
+            |saved| {
+                saved.triggered.insert(id("unknown"));
+            },
+            DomainError::InvalidCheckpoint(
+                "triggered IDs differ from the initial state or declarations",
+            ),
+        ),
+        (
+            "missing initial trigger",
+            |saved| {
+                saved.triggered.remove(&id("initial"));
+            },
+            DomainError::InvalidCheckpoint(
+                "triggered IDs differ from the initial state or declarations",
+            ),
+        ),
+        (
+            "missing random state",
+            |saved| saved.rng = None,
+            DomainError::InvalidCheckpoint("random state does not match the declarations"),
+        ),
+        (
+            "unsupported random version",
+            |saved| {
+                saved.rng.as_mut().expect("random state is enabled").version = 2;
+            },
+            DomainError::UnsupportedRandomVersion(2),
+        ),
     ];
-    for (case, corrupt) in corruptions {
+    for (case, corrupt, expected) in corruptions {
         let mut changed = saved.clone();
         corrupt(&mut changed);
-        assert!(
-            Session::restore(world.clone(), triggers.clone(), changed).is_err(),
-            "accepted {case}"
-        );
+        let actual = Session::restore(world.clone(), triggers.clone(), changed).expect_err(case);
+        assert_eq!(actual, expected, "unexpected error for {case}");
     }
-
-    let mut changed = saved;
-    changed
-        .rng
-        .as_mut()
-        .expect("random state is enabled")
-        .version = 2;
-    assert!(matches!(
-        Session::restore(world, triggers, changed),
-        Err(DomainError::UnsupportedRandomVersion(2))
-    ));
 }
 
 #[test]
@@ -247,14 +374,26 @@ fn ordinary_world_restores_without_random_state_or_triggers() {
         .expect("ordinary world restores");
     assert_eq!(restored.checkpoint(), saved);
 
-    let mut invalid = saved;
-    invalid.snapshot.phase = Phase::Ended {
+    let mut invalid_ending = saved.clone();
+    invalid_ending.snapshot.phase = Phase::Ended {
         key: "ending.unknown".to_owned(),
     };
-    assert!(matches!(
-        Session::restore(world, TriggerRules::default(), invalid),
-        Err(DomainError::UnknownMessage(_))
-    ));
+    assert_eq!(
+        Session::restore(world.clone(), TriggerRules::default(), invalid_ending)
+            .expect_err("unknown ending message"),
+        DomainError::UnknownMessage("ending.unknown".to_owned())
+    );
+
+    let mut unexpected_rng = saved;
+    unexpected_rng.rng = Some(RngCheckpoint {
+        version: 1,
+        state: 0,
+    });
+    assert_eq!(
+        Session::restore(world, TriggerRules::default(), unexpected_rng)
+            .expect_err("unexpected random state"),
+        DomainError::InvalidCheckpoint("random state does not match the declarations")
+    );
 }
 
 #[cfg(feature = "checkpoint-serde")]

@@ -6,6 +6,7 @@ mod diagnostics;
 mod hooks;
 mod layering;
 mod luau_coverage;
+mod metadata;
 mod paths;
 mod performance;
 mod scenario_run;
@@ -18,12 +19,12 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use paths::Project;
+use test_scope::DEFAULT_BASE_REF;
 use tools::Tool;
 
 pub(crate) type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-const DEFAULT_BASE_REF: &str = "origin/main";
-const USAGE: &str = "cargo bootstrap [all|stylua|luau-lsp] | cargo format [--check] [--changed] | cargo lint [clippy|luau|layering|scenarios|negative-luau] --check [--changed] | cargo scenario check <路径> | cargo quality | cargo test-plan [--ci|--base <ref>] | cargo test-scope [l1|l2|all] [--base <ref>] | cargo verify-changed [--base <ref>] | cargo run --locked -p xtask -- test-rust <JSON|--workspace> | cargo ub-check | cargo sanitize | cargo coverage | cargo luau-coverage | cargo dependency-audit | cargo hooks install";
+const USAGE: &str = "cargo bootstrap [all|stylua|luau-lsp] | cargo format [--check] [--changed] | cargo lint [clippy|luau|layering|scenarios|negative-luau] --check [--changed] | cargo scenario check <路径> | cargo quality | cargo test-plan [--ci|--base <ref>] | cargo test-scope [l1|l2|all] [--base <ref>] | cargo verify-changed [--base <ref>] | cargo run --locked -p xtask -- test-rust <JSON|--workspace> | cargo ub-check | cargo sanitize | cargo coverage | cargo luau-coverage | cargo performance [--samples 1..=1000] | cargo dependency-audit | cargo hooks install";
 
 fn main() -> ExitCode {
     let arguments = env::args_os().skip(1).collect::<Vec<_>>();
@@ -86,7 +87,7 @@ fn dispatch(arguments: &[OsString]) -> Result {
             "dependency-audit" if rest.is_empty() => diagnostics::dependency_audit(&project),
             "hooks" if rest == ["install"] => hooks::install(&project),
             "test-plan" => test_scope::print_plan(&project, rest),
-            "test-rust" => test_scope::run_rust_packages(&project, rest),
+            "test-rust" => checks::run_rust_packages(&project, rest),
             "test-scope" => checks::run_scope(&project, rest),
             "verify-changed" => checks::verify_changed(&project, rest),
             _ => Err(format!("Unknown command or arguments {arguments:?}\nUsage: {USAGE}").into()),
@@ -210,7 +211,7 @@ mod tests {
     }
 
     #[test]
-    fn cli_parsers_accept_valid_combinations_and_reject_invalid_flags() -> Result {
+    fn parse_bootstrap_args_accepts_valid_targets_and_rejects_unknown() -> Result {
         assert_eq!(parse_bootstrap_args(&[])?, BootstrapTarget::All);
         assert_eq!(parse_bootstrap_args(&["all"])?, BootstrapTarget::All);
         assert_eq!(
@@ -221,12 +222,28 @@ mod tests {
             parse_bootstrap_args(&["luau-lsp"])?,
             BootstrapTarget::Tool(Tool::LuauLsp)
         );
-        assert!(parse_bootstrap_args(&["cargo-deny"]).is_err());
+        let error = parse_bootstrap_args(&["cargo-deny"])
+            .err()
+            .ok_or("未知 bootstrap 目标应报错")?
+            .to_string();
+        assert!(error.contains("cargo bootstrap"), "实际错误：{error}");
+        Ok(())
+    }
 
+    #[test]
+    fn parse_format_args_accepts_valid_flags_and_rejects_unexpected_args() -> Result {
         assert_eq!(parse_format_args(&[])?, (false, false));
         assert_eq!(parse_format_args(&["--changed", "--check"])?, (true, true));
-        assert!(parse_format_args(&["clippy"]).is_err());
+        let error = parse_format_args(&["clippy"])
+            .err()
+            .ok_or("format 遇到未知位置参数应报错")?
+            .to_string();
+        assert!(error.contains("clippy"), "实际错误：{error}");
+        Ok(())
+    }
 
+    #[test]
+    fn parse_lint_args_accepts_valid_targets_and_rejects_invalid_combinations() -> Result {
         assert_eq!(
             parse_lint_args(&["--check"])?,
             LintTarget::All { changed: false }
@@ -255,11 +272,23 @@ mod tests {
             parse_lint_args(&["negative-luau", "--check"])?,
             LintTarget::NegativeLuau
         );
-        assert!(parse_lint_args(&["clippy"]).is_err());
-        assert!(parse_lint_args(&["layering", "--check", "--changed"]).is_err());
-        assert!(parse_lint_args(&["scenarios", "--check", "--changed"]).is_err());
-        assert!(parse_lint_args(&["negative-luau", "--check", "--changed"]).is_err());
-        assert!(parse_lint_args(&["unknown", "--check"]).is_err());
+        assert!(parse_lint_args(&["clippy"]).is_err(), "缺少 --check 应报错");
+        assert!(
+            parse_lint_args(&["layering", "--check", "--changed"]).is_err(),
+            "layering 不应接受 --changed"
+        );
+        assert!(
+            parse_lint_args(&["scenarios", "--check", "--changed"]).is_err(),
+            "scenarios 不应接受 --changed"
+        );
+        assert!(
+            parse_lint_args(&["negative-luau", "--check", "--changed"]).is_err(),
+            "negative-luau 不应接受 --changed"
+        );
+        assert!(
+            parse_lint_args(&["unknown", "--check"]).is_err(),
+            "未知 lint 工具名应报错"
+        );
         Ok(())
     }
 }

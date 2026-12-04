@@ -1,9 +1,10 @@
 //! 对同一内置剧本分别测量校验、VM 装配和会话推进的墙钟耗时。
 
 use std::env::consts::{ARCH, OS};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
-use historia_luau::{RunStop, Script, drive_scenario, load, run_scenario};
+use historia_luau::{RunStop, Scenario, Script, drive_scenario, load, run_scenario};
 
 use crate::{Result, paths::Project};
 
@@ -48,6 +49,12 @@ const ROUTES: &[Route] = &[
     },
 ];
 
+struct Samples {
+    validation: Vec<Duration>,
+    assembly: Vec<Duration>,
+    execution: Vec<Vec<Duration>>,
+}
+
 pub(super) fn run(project: &Project, args: &[&str]) -> Result {
     if matches!(args, ["-h" | "--help"]) {
         println!("{USAGE}（默认 {DEFAULT_SAMPLES} 次）");
@@ -58,9 +65,16 @@ pub(super) fn run(project: &Project, args: &[&str]) -> Result {
     let scenario = load(&path)?;
     let digest = scenario.content_digest();
 
+    warmup_and_verify_routes(&scenario)?;
+    let mut samples = collect_samples(&path, &scenario, digest, count)?;
+    print_report(&scenario, digest, &mut samples);
+    Ok(())
+}
+
+fn warmup_and_verify_routes(scenario: &Scenario) -> Result {
     // 先预热并用正式轨迹核对计时所用的固定走法。
     for route in ROUTES {
-        let report = run_scenario(&scenario, route.seed, route.choices);
+        let report = run_scenario(scenario, route.seed, route.choices);
         check_ending(route, &report.stop)?;
         if report.events.iter().any(|event| !event.committed)
             || !report
@@ -72,33 +86,48 @@ pub(super) fn run(project: &Project, args: &[&str]) -> Result {
             return Err(format!("基准走法 {:?} 的事件顺序与预期不同", route.choices).into());
         }
     }
+    Ok(())
+}
 
+fn collect_samples(
+    path: &Path,
+    scenario: &Scenario,
+    digest: &str,
+    count: usize,
+) -> Result<Samples> {
     let mut validation = Vec::with_capacity(count);
     let mut assembly = Vec::with_capacity(count);
     let mut execution: Vec<_> = ROUTES.iter().map(|_| Vec::with_capacity(count)).collect();
     for _ in 0..count {
         let start = Instant::now();
-        let loaded = load(&path)?;
+        let loaded = load(path)?;
         validation.push(start.elapsed());
         if loaded.content_digest() != digest {
             return Err(format!("测量期间剧本内容已变更 {FIXTURE}").into());
         }
 
         let start = Instant::now();
-        let script = Script::new(&scenario)?;
+        let script = Script::new(scenario)?;
         assembly.push(start.elapsed());
         drop(script);
 
         for (route, times) in ROUTES.iter().zip(&mut execution) {
             let mut session = scenario.new_session(route.seed)?;
-            let mut script = Script::new(&scenario)?;
+            let mut script = Script::new(scenario)?;
             let start = Instant::now();
             let stop = drive_scenario(&mut session, &mut script, route.choices)?;
             times.push(start.elapsed());
             check_ending(route, &stop)?;
         }
     }
+    Ok(Samples {
+        validation,
+        assembly,
+        execution,
+    })
+}
 
+fn print_report(scenario: &Scenario, digest: &str, samples: &mut Samples) {
     println!("墙钟耗时（纳秒），用于性能基线");
     println!(
         "平台={OS}/{ARCH} debug_assertions={}",
@@ -108,9 +137,9 @@ pub(super) fn run(project: &Project, args: &[&str]) -> Result {
         "路径={FIXTURE} 剧本={} 版本={} 内容摘要={digest}",
         scenario.id, scenario.version
     );
-    print_stats("包读取与数据校验", &mut validation);
-    print_stats("Luau VM 装配", &mut assembly);
-    for (route, times) in ROUTES.iter().zip(&mut execution) {
+    print_stats("包读取与数据校验", &mut samples.validation);
+    print_stats("Luau VM 装配", &mut samples.assembly);
+    for (route, times) in ROUTES.iter().zip(&mut samples.execution) {
         println!(
             "种子={} 选择={:?} 回调次数={} 结局={}",
             route.seed,
@@ -120,7 +149,6 @@ pub(super) fn run(project: &Project, args: &[&str]) -> Result {
         );
         print_stats("会话推进与 Luau 回调", times);
     }
-    Ok(())
 }
 
 fn sample_count(args: &[&str]) -> Result<usize> {
@@ -177,13 +205,20 @@ mod tests {
         assert_eq!(sample_count(&[])?, 20);
         assert_eq!(sample_count(&["--samples", "1"])?, 1);
         assert_eq!(sample_count(&["--samples", "1000"])?, 1000);
-        for args in [
-            ["--samples", "0"],
-            ["--samples", "1001"],
-            ["--samples", "missing"],
-            ["--unknown", "5"],
+        for (args, expected_fragment) in [
+            (["--samples", "0"], "样本次数应为 1 到 1000"),
+            (["--samples", "1001"], "样本次数应为 1 到 1000"),
+            (["--samples", "missing"], "样本次数应为 1 到 1000"),
+            (["--unknown", "5"], "用法"),
         ] {
-            assert!(sample_count(&args).is_err());
+            let error = sample_count(&args)
+                .err()
+                .ok_or_else(|| format!("参数 {args:?} 应被拒绝"))?
+                .to_string();
+            assert!(
+                error.contains(expected_fragment),
+                "参数 {args:?} 的错误应包含 {expected_fragment:?}，实际为：{error}"
+            );
         }
         Ok(())
     }

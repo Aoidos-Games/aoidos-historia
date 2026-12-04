@@ -1,6 +1,9 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+use super::staging::STAGE_MARKER;
+use super::template::generated_script;
 use super::*;
+use crate::package::STAGING_DIR;
 use crate::test_support::Scratch;
 use historia_core::{Intent, Phase, Session};
 
@@ -299,11 +302,27 @@ fn reject_invalid_scene_and_version_components() {
         x: 8,
         y: 1,
     }];
-    assert!(draft.publish(&scratch.0).is_err());
+    assert!(matches!(
+        draft.publish(&scratch.0),
+        Err(WorkshopError::Invalid { detail, .. }) if detail.contains("超出 8×6 网格")
+    ));
     draft.scene = Scene::default();
-    for version in ["1.2", "1.2.3.", "1.2.3:fork", "1.2.3."] {
+    for version in [
+        "1.2",
+        "1.2.3.",
+        "1.2.a",
+        "1.2.3:fork",
+        "12345678901.12345678901.123456789",
+    ] {
         draft.version = version.to_owned();
-        assert!(draft.publish(&scratch.0).is_err());
+        assert!(
+            matches!(
+                draft.publish(&scratch.0),
+                Err(WorkshopError::Invalid { detail, .. })
+                if detail.contains("three dot-separated numeric components")
+            ),
+            "version {version:?} should be rejected"
+        );
     }
 }
 
@@ -425,5 +444,9 @@ fn package_scene_rejects_paths_outside_package() {
     let outside = scratch.0.join("outside.toml");
     fs::write(&outside, "objects = []\n").expect("outside file");
     std::os::unix::fs::symlink(outside, published.join("scene.toml")).expect("scene symlink");
-    assert!(package::load(&published).is_err());
+    assert!(matches!(
+        package::load(&published),
+        Err(PackageError::Invalid { path, detail })
+        if path.ends_with("scene.toml") && detail.contains("outside")
+    ));
 }

@@ -1,9 +1,30 @@
-use std::cmp::Reverse;
+use std::cmp::{Ordering, Reverse};
 use std::collections::BinaryHeap;
 
 use crate::{DomainError, Id, Minute};
 
-use super::QueuedEventCheckpoint as QueuedEvent;
+/// 排程队列中的待办事件，按 `(minute, sequence)` 确定性排序。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct QueuedEvent {
+    pub(super) minute: Minute,
+    pub(super) sequence: u64,
+    pub(super) event: Id,
+    pub(super) source: Option<Id>,
+}
+
+impl Ord for QueuedEvent {
+    fn cmp(&self, other: &Self) -> Ordering {
+        (self.minute, self.sequence)
+            .cmp(&(other.minute, other.sequence))
+            .then_with(|| (&self.event, &self.source).cmp(&(&other.event, &other.source)))
+    }
+}
+
+impl PartialOrd for QueuedEvent {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct EventQueue {

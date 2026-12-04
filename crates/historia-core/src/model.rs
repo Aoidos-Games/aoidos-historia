@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::mem::discriminant;
 
 use crate::DomainError;
 
@@ -93,16 +94,25 @@ pub struct World {
 }
 
 impl World {
+    pub(crate) fn declarations(&self) -> DeclarationView<'_> {
+        DeclarationView {
+            people: &self.people,
+            events: &self.events,
+            choices: &self.choices,
+            facts: &self.facts,
+            messages: &self.messages,
+        }
+    }
+
     /// 校验角色、选择及初始排程声明。
     ///
     /// # Errors
     ///
     /// 主角或初始关系引用未知人物、选择缺少选项或初始排程引用未知事件时返回错误。
     pub fn validate(&self) -> Result<(), DomainError> {
+        let declarations = self.declarations();
         for person in std::iter::once(&self.protagonist).chain(self.relationships.keys()) {
-            if !self.people.contains(person) {
-                return Err(DomainError::UnknownPerson(person.clone()));
-            }
+            declarations.validate_person(person)?;
         }
         for (choice, options) in &self.choices {
             if options.is_empty() {
@@ -110,32 +120,73 @@ impl World {
             }
         }
         for scheduled in &self.schedule {
-            if !self.events.contains(&scheduled.event) {
-                return Err(DomainError::UnknownEvent(scheduled.event.clone()));
-            }
+            declarations.validate_event(&scheduled.event)?;
         }
         for value in self.facts.values() {
-            validate_fact_value(value, &self.people, &self.events, &self.choices)?;
+            declarations.validate_fact_value(value)?;
         }
         Ok(())
     }
 }
 
-pub(super) fn validate_fact_value(
-    value: &Fact,
-    people: &BTreeSet<Id>,
-    events: &BTreeSet<Id>,
-    choices: &BTreeMap<Id, BTreeSet<Id>>,
-) -> Result<(), DomainError> {
-    if let Fact::Id(id) = value
-        && !people.contains(id)
-        && !events.contains(id)
-        && !choices.contains_key(id)
-        && !choices.values().any(|options| options.contains(id))
-    {
-        return Err(DomainError::UnknownFactValue(id.clone()));
+/// 剧本声明的只读视图，统一提供实体引用与事实赋值校验。
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DeclarationView<'a> {
+    pub(crate) people: &'a BTreeSet<Id>,
+    pub(crate) events: &'a BTreeSet<Id>,
+    pub(crate) choices: &'a BTreeMap<Id, BTreeSet<Id>>,
+    pub(crate) facts: &'a BTreeMap<Id, Fact>,
+    pub(crate) messages: &'a BTreeSet<String>,
+}
+
+impl DeclarationView<'_> {
+    pub(crate) fn validate_person(&self, person: &Id) -> Result<(), DomainError> {
+        if !self.people.contains(person) {
+            return Err(DomainError::UnknownPerson(person.clone()));
+        }
+        Ok(())
     }
-    Ok(())
+
+    pub(crate) fn validate_event(&self, event: &Id) -> Result<(), DomainError> {
+        if !self.events.contains(event) {
+            return Err(DomainError::UnknownEvent(event.clone()));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn validate_message(&self, key: &str) -> Result<(), DomainError> {
+        if !self.messages.contains(key) {
+            return Err(DomainError::UnknownMessage(key.to_owned()));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn validate_fact_value(&self, value: &Fact) -> Result<(), DomainError> {
+        if let Fact::Id(id) = value
+            && !self.people.contains(id)
+            && !self.events.contains(id)
+            && !self.choices.contains_key(id)
+            && !self.choices.values().any(|options| options.contains(id))
+        {
+            return Err(DomainError::UnknownFactValue(id.clone()));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn validate_fact_assignment(
+        &self,
+        fact: &Id,
+        value: &Fact,
+    ) -> Result<(), DomainError> {
+        let declared = self
+            .facts
+            .get(fact)
+            .ok_or_else(|| DomainError::UnknownFact(fact.clone()))?;
+        if discriminant(declared) != discriminant(value) {
+            return Err(DomainError::FactTypeMismatch(fact.clone()));
+        }
+        self.validate_fact_value(value)
+    }
 }
 
 /// 初始排程中的一个事件。同一分钟按声明顺序处理。

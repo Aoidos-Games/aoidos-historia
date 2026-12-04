@@ -7,7 +7,7 @@ use bevy::text::EditableText;
 use bevy::ui_widgets::{Activate, Button, TextInput, observe};
 use historia_core::Minute;
 
-use crate::navigation::{EditorRequest, Page};
+use crate::navigation::Page;
 use crate::scene_view;
 use crate::session_host::{Action, Host};
 use crate::theme::text_style;
@@ -65,14 +65,10 @@ pub(super) fn scroll(
 pub(super) fn input(
     mut actions: ResMut<Actions>,
     mut host: NonSendMut<Host>,
-    mut request: ResMut<EditorRequest>,
     page: Res<State<Page>>,
     mut next: ResMut<NextState<Page>>,
 ) {
     if let Some(action) = actions.0.take() {
-        if let (Page::Menu, Action::Edit(path, copy)) = (*page.get(), &action) {
-            host.editor_request(&mut request, path.clone(), *copy);
-        }
         host.handle(&action, *page.get(), &mut next);
     }
 }
@@ -315,31 +311,41 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+    use crate::handoff::{PreviewStatus, WorkshopCommand, WorkshopFeedback};
+    use crate::navigation::WorkshopOpenRequest;
     use crate::scenario_source::LocalScenarios;
+    use crate::session_host;
 
     #[test]
     fn menu_edit_action_populates_editor_request_and_transitions_to_workshop() {
         let mut app = App::new();
         let source = LocalScenarios::new(None);
         let target = PathBuf::from("scenarios/tea-at-the-ferry");
+        let mut feedback = WorkshopFeedback::default();
+        feedback.set_diagnostic("旧诊断");
         app.insert_resource(Actions(Some(Action::Edit(Some(target.clone()), true))))
-            .insert_resource(EditorRequest {
-                diagnostic: Some("旧诊断".to_owned()),
-                ..default()
-            })
+            .init_resource::<WorkshopOpenRequest>()
+            .init_resource::<WorkshopCommand>()
+            .init_resource::<PreviewStatus>()
+            .insert_resource(feedback)
             .insert_resource(State::new(Page::Menu))
             .insert_resource(NextState::<Page>::Unchanged)
             .insert_non_send(Host::new(source, "zh-Hans".to_owned(), false))
-            .add_systems(Update, input);
+            .add_systems(Update, (input, session_host::editor_updates).chain());
 
         app.update();
 
         assert!(app.world().resource::<Actions>().0.is_none());
-        let request = app.world().resource::<EditorRequest>();
+        let request = app.world().resource::<WorkshopOpenRequest>();
         assert!(request.fresh);
         assert!(request.copy);
         assert_eq!(request.open.as_ref(), Some(&target));
-        assert!(request.diagnostic.is_none());
+        assert!(
+            app.world()
+                .resource::<WorkshopFeedback>()
+                .diagnostic()
+                .is_none()
+        );
         assert!(matches!(
             *app.world().resource::<NextState<Page>>(),
             NextState::Pending(Page::Workshop)
@@ -350,25 +356,32 @@ mod tests {
     fn edit_action_outside_menu_does_not_overwrite_editor_request() {
         let mut app = App::new();
         let existing = PathBuf::from("scenarios/kept");
+        let mut feedback = WorkshopFeedback::default();
+        feedback.set_diagnostic("保留诊断");
         app.insert_resource(Actions(Some(Action::Edit(
             Some(PathBuf::from("scenarios/ignored")),
             true,
         ))))
-        .insert_resource(EditorRequest {
+        .insert_resource(WorkshopOpenRequest {
             open: Some(existing.clone()),
-            diagnostic: Some("保留诊断".to_owned()),
             ..default()
         })
+        .init_resource::<WorkshopCommand>()
+        .init_resource::<PreviewStatus>()
+        .insert_resource(feedback)
         .insert_resource(State::new(Page::InSession))
         .insert_resource(NextState::<Page>::Unchanged)
         .insert_non_send(Host::new(LocalScenarios::new(None), "en".to_owned(), false))
-        .add_systems(Update, input);
+        .add_systems(Update, (input, session_host::editor_updates).chain());
 
         app.update();
 
-        let request = app.world().resource::<EditorRequest>();
+        let request = app.world().resource::<WorkshopOpenRequest>();
         assert_eq!(request.open.as_ref(), Some(&existing));
-        assert_eq!(request.diagnostic.as_deref(), Some("保留诊断"));
+        assert_eq!(
+            app.world().resource::<WorkshopFeedback>().diagnostic(),
+            Some("保留诊断")
+        );
         assert!(!request.fresh);
         assert!(matches!(
             *app.world().resource::<NextState<Page>>(),

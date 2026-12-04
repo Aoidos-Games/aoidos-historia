@@ -3,7 +3,7 @@
 use bevy::picking::Pickable;
 use bevy::prelude::*;
 use bevy::ui::UiTransform;
-use historia_luau::workshop::{Prefab, Scene};
+use historia_luau::{Prefab, Scene};
 
 const GRID_WIDTH: u8 = 8;
 const GRID_HEIGHT: u8 = 6;
