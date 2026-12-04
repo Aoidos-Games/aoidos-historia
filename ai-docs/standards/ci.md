@@ -9,7 +9,7 @@ CI 复用[Cargo 工具链](toolchain.md)，共享平台来源、工具版本、�
 | `ci.yml`（PR、主分支推送） | 顶层 `paths` 跳过纯文档变更。`changes` 计算路径计划后并行调度 `format`（`cargo format --changed --check`）、`lint-clippy`（受影响 Rust 包）、`lint-luau`（`layering` / `luau` / `scenarios` / `negative-luau`）、`dependency-audit`（PR 与 `main` 均在清单/配置变更时运行）、`runner-tests`、`check`（受影响包 `test-rust` 及受影响时的 Git hooks）、条件 `miri` 与 `sanitize-asan`。`main` 推送未全量覆盖时由 `main-full-tests` 补跑 `--workspace`。 | 按实际需要补充条件增量性能或打包检查。 |
 | `nightly.yml`（每日与手动触发） | 每天北京时间 01:23 同时调度三平台 `full-tests`（Ubuntu / Windows / macOS ARM64 `cargo test --locked --workspace`）、Ubuntu `full-lint`（`format`、`lint`、`scenarios`、`negative-luau`、`dependency-audit`、Git hooks）、`desktop-smoke` 与 `diagnostics`（Miri、AddressSanitizer、Rust 覆盖率和 Luau 覆盖率）。 | 补充原生边界、模拟和加载基准。 |
 | `cold-start.yml`（每周与手动触发） | 每周日北京时间 01:43 调度。Ubuntu x64、Windows x64 和 macOS ARM64 从空项目缓存运行 `cargo bootstrap`、`cargo quality` 与 Git hooks 验证。 | 以同一提交的冷启动作为缓存效果对照。 |
-| 桌面打包 | 各目标平台构建，验证打开应用和发现内置剧本，产物包含必要许可及资源。 | 单独演练打包，复查独立于 checkout 的启动与数据路径。 |
+| 桌面发布（规划） | 发布工作流待接入。 | 通过 [Cargo 打包入口](toolchain.md)从同一提交生成三平台便携包。对下载的归档在 checkout 外验证启动和数据路径，由维护者批准发布通过验收的同一批产物。记录源提交、版本、目标平台与归档 SHA-256。 |
 
 - 固定镜像为 `ubuntu-24.04`、`windows-2025` 和 `macos-26`。macOS 验证 Apple Silicon ARM64。Nightly 和冷启动的三平台矩阵关闭 `fail-fast`，单个平台运行失败时其余作业继续。记录 Rust host triple。
 - [CI 工作流](../../.github/workflows/ci.yml)在 `on.push` 与 `on.pull_request` 过滤掉根目录、`ai-docs/` 与 `assets/` 下的纯 Markdown 变更（保留 `crates/`、`tests/`、`scenarios/`、`.githooks/`、`.github/`、`.cargo/` 内的 Markdown）。空差异、基线缺失、未知路径或 `ai-docs/` 下非 Markdown 文件由 `test-plan --ci` 保守回退全量检查。PR 新运行替换同一 PR 的旧运行，每次主分支推送使用独立并发组且不取消进行中的主干运行。`main-locked` 规则集沿用 Caret 约定，要求 PR 合并而不配置会阻塞纯文档 PR 的固定必需状态名。
