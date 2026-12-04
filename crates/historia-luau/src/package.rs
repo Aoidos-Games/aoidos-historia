@@ -11,6 +11,7 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
+use crate::locale::{lookup, normalize_locale};
 use crate::workshop::{STAGING_DIR, Scene};
 use historia_core::{DomainError, Id, World};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -30,6 +31,7 @@ pub struct Scenario {
     pub default_locale: String,
     pub world: World,
     pub catalogs: BTreeMap<String, BTreeMap<String, String>>,
+    pub(crate) catalog_paths: BTreeMap<String, PathBuf>,
     pub entry_path: PathBuf,
     pub source: String,
     pub scene: Scene,
@@ -37,13 +39,11 @@ pub struct Scenario {
 }
 
 impl Scenario {
-    /// 查找请求语言的词条，缺失时查找包的默认语言。
+    /// 按语言路由查找词条，最后查找包的默认语言。
     pub fn text(&self, language: &str, key: &str) -> Option<&str> {
-        self.catalogs
-            .get(language)
-            .and_then(|catalog| catalog.get(key))
-            .or_else(|| self.catalogs.get(&self.default_locale)?.get(key))
-            .map(String::as_str)
+        lookup(language, &self.default_locale, |locale| {
+            self.catalogs.get(locale)?.get(key).map(String::as_str)
+        })
     }
 }
 
@@ -64,6 +64,18 @@ pub struct ScenarioSummary {
     pub id: Id,
     pub version: String,
     pub title_key: String,
+    pub default_locale: String,
+    pub titles: BTreeMap<String, String>,
+    pub title_diagnostics: Vec<String>,
+}
+
+impl ScenarioSummary {
+    /// 按语言路由查找轻量菜单标题，最后查找包的默认语言。
+    pub fn title(&self, language: &str) -> Option<&str> {
+        lookup(language, &self.default_locale, |locale| {
+            self.titles.get(locale).map(String::as_str)
+        })
+    }
 }
 
 /// 保留来源路径的单包或发现目录诊断。
@@ -149,9 +161,11 @@ impl Error for PackageError {
 pub fn load(path: &Path) -> Result<Scenario, PackageError> {
     let root = canonical_directory(path)?;
     let manifest = Manifest::load(&root)?;
-    let catalogs = catalogs::load(&root, &manifest.default_locale, &manifest.title_key)?;
+    let loaded_catalogs = catalogs::load(&root, &manifest.default_locale, &manifest.title_key)?;
+    let catalogs = loaded_catalogs.messages;
+    let catalog_paths = loaded_catalogs.paths;
     let world = world::load(&root, catalogs[&manifest.default_locale].keys().cloned())?;
-    catalogs::validate_choice_keys(&root, &manifest.default_locale, &world)?;
+    catalogs::validate_choice_keys(&root, &catalog_paths, &manifest.default_locale, &world)?;
     let source = read_text(&root, &manifest.entry_path)?;
     let scene = crate::workshop::load_scene(&root)?;
     Ok(Scenario {
@@ -161,6 +175,7 @@ pub fn load(path: &Path) -> Result<Scenario, PackageError> {
         default_locale: manifest.default_locale,
         world,
         catalogs,
+        catalog_paths,
         entry_path: manifest.entry_path,
         source,
         scene,
@@ -228,12 +243,58 @@ fn discover_one(root: &Path, path: &Path) -> Result<Option<ScenarioSummary>, Pac
         return Ok(None);
     }
     let manifest = Manifest::load(&target)?;
+    let (titles, title_diagnostics) = read_titles(&target, &manifest);
     Ok(Some(ScenarioSummary {
         root: path.to_path_buf(),
         id: manifest.id,
         version: manifest.version,
         title_key: manifest.title_key,
+        default_locale: manifest.default_locale,
+        titles,
+        title_diagnostics,
     }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TitleCatalog {
+    messages: BTreeMap<String, String>,
+}
+
+fn read_titles(root: &Path, manifest: &Manifest) -> (BTreeMap<String, String>, Vec<String>) {
+    let locale_files = match catalogs::locale_files(root) {
+        Ok(files) => files,
+        Err(error) => {
+            return (BTreeMap::new(), vec![error.to_string()]);
+        }
+    };
+    let mut titles = BTreeMap::new();
+    let mut diagnostics = locale_files
+        .diagnostics
+        .into_iter()
+        .map(|error| error.to_string())
+        .collect::<Vec<_>>();
+    for catalogs::LocaleFile { locale, relative } in locale_files.files {
+        match read_toml::<TitleCatalog>(root, &relative) {
+            Ok(catalog) if !locale_files.collisions.contains(&locale) => {
+                let Some(title) = catalog.messages.get(&manifest.title_key) else {
+                    continue;
+                };
+                titles.insert(locale, title.clone());
+            }
+            Ok(_) => {}
+            Err(error) => diagnostics.push(error.to_string()),
+        }
+    }
+    if !titles.contains_key(&manifest.default_locale) {
+        diagnostics.push(format!(
+            "{}: missing title key {:?} for default locale {}",
+            root.join("locales").display(),
+            manifest.title_key,
+            manifest.default_locale,
+        ));
+    }
+    (titles, diagnostics)
 }
 
 fn directory_paths(directory: &Path) -> Result<(Vec<PathBuf>, Vec<PackageError>), PackageError> {
@@ -301,7 +362,12 @@ impl Manifest {
         Ok(Self {
             id: parse_id(&path, "id", data.id)?,
             version: data.version,
-            default_locale: data.default_locale,
+            default_locale: normalize_locale(&data.default_locale).ok_or_else(|| {
+                invalid(
+                    &path,
+                    format_args!("invalid locale {:?}", data.default_locale),
+                )
+            })?,
             title_key: data.title_key,
             entry_path: entry_path(&path, &data.entry)?,
             editor_schema: data.editor_schema,

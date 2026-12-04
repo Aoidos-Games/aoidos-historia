@@ -1,5 +1,6 @@
 //! 桌面启动入口与会话插件装配。
 
+mod desktop_smoke;
 mod scenario_source;
 mod session_host;
 mod ui;
@@ -11,7 +12,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use bevy::prelude::*;
-use session_host::{Host, Page};
+use historia_luau::normalize_locale;
+use session_host::{Host, Page, UiLocale};
 
 struct Launch {
     catalog: Option<PathBuf>,
@@ -62,7 +64,9 @@ fn parse_args(args: &[OsString]) -> Result<Launch, String> {
             Some("--scenarios") => launch.catalog = Some(value()?.into()),
             Some("--scenario") => launch.scenario = Some(value()?.into()),
             Some("--language") => {
-                launch.language = value()?.to_str().ok_or("语言标签须为 UTF-8")?.to_owned();
+                let requested = value()?.to_str().ok_or("语言标签须为 UTF-8")?;
+                launch.language = normalize_locale(requested)
+                    .ok_or_else(|| format!("无效的语言标签 {requested:?}"))?;
             }
             Some("--smoke") => launch.smoke = true,
             _ => return Err(format!("未知参数 {flag:?}")),
@@ -76,16 +80,27 @@ fn run(launch: Launch) -> AppExit {
     let scenario = launch
         .scenario
         .or_else(|| launch.smoke.then(|| catalog.smoke_package()));
-    App::new()
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: "Aoidos Historia · 往事录".to_owned(),
-                resolution: (800, 620).into(),
-                ..default()
-            }),
+    let mut app = App::new();
+    let plugins = DefaultPlugins.set(WindowPlugin {
+        primary_window: Some(Window {
+            title: UiLocale::for_language(&launch.language)
+                .window_title()
+                .to_owned(),
+            resolution: (800, 620).into(),
             ..default()
-        }))
-        .insert_resource(ClearColor(Color::srgb(0.12, 0.10, 0.08)))
+        }),
+        ..default()
+    });
+    if launch.smoke {
+        if !desktop_smoke::initialize(|| {
+            app.add_plugins(plugins);
+        }) {
+            return AppExit::error();
+        }
+    } else {
+        app.add_plugins(plugins);
+    }
+    app.insert_resource(ClearColor(Color::srgb(0.12, 0.10, 0.08)))
         .init_state::<Page>()
         .init_resource::<ui::Actions>()
         .insert_non_send(Host::new(catalog, launch.language, launch.smoke))
@@ -106,4 +121,60 @@ fn run(launch: Launch) -> AppExit {
                 .chain(),
         )
         .run()
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used)]
+
+    use super::*;
+
+    #[test]
+    fn language_flag_normalizes_supported_aliases() {
+        for (input, expected) in [
+            ("zh-CN", "zh-CN"),
+            ("zh-Hans-CN", "zh-Hans-CN"),
+            ("zh-singapore", "zh-singapore"),
+            ("en-US", "en-US"),
+            ("en_US", "en-US"),
+            ("EN", "en"),
+        ] {
+            let args = [OsString::from("--language"), OsString::from(input)];
+            assert_eq!(
+                parse_args(&args)
+                    .expect("parse valid language flag")
+                    .language,
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn language_flag_rejects_invalid_tags() {
+        let args = [OsString::from("--language"), OsString::from("en--US")];
+        assert!(parse_args(&args).is_err());
+    }
+
+    #[test]
+    fn chinese_regions_use_the_matching_window_title() {
+        for (language, expected) in [
+            ("zh-HK", "Aoidos Historia · 往事錄"),
+            ("zh-hongkong", "Aoidos Historia · 往事錄"),
+            ("zh-TW", "Aoidos Historia · 往事錄"),
+            ("zh-taiwan", "Aoidos Historia · 往事錄"),
+            ("zh-MO", "Aoidos Historia · 往事錄"),
+            ("zh-macau", "Aoidos Historia · 往事錄"),
+            ("zh-macao", "Aoidos Historia · 往事錄"),
+            ("zh-SG", "Aoidos Historia · 往事录"),
+            ("zh-singapore", "Aoidos Historia · 往事录"),
+            ("zh-Hans-CN", "Aoidos Historia · 往事录"),
+            ("en-GB", "Aoidos Historia · 往事录"),
+        ] {
+            assert_eq!(
+                UiLocale::for_language(language).window_title(),
+                expected,
+                "{language}"
+            );
+        }
+    }
 }

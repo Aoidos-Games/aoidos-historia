@@ -1,5 +1,6 @@
 //! 在主线程装配会话，在后台读取剧本目录，只发布当前请求的结果。
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -9,7 +10,9 @@ use std::thread;
 use bevy::prelude::*;
 use historia_core::{ChoiceInstance, Id, Intent, Phase, Session};
 use historia_luau::workshop::Scene;
-use historia_luau::{Scenario, ScenarioSummary, Script, choice_key, load, option_key};
+use historia_luau::{
+    Scenario, ScenarioSummary, Script, choice_key, load, locale_preferences, option_key,
+};
 
 use crate::scenario_source::LocalScenarios;
 use crate::workshop::EditorRequest;
@@ -43,6 +46,35 @@ pub(super) struct View {
     pub actions: Vec<(String, Action)>,
     pub error: Option<String>,
     pub scene: Option<Scene>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum UiLocale {
+    SimplifiedChinese,
+    TraditionalChinese,
+    English,
+}
+
+impl UiLocale {
+    pub(super) fn for_language(language: &str) -> Self {
+        locale_preferences(language)
+            .and_then(|preferences| {
+                preferences.iter().find_map(|locale| match locale.as_str() {
+                    "zh-Hans" => Some(Self::SimplifiedChinese),
+                    "zh-Hant" => Some(Self::TraditionalChinese),
+                    "en" => Some(Self::English),
+                    _ => None,
+                })
+            })
+            .unwrap_or(Self::English)
+    }
+
+    pub(super) fn window_title(self) -> &'static str {
+        match self {
+            Self::SimplifiedChinese | Self::English => "Aoidos Historia · 往事录",
+            Self::TraditionalChinese => "Aoidos Historia · 往事錄",
+        }
+    }
 }
 
 #[derive(Resource)]
@@ -90,6 +122,7 @@ pub(super) struct Host {
     revision: u64,
     smoke: bool,
     previewing: bool,
+    unresolved_keys: RefCell<BTreeSet<(Id, String)>>,
 }
 
 impl Host {
@@ -105,6 +138,7 @@ impl Host {
             revision: 0,
             smoke,
             previewing: false,
+            unresolved_keys: RefCell::new(BTreeSet::new()),
         }
     }
 
@@ -337,15 +371,17 @@ impl Host {
     }
 
     pub fn view(&self, page: Page) -> View {
-        let text = |chinese: &str, english: &str| {
-            if self.language.starts_with("zh") {
-                chinese.to_owned()
-            } else {
-                english.to_owned()
+        let ui_locale = UiLocale::for_language(&self.language);
+        let text = |simplified: &str, traditional: &str, english: &str| {
+            match ui_locale {
+                UiLocale::SimplifiedChinese => simplified,
+                UiLocale::TraditionalChinese => traditional,
+                UiLocale::English => english,
             }
+            .to_owned()
         };
         let mut view = View {
-            title: text("往事录", "Aoidos Historia"),
+            title: text("往事录", "往事錄", "Aoidos Historia"),
             lines: Vec::new(),
             actions: Vec::new(),
             error: self.error.clone(),
@@ -355,31 +391,39 @@ impl Host {
             Page::Menu => {
                 view.lines.push(text(
                     "选择官方剧本或模组。",
+                    "選擇官方劇本或模組。",
                     "Choose an official scenario or a mod.",
                 ));
                 view.lines.extend(self.diagnostics.iter().cloned());
-                view.actions
-                    .push((text("模组工坊", "Mod workshop"), Action::Edit(None, false)));
+                view.actions.push((
+                    text("模组工坊", "模組工坊", "Mod workshop"),
+                    Action::Edit(None, false),
+                ));
                 for entry in &self.entries {
                     let official = self.source.is_official(&entry.summary.root);
                     let title = entry
                         .verified
                         .as_ref()
                         .and_then(|scenario| scenario.text(&self.language, &scenario.title_key))
+                        .or_else(|| entry.summary.title(&self.language))
                         .unwrap_or(entry.summary.id.as_str());
                     let source = if official {
-                        text("官方剧本", "Official scenario")
+                        text("官方剧本", "官方劇本", "Official scenario")
                     } else {
-                        text("模组", "Mod")
+                        text("模组", "模組", "Mod")
                     };
                     view.actions.push((
                         format!("{title} · {} · {source}", entry.summary.version),
                         Action::Open(entry.summary.root.clone()),
                     ));
                     let label = if official {
-                        text("从剧本创建模组", "Create a mod from scenario")
+                        text(
+                            "从剧本创建模组",
+                            "從劇本建立模組",
+                            "Create a mod from scenario",
+                        )
                     } else {
-                        text("编辑模组", "Edit mod")
+                        text("编辑模组", "編輯模組", "Edit mod")
                     };
                     view.actions.push((
                         format!("{label} · {title} · {}", entry.summary.version),
@@ -387,21 +431,35 @@ impl Host {
                     ));
                 }
                 view.actions
-                    .push((text("重新扫描", "Rescan"), Action::Rescan));
+                    .push((text("重新扫描", "重新掃描", "Rescan"), Action::Rescan));
             }
             Page::Loading => {
-                view.lines.push(text("正在加载内容…", "Loading content…"));
-                view.actions.push((text("取消", "Cancel"), Action::Cancel));
+                view.lines
+                    .push(text("正在加载内容…", "正在載入內容…", "Loading content…"));
+                view.actions
+                    .push((text("取消", "取消", "Cancel"), Action::Cancel));
             }
             Page::InSession => {
                 if let Some(active) = &self.active {
                     let session = active.session.snapshot();
                     let message = |key: &str| {
-                        active
-                            .scenario
-                            .text(&self.language, key)
-                            .unwrap_or(key)
-                            .to_owned()
+                        let resolved = active.scenario.text(&self.language, key).map(str::to_owned);
+                        match resolved {
+                            Some(message) => message,
+                            None => {
+                                if self
+                                    .unresolved_keys
+                                    .borrow_mut()
+                                    .insert((active.scenario.id.clone(), key.to_owned()))
+                                {
+                                    eprintln!(
+                                        "unresolved scenario message key {:?} in {}",
+                                        key, active.scenario.id
+                                    );
+                                }
+                                key.to_owned()
+                            }
+                        }
                     };
                     view.title = message(&active.scenario.title_key);
                     if !active.scenario.scene.objects.is_empty() {
@@ -409,7 +467,7 @@ impl Host {
                     }
                     view.lines.push(format!(
                         "{} {}",
-                        text("模拟分钟", "Minute"),
+                        text("模拟分钟", "模擬分鐘", "Minute"),
                         session.minute.0
                     ));
                     view.lines.extend(
@@ -419,8 +477,10 @@ impl Host {
                     );
                     match &session.phase {
                         Phase::Running if active.session.next_event_minute().is_some() => {
-                            view.actions
-                                .push((text("推进到下一事件", "Next event"), Action::Advance));
+                            view.actions.push((
+                                text("推进到下一事件", "推進至下一事件", "Next event"),
+                                Action::Advance,
+                            ));
                         }
                         Phase::AwaitingChoice {
                             instance,
@@ -440,9 +500,9 @@ impl Host {
                     }
                 }
                 let label = if self.previewing {
-                    text("回到工坊", "Back to workshop")
+                    text("回到工坊", "返回工坊", "Back to workshop")
                 } else {
-                    text("返回内容列表", "Back to content list")
+                    text("返回内容列表", "返回內容列表", "Back to content list")
                 };
                 view.actions.push((label, Action::Exit));
             }
@@ -485,6 +545,7 @@ fn scan_catalog(source: &LocalScenarios, refreshed: bool, known: &[PathBuf]) -> 
                 continue;
             }
         };
+        diagnostics.extend(summary.title_diagnostics.iter().cloned());
         let result = (|| -> Result<Entry, String> {
             let verified = if refreshed {
                 let scenario = load_selected(&summary.root, Some((&summary.id, &summary.version)))?;

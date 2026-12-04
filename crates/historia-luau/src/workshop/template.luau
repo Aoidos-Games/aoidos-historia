@@ -1,6 +1,6 @@
 --!strict
 
--- 工作坊生成的双选项故事规则。
+-- 工作坊生成的 schema-1 双选项故事规则。
 return function(event: HistoriaEvent, _context: HistoriaContext): { HistoriaCommand }
 	if event.kind == "ChoiceMade" then
 		if event.option == "left" then

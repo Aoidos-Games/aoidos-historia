@@ -1,6 +1,9 @@
 //! 提供内置剧本包编辑器的界面、输入和场景预览。
 
 use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::thread;
 
 use bevy::prelude::*;
 use bevy::text::EditableText;
@@ -84,6 +87,13 @@ struct Editor {
     draft_revision: u64,
     published_revision: Option<u64>,
     published_path: Option<PathBuf>,
+    pending_publish: Option<PendingPublish>,
+}
+
+struct PendingPublish {
+    revision: u64,
+    preview: bool,
+    receiver: Mutex<Receiver<Result<PathBuf, String>>>,
 }
 
 impl Default for Editor {
@@ -100,6 +110,7 @@ impl Default for Editor {
             draft_revision: 0,
             published_revision: None,
             published_path: None,
+            pending_publish: None,
         }
     }
 }
@@ -114,7 +125,7 @@ impl Plugin for WorkshopPlugin {
             .add_systems(OnExit(Page::Workshop), leave)
             .add_systems(
                 Update,
-                (sync_editor_fields, apply_action, render)
+                (sync_editor_fields, apply_action, poll_publish, render)
                     .chain()
                     .run_if(in_state(Page::Workshop)),
             );
@@ -196,6 +207,9 @@ fn sync_editor_fields(
     let Some(editor) = editor.as_deref_mut() else {
         return;
     };
+    if editor.pending_publish.is_some() {
+        return;
+    }
     for (field, input) in &fields {
         let value = input.value().to_string();
         let changed = {
@@ -225,6 +239,10 @@ fn apply_action(
     let Some(editor) = editor.as_deref_mut() else {
         return;
     };
+    if editor.pending_publish.is_some() {
+        input.0 = None;
+        return;
+    }
     match action {
         Action::SelectPrefab(prefab) => {
             editor.prefab = prefab;
@@ -261,23 +279,75 @@ fn apply_action(
                 editor.revision = editor.revision.wrapping_add(1);
                 return;
             }
-            match editor
-                .draft
-                .publish_with_official(catalog, request.official_catalog.as_deref())
-            {
-                Ok(path) => {
+            let preview = matches!(operation, Action::Preview);
+            let draft = editor.draft.clone();
+            let catalog = catalog.to_path_buf();
+            let official = request.official_catalog.clone();
+            let (sender, receiver) = mpsc::channel();
+            match thread::Builder::new()
+                .name("historia-workshop-publish".to_owned())
+                .spawn(move || {
+                    let result = draft
+                        .publish_with_official(&catalog, official.as_deref())
+                        .map_err(|error| error.to_string());
+                    let _ = sender.send(result);
+                }) {
+                Ok(_) => {
+                    editor.pending_publish = Some(PendingPublish {
+                        revision: editor.draft_revision,
+                        preview,
+                        receiver: Mutex::new(receiver),
+                    });
                     request.diagnostic = None;
-                    request.rescan = true;
-                    editor.published_revision = Some(editor.draft_revision);
-                    editor.published_path = Some(path.clone());
-                    if matches!(operation, Action::Preview) {
-                        request.launched_preview = Some(path);
-                    }
                 }
-                Err(error) => request.diagnostic = Some(error.to_string()),
+                Err(error) => {
+                    request.diagnostic = Some(format!(
+                        "无法启动后台保存 / Could not start background save: {error}"
+                    ))
+                }
             }
         }
         Action::Back => next.set(Page::Menu),
+    }
+    editor.changed = true;
+    editor.revision = editor.revision.wrapping_add(1);
+}
+
+fn poll_publish(mut editor: Option<ResMut<Editor>>, mut request: ResMut<EditorRequest>) {
+    let Some(editor) = editor.as_deref_mut() else {
+        return;
+    };
+    let Some(pending) = editor.pending_publish.as_ref() else {
+        return;
+    };
+    let received = match pending.receiver.lock() {
+        Ok(receiver) => receiver.try_recv(),
+        Err(_) => Err(TryRecvError::Disconnected),
+    };
+    let result = match received {
+        Ok(result) => result,
+        Err(TryRecvError::Disconnected) => Err("后台保存任务意外退出".to_owned()),
+        Err(TryRecvError::Empty) => return,
+    };
+    let pending = editor.pending_publish.take();
+    let Some(pending) = pending else {
+        return;
+    };
+    if pending.revision != editor.draft_revision {
+        request.diagnostic = Some("保存期间草稿发生变化，已保留当前编辑".to_owned());
+    } else {
+        match result {
+            Ok(path) => {
+                request.diagnostic = None;
+                request.rescan = true;
+                editor.published_revision = Some(pending.revision);
+                editor.published_path = Some(path.clone());
+                if pending.preview {
+                    request.launched_preview = Some(path);
+                }
+            }
+            Err(error) => request.diagnostic = Some(error),
+        }
     }
     editor.changed = true;
     editor.revision = editor.revision.wrapping_add(1);
@@ -412,7 +482,13 @@ fn render(
                     flex_shrink: 0.0,
                     ..default()
                 })
-                .with_children(|toolbar| spawn_toolbar(toolbar, editor.open_failed));
+                .with_children(|toolbar| {
+                    spawn_toolbar(
+                        toolbar,
+                        editor.open_failed,
+                        editor.pending_publish.is_some(),
+                    )
+                });
             if let Some(message) = &request.diagnostic {
                 panel.spawn((
                     Text::new(message.clone()),
@@ -446,7 +522,15 @@ fn render(
         });
 }
 
-fn spawn_toolbar(toolbar: &mut ChildSpawnerCommands, open_failed: bool) {
+fn spawn_toolbar(toolbar: &mut ChildSpawnerCommands, open_failed: bool, saving: bool) {
+    if saving {
+        toolbar.spawn((
+            Text::new("保存中… / Saving…"),
+            crate::ui::text_style(15.0),
+            TextColor(Color::srgb(0.84, 0.77, 0.60)),
+        ));
+        return;
+    }
     if !open_failed {
         add_button(
             toolbar,
@@ -483,6 +567,14 @@ fn spawn_content(panel: &mut ChildSpawnerCommands, editor: &Editor) {
         ));
     }
     for (field, label, value) in fields(&editor.draft) {
+        if editor.pending_publish.is_some() {
+            panel.spawn((
+                Text::new(format!("{label}: {value}")),
+                crate::ui::text_style(15.0),
+                TextColor(Color::WHITE),
+            ));
+            continue;
+        }
         panel
             .spawn(Node {
                 width: Val::Percent(100.0),
@@ -522,6 +614,9 @@ fn spawn_content(panel: &mut ChildSpawnerCommands, editor: &Editor) {
                     TextColor(Color::WHITE),
                 ));
             });
+    }
+    if editor.pending_publish.is_some() {
+        return;
     }
     panel.spawn((
         Text::new("场景 / Scene"),
