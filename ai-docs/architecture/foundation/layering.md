@@ -1,20 +1,20 @@
 # 分层和依赖方向
 
-| 规划中的 crate | 职责 | 对外边界 |
+| 工作区 crate | 职责 | 对外边界 |
 | --- | --- | --- |
 | `historia-core` | 人物状态、时钟、事件队列、选择、结局、模拟规则及领域记录类型 | 会话入口、规则接口、领域事件和命令 |
-| `historia-luau` | 剧本清单、初始数据和本地化内容的加载与校验，Luau 宿主与命令解码 | 剧本装载、包校验和规则实现 |
-| `historia-bevy` | Bevy 应用、界面、宿主装配、模块化的存档适配器与界面本地化 | 桌面启动和会话交互 |
+| `historia-luau` | 剧本清单、初始数据和本地化内容的加载与校验，语言路由，工坊生成/发布与 Luau 宿主解码 | 剧本装载、包校验、工坊包操作和规则实现 |
+| `historia-bevy` | Bevy 应用、界面、宿主装配、本地目录适配、模组工坊、界面本地化及存档适配器（规划：`task 004`） | 桌面启动和会话交互 |
 | `xtask` | 聚合质量检查、调用剧本校验 | 可独立运行的开发命令 |
 
-`historia-core` 定义规则求值接口，由 `historia-luau` 实现。Bevy 插件把输入转为领域意图，并把已提交的状态投影到界面。存档通过 Rust DTO 读写，SQLite 细节在 `historia-bevy` 的 `storage` 模块内。首版按实际用途逐步加入 crate，独立复用出现后再拆存档或呈现层。
+`historia-core` 定义规则求值接口，由 `historia-luau` 实现。Bevy 插件把输入转为领域意图，并把已提交的状态投影到界面。存档通过 Rust DTO 读写，SQLite 细节规划放在 `historia-bevy` 的 `storage` 模块内（规划：`task 004`）。首版按实际用途逐步加入 crate，独立复用出现后再拆存档或呈现层。
 
 ### 模块边界
 
 | 层 | 首批模块与接口 | 验证边界 |
 | --- | --- | --- |
 | Core | `session` 执行意图，`schedule` 维护离散事件，规则接口接收领域事件并返回领域命令。`Session` 是运行时权威状态。 | 直接用 Rust 假规则驱动模拟，比较状态、事件顺序和时间线。 |
-| Scenario | `package` 把文件读入并校验成剧本定义，`script` 把 Luau 返回值解码成领域命令。文件路径、清单和脚本类型留在该层。 | 对同一测试包跑目录加载、校验和真实 Luau 回调，无窗口或数据库。 |
-| App | `ui` 提交意图并绘制视图，`session_host` 装配剧本、会话和存档，`storage` 读写版本化 DTO。Bevy `Entity` 和 `Handle` 属于界面。 | 存档用临时数据库验证，宿主流程验证 load→restore→resume，端到端窗口用桌面冒烟验证。 |
+| Scenario | `package` 把文件读入并校验成剧本定义，`script` 把 Luau 返回值解码成领域命令，`locale` 处理语言标签规范化与回退，`workshop` 维护工坊模板生成、场景布局与发布，`verification` 统计脚本覆盖率。文件路径、清单和脚本类型留在该层。 | 对同一测试包跑目录加载、校验和真实 Luau 回调，无窗口或数据库。 |
+| App | `ui` 提交意图并绘制视图，`session_host` 装配剧本与会话，`workshop` 提供模组编辑与场景预览，`scenario_source` 解析本地目录，`desktop_smoke` 处理冒烟图形诊断；`storage`（规划：`task 004`）读写版本化 DTO。Bevy `Entity` 和 `Handle` 属于界面。 | 宿主与工坊流程验证目录发现、发布和加载，端到端窗口用桌面冒烟验证；存档用临时数据库验证 load→restore→resume（规划：`task 004`）。 |
 
 应用间协调放在组合根。各 API 写清数据所有权、输入输出、错误与有效期。允许的直接依赖与 lint 规则见[分级依赖规范](../../standards/layering.md)。

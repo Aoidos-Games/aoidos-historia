@@ -3,13 +3,13 @@
 ## 目录与断言
 
 ```text
-crates/<crate>/src/   # 单元测试就近放在 #[cfg(test)] 模块或 module/tests.rs
+crates/<crate>/src/   # 单元测试优先放在独立的 module/tests.rs 或 tests.rs；小型入口/单文件模块可用内联 #[cfg(test)]
 tests/
 ├── rust/             # Rust 公共 API 与命令黑盒测试
 └── luau/             # Luau 测试脚本与剧本包夹具，由 Rust 宿主集成测试执行
 ```
 
-根 `tests/rust/` 的 `.rs` 文件由拥有该契约的 crate 在 `[[test]]` 显式注册。综合剧本测试从实际包加载器和真实 VM 执行 `tests/luau/` 中的包，测试路径以 Cargo 源码目录或运行器根目录解析。独立用例拥有自己的临时目录、种子和状态。测试顺序、主机时间、语言和外部环境保持无关。[Rust 测试组织](https://doc.rust-lang.org/book/ch11-03-test-organization.html)
+单元测试优先放在独立的 `module/tests.rs`（crate 根放在 `tests.rs`）；小型二进制入口或单文件自包含模块可使用内联 `#[cfg(test)]`（当前如 `crates/historia-bevy/src/main.rs`、`crates/historia-luau/src/locale.rs`、`crates/xtask/src/main.rs`），但其行数会随源文件计入覆盖率统计。根 `tests/rust/` 的 `.rs` 文件由拥有该契约的 crate 在 `[[test]]` 显式注册。综合剧本测试从实际包加载器和真实 VM 执行 `tests/luau/` 中的包，测试路径以 Cargo 源码目录或运行器根目录解析。独立用例拥有自己的临时目录、种子和状态。测试顺序、主机时间、语言和外部环境保持无关。[Rust 测试组织](https://doc.rust-lang.org/book/ch11-03-test-organization.html)
 
 同时覆盖正常、边界、拒绝和恢复场景。断言公共结果、输出、事件、持久化数据与副作用。同步使用可控时钟、完成信号或明确条件，避免固定等待。测试桩用于领域接口，真实 Luau 和真实 SQLite 各有集成用例。覆盖率衡量缺口，关键契约用行为用例保护。
 
@@ -32,6 +32,6 @@ tests/
 
 ## 覆盖率基准
 
-全 workspace 的第一方 Rust 生产代码采用 **85% 行覆盖率**作为基准。覆盖命令汇总完整 workspace 测试，同时产出按 crate 的数据及与 85% 的差值。排除测试源码、构建生成物与第三方代码，逐项记录理由和复查条件。参与覆盖率统计的 crate 将单测放在独立的 `module/tests.rs`，由 LLVM 按源文件排除。第一期给出可重复的基线，是否作为阻断门槛由实测结果和单独决策决定。
+全 workspace 的第一方 Rust 生产代码采用 **85% 行覆盖率**作为基准。`cargo coverage` 汇总全部 workspace crate，同时产出按 crate 的数据及与 85% 的差值；通过 LLVM 文件正则（`--ignore-filename-regex` 排除 `tests/` 目录与 `test.rs` / `tests.rs`）及工作区包路径匹配，排除独立测试源码、构建生成物与第三方代码，并逐项记录理由和复查条件。需要从覆盖率排除的单元测试放在独立的 `module/tests.rs` 或 `tests.rs`；同文件内联 `#[cfg(test)]` 模块的测试行仍计入所属源文件统计。第一期给出可重复的基线，是否作为阻断门槛由实测结果和单独决策决定。
 
 Luau 使用真实 VM 单独统计可执行行，低于 **85%** 时覆盖率检查失败。`cargo luau-coverage` 汇总工具链正向夹具的 LCOV，并按第一方内置剧本单独检查通过正式会话入口采集的嵌入 VM 命中。为新内置剧本登记覆盖其选择和结局的用例。格式、类型和 lint 的负向夹具单独验证。窗口冒烟和脚本类型检查各自记录。

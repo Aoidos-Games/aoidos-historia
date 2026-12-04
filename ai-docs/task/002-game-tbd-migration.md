@@ -1,6 +1,6 @@
 # 002 — game-TBD 选择性移植与优化
 
-- 状态：macOS、Linux 和 Windows 的编译与自动化测试已通过，窗口冒烟已验证 macOS
+- 状态：macOS、Linux 和 Windows 的编译与自动化测试已通过；窗口冒烟已验证 macOS 与 Linux（见[任务 007](007-open-issues.md#结果与剩余项)），Windows 窗口冒烟待验证
 - 依赖：[001 — Caret Rust 脚本层](001-caret-rust-toolchain.md)
 
 ## 目标
@@ -23,7 +23,8 @@
 - [x] 每一项实际移植验收对应可观察行为或回归用例。
 - [x] 小型剧本夹具经同一个加载器、真实 Luau 与 Rust 命令入口处理排程事件。无效包有诊断。同一次推进里，若第一个事件写入事实和时间线、第二个事件返回非法命令，事实、时间线和事件队列都保留推进前的状态。
 - [x] 用相同输入验证事件顺序。记录脚本调用次数、跨边界字段与 Bevy feature 变化，性能收益以可复验数据为准。
-- [ ] 001 的质量入口和[分级检查](../standards/layering.md)覆盖新增 crate，三平台记录编译与 Bevy feature 结果，目标机可从终端打开最小窗口。
+- [x] 001 的质量入口和[分级检查](../standards/layering.md)覆盖新增 crate，三平台记录编译与 Bevy feature 结果；macOS（本机）与 Linux（[任务 007](007-open-issues.md#结果与剩余项)）已验证可打开最小窗口。
+- [ ] Windows 目标机从终端打开最小窗口并记录冒烟结果。
 - [x] 用嵌入 Luau VM 扩展第一方脚本的[覆盖率范围](../standards/testing.md#覆盖率基准)，将已接入的产品脚本纳入 85% 门槛。
 
 ## 验证
