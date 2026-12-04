@@ -6,6 +6,9 @@ use crate::{Fact, Schedule};
 
 use super::*;
 
+mod checkpoint;
+mod triggers;
+
 struct RuleFn<F>(F);
 
 impl<F> Rules for RuleFn<F>
@@ -469,6 +472,12 @@ fn invalid_commands_preserve_snapshot_and_schedule() {
             },
         ),
         (
+            Command::DrawEvent {
+                pool: id("missing"),
+            },
+            DomainError::UnknownPool(id("missing")),
+        ),
+        (
             Command::OfferChoice {
                 choice: id("missing"),
             },
@@ -557,4 +566,63 @@ fn time_bounds_and_choice_counter_overflow_are_checked() {
     ));
     assert_eq!(session.snapshot(), &before);
     assert_eq!(session.next_event_minute(), Some(Minute(1)));
+}
+
+#[test]
+fn traced_apply_includes_rejected_callbacks_without_committing() {
+    let mut session = start(&[("open", 1), ("later", 2)]);
+    let before = session.checkpoint();
+    let mut trace = Vec::new();
+    assert!(matches!(session.apply_traced(
+        Intent::AdvanceTo(Minute(2)),
+        &mut rule(|event, _| match event.id().as_str() {
+            "open" => Ok(vec![record()]),
+            _ => Err(io::Error::other("failed callback")),
+        }),
+        &mut trace,
+    ), Err(ApplyError::Rules { event, .. }) if event == id("later")));
+    assert_eq!(session.checkpoint(), before);
+    assert_eq!(
+        trace,
+        [
+            TraceStep {
+                event: Event::ScheduledEvent {
+                    event: id("open"),
+                    minute: Minute(1),
+                    source: None
+                },
+                commands: Some(vec![record()]),
+            },
+            TraceStep {
+                event: Event::ScheduledEvent {
+                    event: id("later"),
+                    minute: Minute(2),
+                    source: None
+                },
+                commands: None,
+            },
+        ]
+    );
+
+    let invalid = schedule("missing", 1);
+    assert!(matches!(
+        session.apply_traced(
+            Intent::AdvanceTo(Minute(2)),
+            &mut rule(|_, _| Ok(vec![record(), invalid.clone()])),
+            &mut trace,
+        ),
+        Err(ApplyError::InvalidCommand { position: 2, .. })
+    ));
+    assert_eq!(session.checkpoint(), before);
+    assert_eq!(trace[2].commands, Some(vec![record(), invalid]));
+
+    assert!(matches!(
+        session.apply_traced(
+            choose(ChoiceInstance(1), "self"),
+            &mut rule(|_, _| panic!("rejected intent cannot call rules")),
+            &mut trace,
+        ),
+        Err(ApplyError::Domain(DomainError::ChooseUnavailable))
+    ));
+    assert_eq!(trace.len(), 3);
 }

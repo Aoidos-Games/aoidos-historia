@@ -10,9 +10,11 @@ name = "aoidos-historia"
 path = "src/main.rs"
 
 [dependencies]
-historia-core = { path = "../historia-core" }
+historia-core = { path = "../historia-core", features = ["checkpoint-serde"] }
 historia-luau = { path = "../historia-luau" }
 bevy = { version = "=0.20.1", default-features = false, features = ["std", "bevy_winit", "ui_bevy_render", "ui_picking", "bevy_ui_widgets", "default_font", "system_font_discovery", "complex_script_segmentation", "multi_threaded"] }
+rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled"] }
+serde_json = "=1.0.154"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 bevy = { version = "=0.20.1", default-features = false, features = ["x11"] }

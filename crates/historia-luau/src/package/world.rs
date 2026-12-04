@@ -1,10 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use historia_core::{Fact, Id, Minute, Schedule, World};
+use historia_core::{
+    Condition, ConditionalTrigger, Fact, Id, Minute, Schedule, TriggerRules, WeightedEvent, World,
+};
 use serde::Deserialize;
 
-use super::{PackageError, invalid, parse_id, read_toml};
+use super::{PackageError, PackageFiles, invalid, parse_id};
 
 const WORLD: &str = "world.toml";
 
@@ -23,6 +25,10 @@ struct WorldData {
     choices: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     schedule: Vec<ScheduleData>,
+    #[serde(default)]
+    conditional: Vec<ConditionalData>,
+    #[serde(default)]
+    random: BTreeMap<String, Vec<WeightedData>>,
 }
 
 #[derive(Deserialize)]
@@ -33,6 +39,16 @@ enum FactData {
     Id(String),
 }
 
+impl FactData {
+    fn decode(self, path: &Path, field: &str) -> Result<Fact, PackageError> {
+        Ok(match self {
+            Self::Bool(value) => Fact::Bool(value),
+            Self::Integer(value) => Fact::Integer(value),
+            Self::Id(value) => Fact::Id(parse_id(path, field, value)?),
+        })
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ScheduleData {
@@ -40,12 +56,61 @@ struct ScheduleData {
     minute: u32,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConditionalData {
+    id: String,
+    event: String,
+    conditions: Vec<ConditionData>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WeightedData {
+    event: Option<String>,
+    weight: u64,
+    #[serde(default)]
+    conditions: Vec<ConditionData>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum ConditionData {
+    FactIs { fact: String, value: FactData },
+    RelationshipAtLeast { person: String, minimum: i32 },
+    MinuteAtLeast { minute: u32 },
+}
+
+fn decode_conditions(
+    data: Vec<ConditionData>,
+    path: &Path,
+    field: &str,
+) -> Result<Vec<Condition>, PackageError> {
+    data.into_iter()
+        .map(|condition| {
+            Ok(match condition {
+                ConditionData::FactIs { fact, value } => Condition::FactIs {
+                    fact: parse_id(path, field, fact)?,
+                    value: value.decode(path, field)?,
+                },
+                ConditionData::RelationshipAtLeast { person, minimum } => {
+                    Condition::RelationshipAtLeast {
+                        person: parse_id(path, field, person)?,
+                        minimum,
+                    }
+                }
+                ConditionData::MinuteAtLeast { minute } => Condition::MinuteAtLeast(Minute(minute)),
+            })
+        })
+        .collect()
+}
+
 pub(super) fn load(
-    root: &Path,
+    files: &mut PackageFiles<'_>,
     messages: impl Iterator<Item = String>,
-) -> Result<World, PackageError> {
-    let path = root.join(WORLD);
-    let data: WorldData = read_toml(root, Path::new(WORLD))?;
+) -> Result<(World, TriggerRules), PackageError> {
+    let path = files.root.join(WORLD);
+    let data: WorldData = files.toml(Path::new(WORLD))?;
     let world = World {
         protagonist: parse_id(&path, "protagonist", data.protagonist)?,
         people: unique_ids(&path, "people", data.people)?,
@@ -55,13 +120,7 @@ pub(super) fn load(
             .into_iter()
             .map(|(key, value)| {
                 let id = parse_id(&path, "facts", key)?;
-                let value = match value {
-                    FactData::Bool(value) => Fact::Bool(value),
-                    FactData::Integer(value) => Fact::Integer(value),
-                    FactData::Id(value) => {
-                        Fact::Id(parse_id(&path, format_args!("facts.{id}"), value)?)
-                    }
-                };
+                let value = value.decode(&path, &format!("facts.{id}"))?;
                 Ok((id, value))
             })
             .collect::<Result<_, _>>()?,
@@ -91,10 +150,48 @@ pub(super) fn load(
             .collect::<Result<_, _>>()?,
         messages: messages.collect(),
     };
+    let triggers = TriggerRules {
+        conditional: data
+            .conditional
+            .into_iter()
+            .map(|trigger| {
+                let id = parse_id(&path, "conditional.id", trigger.id)?;
+                let field = format!("conditional.{id}");
+                Ok(ConditionalTrigger {
+                    id,
+                    event: parse_id(&path, &field, trigger.event)?,
+                    conditions: decode_conditions(trigger.conditions, &path, &field)?,
+                })
+            })
+            .collect::<Result<_, PackageError>>()?,
+        pools: data
+            .random
+            .into_iter()
+            .map(|(pool, candidates)| {
+                let id = parse_id(&path, "random", pool)?;
+                let field = format!("random.{id}");
+                let candidates = candidates
+                    .into_iter()
+                    .map(|candidate| {
+                        Ok(WeightedEvent {
+                            event: candidate
+                                .event
+                                .map(|event| parse_id(&path, &field, event))
+                                .transpose()?,
+                            weight: candidate.weight,
+                            conditions: decode_conditions(candidate.conditions, &path, &field)?,
+                        })
+                    })
+                    .collect::<Result<_, PackageError>>()?;
+                Ok((id, candidates))
+            })
+            .collect::<Result<_, PackageError>>()?,
+    };
     world
         .validate()
+        .and_then(|()| triggers.validate(&world))
         .map_err(|source| PackageError::Domain { path, source })?;
-    Ok(world)
+    Ok((world, triggers))
 }
 
 fn unique_ids(path: &Path, field: &str, values: Vec<String>) -> Result<BTreeSet<Id>, PackageError> {

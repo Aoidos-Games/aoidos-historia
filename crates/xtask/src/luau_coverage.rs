@@ -109,9 +109,11 @@ fn embedded_coverage(project: &Project) -> Result<BTreeMap<String, BTreeMap<u32,
     for entry in historia_luau::discover(&project.root().join("scenarios"))? {
         let entry = entry?;
         let scenario = historia_luau::load(&entry.root)?;
-        let choices: &[&[&str]] = match scenario.id.as_str() {
-            "tea-at-the-ferry" => &[&["stay"], &["leave"]],
-            "market-at-dawn" => &[&["left"], &["right"]],
+        let paths: &[(u64, &[&str])] = match scenario.id.as_str() {
+            "tea-at-the-ferry" => &[(0, &["stay"]), (0, &["leave"])],
+            "market-at-dawn" => &[(0, &["left"]), (0, &["right"])],
+            "town-letter" => &[(0, &["deliver"]), (1, &["deliver"]), (0, &["ask-neighbor"])],
+            "at-the-town-gate" => &[(0, &["porter"]), (0, &["scribe"])],
             other => return Err(format!("内置剧本 {other} 缺少覆盖率选择序列").into()),
         };
         let source = entry.root.join(&scenario.entry_path);
@@ -123,8 +125,9 @@ fn embedded_coverage(project: &Project) -> Result<BTreeMap<String, BTreeMap<u32,
         let hits = report
             .entry(source)
             .or_insert_with(BTreeMap::<u32, u64>::new);
-        for path in choices {
-            for (line, count) in historia_luau::measure_coverage(&scenario, path)? {
+        for (seed, path) in paths {
+            for (line, count) in historia_luau::measure_coverage_with_seed(&scenario, *seed, path)?
+            {
                 let total = hits.entry(line).or_default();
                 *total = total.saturating_add(count);
             }

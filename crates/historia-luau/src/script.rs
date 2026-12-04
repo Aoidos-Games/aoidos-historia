@@ -5,6 +5,7 @@ mod protocol;
 #[cfg(test)]
 mod tests;
 
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -91,7 +92,11 @@ impl fmt::Display for ScriptError {
             ScriptPhase::Budget => "超出求值预算",
             ScriptPhase::Decode => "命令解码失败",
         };
-        write!(formatter, "{stage}：{}", self.source)
+        write!(
+            formatter,
+            "{stage}：{}",
+            normalize_reference_addresses(&self.source.to_string())
+        )
     }
 }
 
@@ -114,6 +119,7 @@ pub struct Script {
     package: Id,
     entry_path: PathBuf,
     remaining: Rc<Cell<Option<u32>>>,
+    api_version: u32,
     coverage_memory: Option<usize>,
     coverage: BTreeMap<u32, u64>,
 }
@@ -124,7 +130,13 @@ impl Script {
     /// # Errors
     /// 入口无法编译、初始化失败、未返回规则函数或超过资源预算时返回诊断。
     pub fn new(scenario: &Scenario) -> Result<Self, ScriptError> {
-        Self::build(&scenario.id, &scenario.entry_path, &scenario.source, false)
+        Self::build(
+            &scenario.id,
+            &scenario.entry_path,
+            &scenario.source,
+            scenario.api_version,
+            false,
+        )
     }
 
     /// 打开解释执行的行覆盖率记录并校验入口。
@@ -132,7 +144,13 @@ impl Script {
     /// # Errors
     /// 错误与 [`Script::new`] 相同。
     pub fn with_coverage(scenario: &Scenario) -> Result<Self, ScriptError> {
-        Self::build(&scenario.id, &scenario.entry_path, &scenario.source, true)
+        Self::build(
+            &scenario.id,
+            &scenario.entry_path,
+            &scenario.source,
+            scenario.api_version,
+            true,
+        )
     }
 
     /// 各可执行源码行在历次求值中的命中总数，包含未执行行的零值。
@@ -144,6 +162,7 @@ impl Script {
         package: &Id,
         entry_path: &Path,
         source: &str,
+        api_version: u32,
         collect_coverage: bool,
     ) -> Result<Self, ScriptError> {
         let compiler = if collect_coverage {
@@ -161,7 +180,7 @@ impl Script {
         let environment_parent = (|| {
             lua.set_memory_limit(MEMORY_LIMIT)?;
             lua.sandbox(true)?;
-            sandbox_environment(&lua)
+            sandbox_environment(&lua, api_version)
         })()
         .map_err(|error| ScriptError::new(ScriptPhase::Entry, package, entry_path, None, error))?;
 
@@ -183,6 +202,7 @@ impl Script {
             package: package.clone(),
             entry_path: entry_path.to_path_buf(),
             remaining,
+            api_version,
             coverage_memory: collect_coverage.then(|| {
                 let lines = source.bytes().filter(|byte| *byte == b'\n').count() + 2;
                 MEMORY_LIMIT.saturating_add(lines.saturating_mul(size_of::<i32>()))
@@ -295,7 +315,11 @@ impl Rules for Script {
         drop((entry, rule));
         let returned = self.finish(ScriptPhase::Evaluate, Some(id), returned)?;
 
-        self.finish(ScriptPhase::Decode, Some(id), protocol::commands(returned))
+        self.finish(
+            ScriptPhase::Decode,
+            Some(id),
+            protocol::commands(returned, self.api_version),
+        )
     }
 }
 
@@ -309,7 +333,7 @@ fn rule_function(entry: &Function) -> mlua::Result<Function> {
     Err(LuaError::runtime("入口须返回一个 Luau 规则函数"))
 }
 
-fn sandbox_environment(lua: &Lua) -> mlua::Result<Table> {
+fn sandbox_environment(lua: &Lua, api_version: u32) -> mlua::Result<Table> {
     let globals = lua.globals();
     let base = lua.create_table()?;
     for name in [
@@ -339,7 +363,12 @@ fn sandbox_environment(lua: &Lua) -> mlua::Result<Table> {
         base.raw_set(name, globals.get::<Value>(name)?)?;
     }
 
-    // 过滤会跨求值累积状态的标准随机源。随机叙事以后由领域提供显式状态。
+    // 新脚本协议提供稳定的默认引用文本，并保留作者主动声明的元方法。
+    if api_version >= 2 {
+        base.raw_set("tostring", lua.create_function(stable_tostring)?)?;
+    }
+
+    // 随机叙事由领域提供显式状态。
     let math = lua.create_table()?;
     for function in globals
         .get::<Table>("math")?
@@ -359,6 +388,61 @@ fn sandbox_environment(lua: &Lua) -> mlua::Result<Table> {
     parent.raw_set("__index", base)?;
     parent.set_readonly(true);
     Ok(parent)
+}
+
+fn stable_tostring(lua: &Lua, value: Value) -> mlua::Result<Value> {
+    let explicit = match &value {
+        Value::Table(table) => table
+            .metatable()
+            .map(|meta| meta.raw_get::<Value>("__tostring"))
+            .transpose()?
+            .is_some_and(|method| method != Value::Nil),
+        Value::Nil
+        | Value::Boolean(_)
+        | Value::Integer(_)
+        | Value::Number(_)
+        | Value::String(_)
+        | Value::Vector(_) => true,
+        _ => false,
+    };
+    if explicit {
+        lua.globals().get::<Function>("tostring")?.call(value)
+    } else {
+        Ok(Value::String(
+            lua.create_string(format!("<{}>", value.type_name()))?,
+        ))
+    }
+}
+
+fn normalize_reference_addresses(message: &str) -> Cow<'_, str> {
+    let mut normalized = String::new();
+    let mut retained = 0;
+    for (separator, _) in message.match_indices(": 0x") {
+        let kind = message[..separator]
+            .rsplit(|character: char| !character.is_ascii_alphanumeric() && character != '_')
+            .next();
+        let start = separator + ": 0x".len();
+        let length = message[start..]
+            .bytes()
+            .take_while(u8::is_ascii_hexdigit)
+            .count();
+        if length == 16
+            && matches!(
+                kind,
+                Some("table" | "function" | "thread" | "userdata" | "buffer")
+            )
+        {
+            normalized.push_str(&message[retained..separator]);
+            normalized.push_str(": <reference>");
+            retained = start + length;
+        }
+    }
+    if retained == 0 {
+        Cow::Borrowed(message)
+    } else {
+        normalized.push_str(&message[retained..]);
+        Cow::Owned(normalized)
+    }
 }
 
 fn protected_call(lua: &Lua, (function, args): (Function, MultiValue)) -> mlua::Result<MultiValue> {

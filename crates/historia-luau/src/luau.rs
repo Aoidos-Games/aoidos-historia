@@ -11,4 +11,7 @@ pub use package::{
     PackageError, Scenario, ScenarioSummary, choice_key, discover, load, option_key,
 };
 pub use script::{Script, ScriptError, ScriptPhase};
-pub use verification::measure_coverage;
+pub use verification::{
+    RunEvent, RunMoment, RunReport, RunStop, drive_scenario, measure_coverage,
+    measure_coverage_with_seed, run_scenario,
+};

@@ -2,7 +2,9 @@
 
 mod desktop_smoke;
 mod scenario_source;
+mod session_clock;
 mod session_host;
+mod storage;
 mod ui;
 mod workshop;
 
@@ -19,10 +21,11 @@ struct Launch {
     catalog: Option<PathBuf>,
     scenario: Option<PathBuf>,
     language: String,
+    save_dir: Option<PathBuf>,
     smoke: bool,
 }
 
-const USAGE: &str = "aoidos-historia [--scenarios <目录>] [--scenario <剧本包>] [--language <语言>] [--smoke] | --licenses";
+const USAGE: &str = "aoidos-historia [--scenarios <目录>] [--scenario <剧本包>] [--language <语言>] [--save-dir <目录>] [--smoke] | --licenses";
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
@@ -55,6 +58,7 @@ fn parse_args(args: &[OsString]) -> Result<Launch, String> {
         catalog: None,
         scenario: None,
         language: "zh-Hans".to_owned(),
+        save_dir: None,
         smoke: false,
     };
     let mut args = args.iter();
@@ -63,6 +67,7 @@ fn parse_args(args: &[OsString]) -> Result<Launch, String> {
         match flag.to_str() {
             Some("--scenarios") => launch.catalog = Some(value()?.into()),
             Some("--scenario") => launch.scenario = Some(value()?.into()),
+            Some("--save-dir") => launch.save_dir = Some(value()?.into()),
             Some("--language") => {
                 let requested = value()?.to_str().ok_or("语言标签须为 UTF-8")?;
                 launch.language = normalize_locale(requested)
@@ -80,12 +85,17 @@ fn run(launch: Launch) -> AppExit {
     let scenario = launch
         .scenario
         .or_else(|| launch.smoke.then(|| catalog.smoke_package()));
+    let title = UiLocale::for_language(&launch.language)
+        .window_title()
+        .to_owned();
+    let mut host = Host::new(catalog, launch.language, launch.smoke);
+    if let Some(directory) = launch.save_dir {
+        host.set_save_directory(directory);
+    }
     let mut app = App::new();
     let plugins = DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window {
-            title: UiLocale::for_language(&launch.language)
-                .window_title()
-                .to_owned(),
+            title,
             resolution: (800, 620).into(),
             ..default()
         }),
@@ -103,7 +113,7 @@ fn run(launch: Launch) -> AppExit {
     app.insert_resource(ClearColor(Color::srgb(0.12, 0.10, 0.08)))
         .init_state::<Page>()
         .init_resource::<ui::Actions>()
-        .insert_non_send(Host::new(catalog, launch.language, launch.smoke))
+        .insert_non_send(host)
         .insert_resource(session_host::StartupScenario(scenario))
         .add_plugins(workshop::WorkshopPlugin)
         .add_systems(PreStartup, ui::load_font)
@@ -112,10 +122,13 @@ fn run(launch: Launch) -> AppExit {
             Update,
             (
                 ui::scroll,
+                session_host::tick,
                 ui::input,
                 session_host::editor_updates,
                 session_host::poll,
+                session_host::sync_window_title,
                 ui::render,
+                ui::update_clock_label,
                 session_host::smoke,
             )
                 .chain(),

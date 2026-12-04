@@ -78,6 +78,11 @@ impl LocalScenarios {
         }
     }
 
+    pub fn save_directory() -> Option<PathBuf> {
+        let player = player_catalog(env::consts::OS, |name| env::var_os(name).map(PathBuf::from))?;
+        Some(player.parent()?.join("saves"))
+    }
+
     pub fn official_catalog(&self) -> Option<&Path> {
         (!self.explicit).then_some(self.primary.as_path())
     }

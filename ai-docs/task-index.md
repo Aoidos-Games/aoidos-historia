@@ -24,15 +24,16 @@
 | --- | --- | --- | --- | --- |
 | 001 | [Caret Rust 脚本层](task/001-caret-rust-toolchain.md) | `done` | 无 | 项目内工具供给、质量入口、Ubuntu CI 和三平台 Nightly |
 | 002 | [game-TBD 选择性移植与优化](task/002-game-tbd-migration.md) | `implemented` | 001 | 可复用的剧本加载与脚本边界，以及按新分层组织的最小桌面骨架（macOS 与 Linux 窗口冒烟通过，Windows 窗口冒烟待补） |
-| 003 | [离散模拟、Luau 剧本和双语 Demo](task/003-simulation-and-scenarios.md) | `planned` | 002 | 可游玩的《小镇来信》，以第二个包验证扩展能力 |
-| 004 | [SQLite 存档与续玩](task/004-save-and-resume.md) | `planned` | 003 | 手动存读档、时间线与恢复验证 |
+| 003 | [离散模拟、Luau 剧本和双语 Demo](task/003-simulation-and-scenarios.md) | `implemented` | 002 | 可游玩的《小镇来信》，以第二个包验证扩展能力 |
+| 004 | [SQLite 存档与续玩](task/004-save-and-resume.md) | `implemented` | 003 | 手动存读档、时间线与恢复验证 |
 | 005 | [模组工坊与内置素材](task/005-mod-workshop.md) | `implemented` | 002 | 同一编辑器打开官方剧本与模组，内置素材，生成 Luau、发布和试玩（macOS 工坊交互已验，Linux 与 Windows 窗口交互待补） |
 | 006 | [CI 门禁与平台验证](task/006-ci-checks-and-nightly.md) | `done` | 001 | 稳定合并检查、纯文档分流、三平台每日检查与冷启动（分域拆分子任务演进至 009） |
 | 007 | [开放议题修复与验证](task/007-open-issues.md) | `done` | 002、005、006 | 首屏标题、语言回退、工坊发布、依赖审计、桌面冒烟与 Luau 契约（合入 PR #11） |
 | 008 | [语言分支与繁体中文](task/008-locale-routing.md) | `done` | 002、007 | 共享地区路由、繁体桌面文案和内置剧本词表（合入 PR #11） |
 | 009 | [分域 CI 拆分与共享路径选择器](task/009-ci-split-and-selectors.md) | `implemented` | 006、007 | `xtask test-plan` / `test-scope` / `verify-changed`，分域并行的 CI/Nightly/冷启动工作流（PR #13 与 main CI 已过，待观察 Nightly 与冷启动） |
 | 010 | [全仓文档契约同步与规范收口](task/010-docs-contract-sync.md) | `done` | 002、006、009 | 统一架构规划与实现口径、测试覆盖率口径、评审规约、Caret 任务状态词汇与权威文档去编号 |
-| 011 | [事件触发与事件链](task/011-event-triggers-and-chains.md) | `planned` | 003、004 | 可介入或旁观的定时事件、条件触发、加权随机抽取及可确定复验的剧本范例 |
-| 012 | [工坊调试控制台与文件监听](task/012-workshop-debug-console.md) | `planned` | 005 | 工坊内查看试玩事件、命令、回滚和包校验结果，手写包保存后自动校验 |
-| 013 | [无窗口剧本试跑](task/013-headless-scenario-runs.md) | `planned` | 011 | 用固定种子和选择序列跑出可复现的事件顺序与结局，支持作者本机和 CI 验证 |
+| 011 | [事件触发与事件链](task/011-event-triggers-and-chains.md) | `implemented` | 003、004 | 可介入或旁观的定时事件、条件触发、加权随机抽取及可确定复验的剧本范例 |
+| 012 | [工坊调试控制台与文件监听](task/012-workshop-debug-console.md) | `implemented` | 005 | 工坊内查看试玩事件、命令、回滚和包校验结果，手写包保存后自动校验 |
+| 013 | [无窗口剧本试跑](task/013-headless-scenario-runs.md) | `done` | 011 | 用固定种子和选择序列跑出可复现的事件顺序与结局，支持作者本机和 CI 验证 |
 | 014 | [桌面打包与受控发布](task/014-desktop-release-delivery.md) | `ready` | 006 | 三平台便携包、下载产物验收、审核后发布及失败重试 |
+| 015 | [分阶段剧本性能基准](task/015-scenario-performance-baseline.md) | `done` | 011、013 | 同一内置包的校验、Luau VM 装配与两条固定事件链的可复验耗时 |

@@ -1,8 +1,11 @@
 //! 展示宿主投影，并把按钮交互交回宿主。
 
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
+use bevy::input_focus::tab_navigation::TabIndex;
 use bevy::prelude::*;
-use bevy::ui_widgets::{Activate, Button, observe};
+use bevy::text::EditableText;
+use bevy::ui_widgets::{Activate, Button, TextInput, observe};
+use historia_core::Minute;
 
 use crate::session_host::{Action, Host, Page};
 use crate::workshop::{self, EditorRequest};
@@ -15,11 +18,30 @@ pub(super) struct ViewRoot;
 #[derive(Component)]
 pub(super) struct ActionButton(Action);
 
+#[derive(Component)]
+pub(super) struct FastForwardField;
+
+#[derive(Component)]
+pub(super) struct ClockLabel(Minute);
+
 #[derive(Default, Resource)]
 pub(super) struct Actions(Option<Action>);
 
 pub(super) fn camera(mut commands: Commands) {
     commands.spawn(Camera2d);
+}
+
+pub(super) fn update_clock_label(
+    host: NonSend<Host>,
+    mut labels: Query<(&mut ClockLabel, &mut Text)>,
+) {
+    if let Ok((mut cached, mut label)) = labels.single_mut()
+        && host.visible_minute() != Some(cached.0)
+        && let Some((minute, clock)) = host.clock_text()
+    {
+        cached.0 = minute;
+        label.0 = clock;
+    }
 }
 
 pub(super) fn load_font(mut fonts: ResMut<Assets<Font>>) {
@@ -70,19 +92,47 @@ fn enqueue(activate: On<Activate>, buttons: Query<&ActionButton>, mut actions: R
     }
 }
 
+fn enqueue_fast_forward(
+    _activate: On<Activate>,
+    fields: Query<&EditableText, With<FastForwardField>>,
+    mut actions: ResMut<Actions>,
+) {
+    if actions.0.is_none()
+        && let Ok(field) = fields.single()
+    {
+        actions.0 = Some(Action::AdvanceTo(field.value().to_string()));
+    }
+}
+
 pub(super) fn render(
     mut commands: Commands,
     host: NonSend<Host>,
     page: Res<State<Page>>,
     mut rendered: Local<Option<(Page, u64)>>,
-    roots: Query<Entity, With<ViewRoot>>,
+    roots: Query<(Entity, &ScrollPosition), With<ViewRoot>>,
+    fields: Query<&EditableText, With<FastForwardField>>,
 ) {
     let key = (*page.get(), host.revision());
     if *rendered == Some(key) {
         return;
     }
+    let same_page = rendered.is_some_and(|(page, _)| page == key.0);
+    let scroll = if same_page {
+        roots
+            .single()
+            .map_or(Vec2::ZERO, |(_, position)| position.0)
+    } else {
+        Vec2::ZERO
+    };
+    let target = if same_page {
+        fields
+            .single()
+            .map_or_else(|_| String::new(), |field| field.value().to_string())
+    } else {
+        String::new()
+    };
     *rendered = Some(key);
-    for entity in &roots {
+    for (entity, _) in &roots {
         commands.entity(entity).despawn();
     }
     if key.0 == Page::Workshop {
@@ -102,7 +152,7 @@ pub(super) fn render(
                 ..default()
             },
             BackgroundColor(Color::srgb(0.17, 0.14, 0.11)),
-            ScrollPosition::default(),
+            ScrollPosition(scroll),
         ))
         .with_children(|panel| {
             panel.spawn((
@@ -114,6 +164,80 @@ pub(super) fn render(
                 text_style(32.0),
                 TextColor(Color::srgb(0.98, 0.88, 0.70)),
             ));
+            if let Some((minute, clock)) = view.clock {
+                panel.spawn((
+                    ClockLabel(minute),
+                    Text::new(clock),
+                    text_style(17.0),
+                    TextColor(Color::WHITE),
+                ));
+            }
+            if !view.controls.is_empty() {
+                panel
+                    .spawn(Node {
+                        flex_wrap: FlexWrap::Wrap,
+                        column_gap: Val::Px(8.0),
+                        row_gap: Val::Px(6.0),
+                        flex_shrink: 0.0,
+                        ..default()
+                    })
+                    .with_children(|row| {
+                        for (label, action) in view.controls {
+                            row.spawn((
+                                Button,
+                                ActionButton(action),
+                                observe(enqueue),
+                                button_node(),
+                                button_color(),
+                            ))
+                            .with_child((
+                                Text::new(label),
+                                text_style(15.0),
+                                TextColor(Color::WHITE),
+                            ));
+                        }
+                    });
+            }
+            if let Some((label, submit)) = view.fast_forward {
+                panel
+                    .spawn(Node {
+                        align_items: AlignItems::Center,
+                        column_gap: Val::Px(8.0),
+                        flex_shrink: 0.0,
+                        ..default()
+                    })
+                    .with_children(|row| {
+                        row.spawn((Text::new(label), text_style(15.0), TextColor(Color::WHITE)));
+                        let mut input = EditableText::new(target);
+                        input.max_characters = Some(10);
+                        row.spawn((
+                            FastForwardField,
+                            TextInput,
+                            TabIndex(0),
+                            input,
+                            Node {
+                                width: Val::Px(124.0),
+                                min_height: Val::Px(34.0),
+                                padding: UiRect::all(Val::Px(6.0)),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgb(0.23, 0.29, 0.27)),
+                            text_style(15.0),
+                            TextColor(Color::WHITE),
+                        ));
+                        row.spawn((
+                            Button,
+                            observe(enqueue_fast_forward),
+                            button_node(),
+                            button_color(),
+                        ))
+                        .with_child((
+                            Text::new(submit),
+                            text_style(15.0),
+                            TextColor(Color::WHITE),
+                        ));
+                    });
+            }
             if let Some(scene) = &view.scene {
                 workshop::spawn_scene(panel, scene);
             }
@@ -145,17 +269,25 @@ pub(super) fn render(
                         Button,
                         ActionButton(action),
                         observe(enqueue),
-                        Node {
-                            align_self: AlignSelf::FlexStart,
-                            flex_shrink: 0.0,
-                            padding: UiRect::axes(Val::Px(16.0), Val::Px(8.0)),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgb(0.36, 0.26, 0.18)),
+                        button_node(),
+                        button_color(),
                     ))
                     .with_child((Text::new(label), text_style(17.0), TextColor(Color::WHITE)));
             }
         });
+}
+
+fn button_node() -> Node {
+    Node {
+        align_self: AlignSelf::FlexStart,
+        flex_shrink: 0.0,
+        padding: UiRect::axes(Val::Px(12.0), Val::Px(7.0)),
+        ..default()
+    }
+}
+
+fn button_color() -> BackgroundColor {
+    BackgroundColor(Color::srgb(0.36, 0.26, 0.18))
 }
 
 pub(super) fn text_style(size: f32) -> TextFont {

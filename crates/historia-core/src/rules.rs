@@ -50,9 +50,17 @@ pub enum Command {
     SetFact { fact: Id, value: Fact },
     AdjustRelationship { person: Id, delta: i32 },
     ScheduleEvent { event: Id, minute: Minute },
+    DrawEvent { pool: Id },
     OfferChoice { choice: Id },
     RecordMoment { key: String },
     EndSession { key: String },
+}
+
+/// 一次规则回调的输入和返回命令。回调失败时没有命令。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TraceStep {
+    pub event: Event,
+    pub commands: Option<Vec<Command>>,
 }
 
 /// 会话调用的叙事规则。需要持久化的状态通过领域命令提交。

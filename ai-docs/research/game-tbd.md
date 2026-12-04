@@ -19,6 +19,6 @@
 
 | 原文件 | 可借鉴做法 |
 | --- | --- |
-| `PLAN.md` 的出身预设与生平回顾、`docs/mod-system.md` 的多结局 | 旧项目规划了不同出身和组合结局。可让两种出身共享同一个公共事件，初始关系与掌握的消息改变可选行动。结局可从已经记录的关键时刻回顾关系和去向。适合先用后续官方剧本验证，再判断是否需要通用的开局选择或回顾界面。 |
-| `engine/tests/integration_test.rs`、`docs/testing-guide.md`、`docs/template-system.md` | 旧项目用夹具检验 Lua 与宿主的交互，另规划给创作者使用的模板和自动验证。可在《往事录》现有的覆盖率用例驱动之上提供[无窗口剧本试跑](../task/013-headless-scenario-runs.md)，让作者用固定种子和选择序列复现分支。 |
-| `engine/benches/loading_bench.rs` | 旧项目用 Criterion 分别测运行时创建、入口脚本加载和配置读取。可沿用分阶段基准的方法，分别测整包校验、Luau 装配和密集事件链推进，按现有[性能验证约定](../standards/testing.md#按变更选择验证)记录同一夹具与构建配置的结果。 |
+| `PLAN.md` 的出身预设与生平回顾、`docs/mod-system.md` 的多结局 | 旧项目规划了不同出身和组合结局。《城门开时》里，搬运工和抄写员在同一时刻遇到城门开启，各自影响后续事件与纪事。结局阶段可分段回看该次经历。 |
+| `engine/tests/integration_test.rs`、`docs/testing-guide.md`、`docs/template-system.md` | 旧项目用夹具检验 Lua 与宿主的交互，另规划给创作者使用的模板和自动验证。《往事录》的[无窗口剧本试跑](../task/013-headless-scenario-runs.md)与覆盖率共用正式会话，能用固定种子和选择序列复现分支。 |
+| `engine/benches/loading_bench.rs` | 旧项目用 Criterion 分别测运行时创建、入口脚本加载和配置读取。《往事录》的[分阶段剧本基准](../task/015-scenario-performance-baseline.md)分别测整包校验、Luau 装配和固定路线推进。 |

@@ -15,7 +15,7 @@ fn id(value: &str) -> Id {
 }
 
 fn build(source: &str) -> Result<Script, ScriptError> {
-    Script::build(&id("sample"), Path::new(ENTRY_PATH), source, false)
+    Script::build(&id("sample"), Path::new(ENTRY_PATH), source, 2, false)
 }
 
 fn eval(script: &mut Script, event: &Event) -> Result<Vec<Command>, ScriptError> {
@@ -148,6 +148,7 @@ fn command_types_match_the_exhaustive_rust_protocol() {
             event: id("event"),
             minute: Minute(0),
         },
+        Command::DrawEvent { pool: id("pool") },
         Command::OfferChoice {
             choice: id("choice"),
         },
@@ -166,6 +167,7 @@ fn command_types_match_the_exhaustive_rust_protocol() {
                 event: _,
                 minute: _,
             } => ("ScheduleEvent", vec!["event", "minute"]),
+            Command::DrawEvent { pool: _ } => ("DrawEvent", vec!["pool"]),
             Command::OfferChoice { choice: _ } => ("OfferChoice", vec!["choice"]),
             Command::RecordMoment { key: _ } => ("RecordMoment", vec!["key"]),
             Command::EndSession { key: _ } => ("EndSession", vec!["key"]),
@@ -345,6 +347,7 @@ fn coverage_merges_true_vm_hits_and_tracks_unreached_lines() {
         &id("sample"),
         Path::new(ENTRY_PATH),
         "return function(event)\n    if event.event == 'unreached' then\n        return {}\n    end\n    return {}\nend",
+        2,
         true,
     )
     .unwrap();
@@ -353,4 +356,43 @@ fn coverage_merges_true_vm_hits_and_tracks_unreached_lines() {
     eval(&mut script, &scheduled()).unwrap();
     assert_eq!(script.coverage().get(&3), Some(&0));
     assert_eq!(script.coverage().get(&5), Some(&2));
+}
+
+#[test]
+fn reference_values_have_stable_text_in_distinct_vms() {
+    let source = "return function() error(tostring({}) .. ':' .. tostring(function() end)) end";
+    let mut first = build(source).expect("first validation");
+    let mut second = build(source).expect("second validation");
+    let first = eval(&mut first, &scheduled()).expect_err("script reports a deliberate error");
+    let second = eval(&mut second, &scheduled()).expect_err("script reports a deliberate error");
+    assert_eq!(first.to_string(), second.to_string());
+    assert!(first.to_string().contains("<table>:<function>"));
+}
+
+#[test]
+fn reference_diagnostics_normalize_native_formatting_and_keep_explicit_tostring() {
+    for api_version in [1, 2] {
+        let source = "return function() local name = tostring(setmetatable({}, {__tostring = function() return 'story.ending' end})); return {{kind = 'EndSession', key = name}} end";
+        let mut script = Script::build(
+            &id("sample"),
+            Path::new(ENTRY_PATH),
+            source,
+            api_version,
+            false,
+        )
+        .expect("compile custom string conversion");
+        assert_eq!(
+            eval(&mut script, &scheduled()).expect("custom string conversion"),
+            [Command::EndSession {
+                key: "story.ending".to_owned()
+            }]
+        );
+    }
+    let source = "return function() error(string.format('%*', {})) end";
+    let mut first = build(source).expect("first validation");
+    let mut second = build(source).expect("second validation");
+    let first = eval(&mut first, &scheduled()).expect_err("first failure");
+    let second = eval(&mut second, &scheduled()).expect_err("second failure");
+    assert_eq!(first.to_string(), second.to_string());
+    assert!(first.to_string().contains("table: <reference>"));
 }

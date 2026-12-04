@@ -7,6 +7,8 @@ mod hooks;
 mod layering;
 mod luau_coverage;
 mod paths;
+mod performance;
+mod scenario_run;
 mod test_scope;
 mod tools;
 
@@ -45,6 +47,12 @@ fn dispatch(arguments: &[OsString]) -> Result {
     {
         return checks::scenario(Path::new(path));
     }
+    if let [command, action, path, args @ ..] = arguments
+        && command == "scenario"
+        && action == "run"
+    {
+        return scenario_run::run(Path::new(path), args);
+    }
     let Some(args) = arguments
         .iter()
         .map(|arg| arg.to_str())
@@ -54,6 +62,7 @@ fn dispatch(arguments: &[OsString]) -> Result {
     };
     if matches!(args.as_slice(), [] | ["--help" | "-h"]) {
         println!("{USAGE}");
+        println!("{}", scenario_run::USAGE);
         return Ok(());
     }
 
@@ -73,6 +82,7 @@ fn dispatch(arguments: &[OsString]) -> Result {
             "sanitize" if rest.is_empty() => diagnostics::sanitize(&project),
             "coverage" if rest.is_empty() => diagnostics::coverage(&project),
             "luau-coverage" if rest.is_empty() => luau_coverage::run(&project),
+            "performance" => performance::run(&project, rest),
             "dependency-audit" if rest.is_empty() => diagnostics::dependency_audit(&project),
             "hooks" if rest == ["install"] => hooks::install(&project),
             "test-plan" => test_scope::print_plan(&project, rest),

@@ -3,7 +3,7 @@
 | 方向 | 首版协议 |
 | --- | --- |
 | Rust → Luau | `ScheduledEvent`、`ChoiceMade`，携带事件 ID、模拟分钟、来源和本次规则所需的只读字段 |
-| Luau → Rust | `SetFact`、`AdjustRelationship`、`ScheduleEvent`、`OfferChoice`、`RecordMoment`、`EndSession` |
+| Luau → Rust | `SetFact`、`AdjustRelationship`、`ScheduleEvent`、`OfferChoice`、`RecordMoment`、`EndSession`，以及 `api_version = 2` 的 `DrawEvent` |
 
 事实使用剧本声明的布尔、约定范围内的整数或稳定 ID。命令解码后由 Rust 逐项检查，包括目标 ID、时间边界、允许的状态转移和数量。提交语义见[模拟与状态机](../simulation/transactions.md)。Rust 协议是字段与类型的权威来源，随脚本 API 交付 `.d.luau`。首版通过契约测试对齐声明和运行时，声明规模扩大后再考虑生成器。
 
@@ -14,6 +14,7 @@
 | `SetFact` | `fact`、`value` |
 | `AdjustRelationship` | `person`、`delta` |
 | `ScheduleEvent` | `event`、`minute` |
+| `DrawEvent` | `pool`，引用 `world.toml` 中的随机池 |
 | `OfferChoice` | `choice`，可用选项来自世界定义 |
 | `RecordMoment`、`EndSession` | `key`，引用包的默认词表 |
 
