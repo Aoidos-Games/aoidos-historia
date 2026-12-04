@@ -16,6 +16,7 @@ path = "../../tests/rust/scenario_migration.rs"
 historia-core = { path = "../historia-core" }
 mlua = { version = "=0.12.3", default-features = false, features = ["luau"] }
 serde = { version = "=1.0.229", features = ["derive"] }
+sha2 = { version = "=0.11.3", default-features = false }
 toml = { version = "=1.2.3", default-features = false, features = ["parse", "serde", "std"] }
 
 [lints]

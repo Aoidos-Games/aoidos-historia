@@ -1,0 +1,168 @@
+//! 后台读写槽位，只有精确匹配的剧本通过校验后才发布恢复后的会话。
+
+use super::{Active, Host, Loaded, Page};
+use crate::scenario_source::LocalScenarios;
+use crate::storage::{
+    LoadedSave, SaveIdentity, SaveRequest, SaveSummary, SessionId, Slot, Storage,
+};
+use bevy::prelude::NextState;
+use historia_core::Session;
+use historia_luau::{Scenario, Script, load};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+pub(super) struct SaveConfirmation {
+    pub slot: Slot,
+    pub previous: Option<SaveSummary>,
+}
+
+impl Host {
+    pub(super) fn inspect_slot(&mut self, slot: Slot) -> Result<(), String> {
+        if self.previewing || self.active.is_none() {
+            return Err("当前无法保存会话".to_owned());
+        }
+        let storage = self.storage()?;
+        self.notice = None;
+        self.spawn(move || {
+            let previous = storage.summary(slot).map_err(|error| error.to_string())?;
+            Ok(Loaded::SaveInspected(SaveConfirmation { slot, previous }))
+        })
+    }
+
+    pub(super) fn confirm_save(&mut self) -> Result<(), String> {
+        let storage = self.storage()?;
+        let active = self.active.as_ref().ok_or("没有活动会话")?;
+        let confirmation = self.confirmation.take().ok_or("没有待确认的存档")?;
+        let slot = confirmation.slot;
+        let checkpoint = active.session.checkpoint();
+        let session_id = active.session_id.clone();
+        let source_hint = active.source_hint.clone();
+        let identity = SaveIdentity {
+            id: active.scenario.id.clone(),
+            version: active.scenario.version.clone(),
+            digest: active.scenario.content_digest().to_owned(),
+        };
+        self.spawn(move || {
+            let session_id = session_id
+                .map_or_else(SessionId::new, Ok)
+                .map_err(|error| error.to_string())?;
+            let request = SaveRequest {
+                slot,
+                expected_revision: confirmation.previous.map(|summary| summary.revision),
+                session_id,
+                identity,
+                checkpoint,
+                source_hint,
+            };
+            let summary = storage.save(request).map_err(|error| error.to_string())?;
+            Ok(Loaded::Saved { slot, summary })
+        })
+    }
+
+    pub(super) fn restore_slot(
+        &mut self,
+        slot: Slot,
+        next: &mut NextState<Page>,
+    ) -> Result<(), String> {
+        let storage = self.storage()?;
+        let source = self.source.clone();
+        self.start(next, move || {
+            let saved = storage
+                .load(slot)
+                .map_err(|error| error.to_string())?
+                .ok_or_else(|| format!("槽位 {} 没有存档", slot.number()))?;
+            let (scenario, source_hint) = load_saved_scenario(&source, &saved.summary)?;
+            Ok(Loaded::Restored {
+                scenario: Arc::new(scenario),
+                saved: Box::new(saved),
+                source_hint: Some(source_hint),
+            })
+        })
+    }
+
+    pub(super) fn publish_restore(
+        &mut self,
+        scenario: Arc<Scenario>,
+        saved: LoadedSave,
+        source_hint: Option<PathBuf>,
+    ) -> Result<Page, String> {
+        let script = Script::new(&scenario).map_err(|error| error.to_string())?;
+        let session = Session::restore(
+            scenario.world.clone(),
+            scenario.triggers.clone(),
+            saved.checkpoint,
+        )
+        .map_err(|error| error.to_string())?;
+        self.active = Some(Active {
+            scenario,
+            script,
+            session,
+            session_id: Some(saved.summary.session_id),
+            source_hint,
+        });
+        self.started(0);
+        self.clock.stop_and_clear();
+        Ok(Page::InSession)
+    }
+
+    fn storage(&self) -> Result<Storage, String> {
+        self.storage
+            .clone()
+            .ok_or_else(|| "无法确定本机存档目录".to_owned())
+    }
+}
+
+fn load_saved_scenario(
+    source: &LocalScenarios,
+    saved: &SaveSummary,
+) -> Result<(Scenario, PathBuf), String> {
+    let expected = &saved.identity;
+    for candidate in source.discover() {
+        let summary =
+            match candidate {
+                Ok(summary) => summary,
+                Err(error) => {
+                    if error.conflict.as_ref().is_some_and(|(id, version)| {
+                        id == &expected.id && version == &expected.version
+                    }) {
+                        return Err(error.detail);
+                    }
+                    continue;
+                }
+            };
+        if summary.id != expected.id || summary.version != expected.version {
+            continue;
+        }
+        return load_matching(&summary.root, expected);
+    }
+    if let Some(path) = saved
+        .source_hint
+        .as_deref()
+        .filter(|path| path.is_absolute() && LocalScenarios::may_exist(path))
+    {
+        return load_matching(path, expected);
+    }
+    Err(format!(
+        "缺少存档所需的剧本 {} {}",
+        expected.id, expected.version
+    ))
+}
+
+fn load_matching(path: &Path, expected: &SaveIdentity) -> Result<(Scenario, PathBuf), String> {
+    let canonical = path
+        .canonicalize()
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    let scenario = load(&canonical).map_err(|error| error.to_string())?;
+    if scenario.id != expected.id
+        || scenario.version != expected.version
+        || scenario.content_digest() != expected.digest
+    {
+        return Err(format!(
+            "存档的剧本 {} {} 与 {} 的内容不匹配",
+            expected.id,
+            expected.version,
+            canonical.display()
+        ));
+    }
+    Ok((scenario, canonical))
+}

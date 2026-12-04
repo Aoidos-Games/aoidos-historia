@@ -1,0 +1,200 @@
+//! 对同一内置剧本分别测量校验、VM 装配和会话推进的墙钟耗时。
+
+use std::env::consts::{ARCH, OS};
+use std::time::{Duration, Instant};
+
+use historia_luau::{RunStop, Script, drive_scenario, load, run_scenario};
+
+use crate::{Result, paths::Project};
+
+const USAGE: &str = "cargo performance [--samples 1..=1000]";
+const DEFAULT_SAMPLES: usize = 20;
+const MAX_SAMPLES: usize = 1_000;
+const FIXTURE: &str = "scenarios/town-letter";
+
+struct Route {
+    seed: u64,
+    choices: &'static [&'static str],
+    events: &'static [&'static str],
+    ending: &'static str,
+}
+
+const ROUTES: &[Route] = &[
+    Route {
+        seed: 0,
+        choices: &["deliver"],
+        events: &[
+            "morning",
+            "morning",
+            "flood",
+            "ferry_tip",
+            "ferry_departure",
+            "evening",
+        ],
+        ending: "ending.ferry",
+    },
+    Route {
+        seed: 0,
+        choices: &["ask-neighbor"],
+        events: &[
+            "morning",
+            "morning",
+            "neighbor_offer",
+            "flood",
+            "ferry_departure",
+            "evening",
+        ],
+        ending: "ending.ford",
+    },
+];
+
+pub(super) fn run(project: &Project, args: &[&str]) -> Result {
+    if matches!(args, ["-h" | "--help"]) {
+        println!("{USAGE}（默认 {DEFAULT_SAMPLES} 次）");
+        return Ok(());
+    }
+    let count = sample_count(args)?;
+    let path = project.root().join(FIXTURE);
+    let scenario = load(&path)?;
+    let digest = scenario.content_digest();
+
+    // 先预热并用正式轨迹核对计时所用的固定走法。
+    for route in ROUTES {
+        let report = run_scenario(&scenario, route.seed, route.choices);
+        check_ending(route, &report.stop)?;
+        if report.events.iter().any(|event| !event.committed)
+            || !report
+                .events
+                .iter()
+                .map(|event| event.event.as_str())
+                .eq(route.events.iter().copied())
+        {
+            return Err(format!("基准走法 {:?} 的事件顺序与预期不同", route.choices).into());
+        }
+    }
+
+    let mut validation = Vec::with_capacity(count);
+    let mut assembly = Vec::with_capacity(count);
+    let mut execution: Vec<_> = ROUTES.iter().map(|_| Vec::with_capacity(count)).collect();
+    for _ in 0..count {
+        let start = Instant::now();
+        let loaded = load(&path)?;
+        validation.push(start.elapsed());
+        if loaded.content_digest() != digest {
+            return Err(format!("测量期间剧本内容已变更 {FIXTURE}").into());
+        }
+
+        let start = Instant::now();
+        let script = Script::new(&scenario)?;
+        assembly.push(start.elapsed());
+        drop(script);
+
+        for (route, times) in ROUTES.iter().zip(&mut execution) {
+            let mut session = scenario.new_session(route.seed)?;
+            let mut script = Script::new(&scenario)?;
+            let start = Instant::now();
+            let stop = drive_scenario(&mut session, &mut script, route.choices)?;
+            times.push(start.elapsed());
+            check_ending(route, &stop)?;
+        }
+    }
+
+    println!("墙钟耗时（纳秒），用于性能基线");
+    println!(
+        "平台={OS}/{ARCH} debug_assertions={}",
+        cfg!(debug_assertions)
+    );
+    println!(
+        "路径={FIXTURE} 剧本={} 版本={} 内容摘要={digest}",
+        scenario.id, scenario.version
+    );
+    print_stats("包读取与数据校验", &mut validation);
+    print_stats("Luau VM 装配", &mut assembly);
+    for (route, times) in ROUTES.iter().zip(&mut execution) {
+        println!(
+            "种子={} 选择={:?} 回调次数={} 结局={}",
+            route.seed,
+            route.choices,
+            route.events.len(),
+            route.ending
+        );
+        print_stats("会话推进与 Luau 回调", times);
+    }
+    Ok(())
+}
+
+fn sample_count(args: &[&str]) -> Result<usize> {
+    match args {
+        [] => Ok(DEFAULT_SAMPLES),
+        ["--samples", count] => count
+            .parse::<usize>()
+            .ok()
+            .filter(|count| (1..=MAX_SAMPLES).contains(count))
+            .ok_or_else(|| {
+                format!("样本次数应为 1 到 {MAX_SAMPLES} 的整数，收到 {count:?}").into()
+            }),
+        _ => Err(format!("用法 {USAGE}，收到 {args:?}").into()),
+    }
+}
+
+fn check_ending(route: &Route, stop: &RunStop) -> Result {
+    if matches!(stop, RunStop::Ended { key } if key == route.ending) {
+        return Ok(());
+    }
+    Err(format!(
+        "基准走法 {:?} 应到达结局 {}，实际为 {stop:?}",
+        route.choices, route.ending
+    )
+    .into())
+}
+
+fn print_stats(label: &str, samples: &mut [Duration]) {
+    let (min, median, p95) = statistics(samples);
+    println!(
+        "{label} count={} min={min} median={median} p95={p95}",
+        samples.len()
+    );
+}
+
+fn statistics(samples: &mut [Duration]) -> (u128, u128, u128) {
+    samples.sort_unstable();
+    let count = samples.len();
+    let min = samples[0].as_nanos();
+    let median = samples[(count - 1) / 2]
+        .as_nanos()
+        .midpoint(samples[count / 2].as_nanos());
+    // P95 取最近秩的实测样本，偶数样本的中位数取居中两项的平均值。
+    let p95 = samples[(95 * count).div_ceil(100) - 1].as_nanos();
+    (min, median, p95)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sample_count_accepts_default_and_boundaries() -> Result {
+        assert_eq!(sample_count(&[])?, 20);
+        assert_eq!(sample_count(&["--samples", "1"])?, 1);
+        assert_eq!(sample_count(&["--samples", "1000"])?, 1000);
+        for args in [
+            ["--samples", "0"],
+            ["--samples", "1001"],
+            ["--samples", "missing"],
+            ["--unknown", "5"],
+        ] {
+            assert!(sample_count(&args).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn statistics_use_sorted_samples_and_nearest_rank_p95() {
+        assert_eq!(statistics(&mut [Duration::from_nanos(7)]), (7, 7, 7));
+        let mut samples: Vec<_> = (1..=20)
+            .rev()
+            .map(|index| Duration::from_nanos(index * 2))
+            .collect();
+        assert_eq!(statistics(&mut samples), (2, 21, 38));
+    }
+}

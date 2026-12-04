@@ -1,0 +1,13 @@
+[messages]
+"scene.title" = "城門開時"
+"event.before_dawn" = "連日大雨沖斷了山路。你趕到城門外時，運糧的車和等糧的人已經排成兩列。"
+"choice.background" = "你從前以什麼為生？"
+"option.porter" = "在碼頭扛貨，做搬運工"
+"option.scribe" = "在帳房抄寫，做抄寫員"
+"event.porter_origin" = "你在碼頭扛了多年貨，一眼就看出車上的濕麻袋經不起拖曳。"
+"event.scribe_origin" = "你在帳房抄了多年帳，看到守門人手中的領糧冊還有幾行空白。"
+"event.gate_opens" = "晨鐘敲響，守門人推開城門。第一輛糧車照例駛入門內。"
+"event.unload_grain" = "一個濕麻袋剛離車就裂了口。你請守門人找來空袋，又帶著排隊的人把剩下的糧卸進公倉。"
+"event.correct_register" = "你認出名冊漏抄了河邊幾戶人家。你和守門人核對舊冊，趕在放糧前把他們的名字補上。"
+"ending.common_hands" = "放糧結束後，守門人把公倉的鑰匙交給你，託你明早帶大家卸下一車糧。"
+"ending.kept_record" = "糧發完了，守門人請你留下謄清領糧冊。你把最後一家的名字寫好，才合上冊子。"

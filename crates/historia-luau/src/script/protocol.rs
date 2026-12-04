@@ -80,7 +80,7 @@ impl fmt::Display for OutputLimit {
 
 impl std::error::Error for OutputLimit {}
 
-pub(super) fn commands(mut values: MultiValue) -> Result<Vec<Command>> {
+pub(super) fn commands(mut values: MultiValue, api_version: u32) -> Result<Vec<Command>> {
     if values.len() != 1 {
         return Err(Error::runtime("规则须返回一个命令数组"));
     }
@@ -113,12 +113,13 @@ pub(super) fn commands(mut values: MultiValue) -> Result<Vec<Command>> {
     (1..=length)
         .map(|index| {
             let raw = table.raw_get::<Value>(index)?;
-            command(raw, &mut text_bytes_left).with_context(|_| format!("第 {index} 条命令"))
+            command(raw, api_version, &mut text_bytes_left)
+                .with_context(|_| format!("第 {index} 条命令"))
         })
         .collect()
 }
 
-fn command(raw: Value, text_bytes_left: &mut usize) -> Result<Command> {
+fn command(raw: Value, api_version: u32, text_bytes_left: &mut usize) -> Result<Command> {
     let Value::Table(table) = raw else {
         return Err(Error::runtime("命令须为表"));
     };
@@ -150,6 +151,13 @@ fn command(raw: Value, text_bytes_left: &mut usize) -> Result<Command> {
                 minute: minute(&table.raw_get("minute")?)?,
             },
         ),
+        "DrawEvent" if api_version >= 2 => (
+            &["pool"][..],
+            Command::DrawEvent {
+                pool: id(&table, "pool", text_bytes_left)?,
+            },
+        ),
+        "DrawEvent" => return Err(Error::runtime("DrawEvent requires api_version = 2")),
         "OfferChoice" => (
             &["choice"][..],
             Command::OfferChoice {

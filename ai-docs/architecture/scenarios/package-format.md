@@ -28,3 +28,24 @@ town-letter/
 清单、世界数据、入口源码、布局和每份词表都必须是 UTF-8 文件，单个文件上限为 1 MiB。超出上限的诊断携带文件路径。
 
 布局的素材 ID 为 `Building`、`Tree`、`Wall`、`Boat`。零起点坐标范围为 `0 ≤ x < 8` 和 `0 ≤ y < 6`，每格最多一个物件。无布局或空布局的包可以照常游玩。可选的 `editor_schema` 标记工坊故事模板版本。运行时兼容仍由 `schema_version` 与 `api_version` 决定。[工坊契约](workshop.md)
+
+## 条件规则与随机池
+
+读取 `schema_version = 1` 的包时，宿主接受 `api_version` `1` 与 `2`。原有命令适用于两个版本。`api_version = 2` 支持在 `world.toml` 声明条件规则和随机池，并通过 [脚本协议](script-api.md)中的 `DrawEvent` 命令请求抽取。
+
+```toml
+[[conditional]]
+id = "neighbor-trust"
+event = "neighbor_offer"
+conditions = [{ kind = "relationship_at_least", person = "neighbor", minimum = 1 }]
+
+[[random.ferry-news]]
+event = "ferry_tip"
+weight = 2
+conditions = [{ kind = "fact_is", fact = "carried", value = true }]
+
+[[random.ferry-news]]
+weight = 1
+```
+
+条件数组内的所有条件都需满足。`fact_is` 接受 `fact` 和同类型的 `value`，`relationship_at_least` 接受 `person` 和整数 `minimum`，`minute_at_least` 接受非负整数 `minute`。无条件候选可省略 `conditions`。随机候选省略 `event` 时为带权空结果。检查顺序、入队时机、随机性与回滚见[事件触发与事件链](../simulation/event-triggers.md)。

@@ -15,6 +15,21 @@ pub enum DomainError {
     UnknownMessage(String),
     EmptyChoice(Id),
     FactTypeMismatch(Id),
+    DuplicateTrigger(Id),
+    UnknownPool(Id),
+    ZeroEventWeight,
+    WeightOverflow(Id),
+    InvalidConditionalTrigger {
+        trigger: Id,
+        error: Box<DomainError>,
+    },
+    InvalidWeightedEvent {
+        pool: Id,
+        position: usize,
+        error: Box<DomainError>,
+    },
+    InvalidCheckpoint(&'static str),
+    UnsupportedRandomVersion(u32),
     PastMinute {
         current: Minute,
         requested: Minute,
@@ -50,6 +65,27 @@ impl fmt::Display for DomainError {
             Self::UnknownMessage(key) => write!(formatter, "undeclared message key {key:?}"),
             Self::EmptyChoice(id) => write!(formatter, "choice {id} has no options"),
             Self::FactTypeMismatch(id) => write!(formatter, "value type differs for fact {id}"),
+            Self::DuplicateTrigger(id) => write!(formatter, "duplicate conditional trigger {id}"),
+            Self::UnknownPool(id) => write!(formatter, "undeclared random pool {id}"),
+            Self::ZeroEventWeight => formatter.write_str("event weight must be positive"),
+            Self::WeightOverflow(id) => write!(formatter, "total weight overflows in pool {id}"),
+            Self::InvalidConditionalTrigger { trigger, error } => {
+                write!(formatter, "conditional trigger {trigger}: {error}")
+            }
+            Self::InvalidWeightedEvent {
+                pool,
+                position,
+                error,
+            } => {
+                write!(
+                    formatter,
+                    "candidate {position} in random pool {pool}: {error}"
+                )
+            }
+            Self::InvalidCheckpoint(reason) => write!(formatter, "invalid checkpoint: {reason}"),
+            Self::UnsupportedRandomVersion(version) => {
+                write!(formatter, "unsupported random algorithm version {version}")
+            }
             Self::PastMinute { current, requested } => write!(
                 formatter,
                 "minute {} precedes current minute {}",
@@ -78,7 +114,15 @@ impl fmt::Display for DomainError {
     }
 }
 
-impl Error for DomainError {}
+impl Error for DomainError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::InvalidConditionalTrigger { error, .. }
+            | Self::InvalidWeightedEvent { error, .. } => Some(error),
+            _ => None,
+        }
+    }
+}
 
 /// 意图失败的原因。事件与命令位置随规则错误或非法命令返回。
 #[derive(Debug)]

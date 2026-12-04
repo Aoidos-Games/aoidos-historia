@@ -13,29 +13,35 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::locale::{lookup, normalize_locale};
 use crate::workshop::{STAGING_DIR, Scene};
-use historia_core::{DomainError, Id, World};
+use historia_core::{DomainError, Id, Session, TriggerRules, World};
 use serde::{Deserialize, de::DeserializeOwned};
+use sha2::{Digest, Sha256};
 
 const MANIFEST: &str = "scenario.toml";
 const SCHEMA_VERSION: u32 = 1;
-const API_VERSION: u32 = 1;
+const API_VERSION: u32 = 2;
 // 清单、世界数据、入口源码和词表的单个 UTF-8 文件大小上限为 1 MiB。
 pub(super) const MAX_TEXT_BYTES: usize = 1024 * 1024;
 
 /// 已校验的剧本数据、词表与入口源码。
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Scenario {
     pub id: Id,
     pub version: String,
+    pub api_version: u32,
     pub title_key: String,
     pub default_locale: String,
     pub world: World,
+    pub triggers: TriggerRules,
     pub catalogs: BTreeMap<String, BTreeMap<String, String>>,
     pub(crate) catalog_paths: BTreeMap<String, PathBuf>,
+    pub(crate) world_source: String,
+    pub(crate) catalog_sources: BTreeMap<String, String>,
     pub entry_path: PathBuf,
     pub source: String,
     pub scene: Scene,
     pub editor_schema: Option<u32>,
+    digest: String,
 }
 
 impl Scenario {
@@ -44,6 +50,19 @@ impl Scenario {
         lookup(language, &self.default_locale, |locale| {
             self.catalogs.get(locale)?.get(key).map(String::as_str)
         })
+    }
+
+    /// 返回实际校验和加载的文件内容摘要。
+    pub fn content_digest(&self) -> &str {
+        &self.digest
+    }
+
+    /// 用本包的初始世界、事件规则和种子创建会话。
+    ///
+    /// # Errors
+    /// 剧本声明不合法或初始排程超限时返回领域错误。
+    pub fn new_session(&self, seed: u64) -> Result<Session, DomainError> {
+        Session::with_triggers(self.world.clone(), self.triggers.clone(), seed)
     }
 }
 
@@ -160,26 +179,49 @@ impl Error for PackageError {
 /// 文件无法读取、版本不受支持或数据校验失败时返回带来源路径的诊断。
 pub fn load(path: &Path) -> Result<Scenario, PackageError> {
     let root = canonical_directory(path)?;
-    let manifest = Manifest::load(&root)?;
-    let loaded_catalogs = catalogs::load(&root, &manifest.default_locale, &manifest.title_key)?;
+    let mut files = PackageFiles::new(&root);
+    let data = files.toml(Path::new(MANIFEST))?;
+    let manifest = Manifest::validate(root.join(MANIFEST), data)?;
+    let loaded_catalogs =
+        catalogs::load(&mut files, &manifest.default_locale, &manifest.title_key)?;
     let catalogs = loaded_catalogs.messages;
     let catalog_paths = loaded_catalogs.paths;
-    let world = world::load(&root, catalogs[&manifest.default_locale].keys().cloned())?;
+    let (world, triggers) = world::load(
+        &mut files,
+        catalogs[&manifest.default_locale].keys().cloned(),
+    )?;
+    if manifest.api_version < 2 && triggers != TriggerRules::default() {
+        return Err(invalid(
+            &root.join(MANIFEST),
+            "conditional and random events require api_version = 2",
+        ));
+    }
     catalogs::validate_choice_keys(&root, &catalog_paths, &manifest.default_locale, &world)?;
-    let source = read_text(&root, &manifest.entry_path)?;
-    let scene = crate::workshop::load_scene(&root)?;
+    let source = files.text(&manifest.entry_path)?.to_owned();
+    let scene = crate::workshop::load_scene(&mut files)?;
+    let digest = files.digest();
+    let world_source = files.take_text(Path::new("world.toml"))?;
+    let catalog_sources = catalog_paths
+        .iter()
+        .map(|(locale, path)| Ok((locale.clone(), files.take_text(path)?)))
+        .collect::<Result<_, PackageError>>()?;
     Ok(Scenario {
         id: manifest.id,
         version: manifest.version,
+        api_version: manifest.api_version,
         title_key: manifest.title_key,
         default_locale: manifest.default_locale,
         world,
+        triggers,
         catalogs,
         catalog_paths,
+        world_source,
+        catalog_sources,
         entry_path: manifest.entry_path,
         source,
         scene,
         editor_schema: manifest.editor_schema,
+        digest,
     })
 }
 
@@ -314,6 +356,7 @@ fn directory_paths(directory: &Path) -> Result<(Vec<PathBuf>, Vec<PackageError>)
 struct Manifest {
     id: Id,
     version: String,
+    api_version: u32,
     default_locale: String,
     title_key: String,
     entry_path: PathBuf,
@@ -336,13 +379,21 @@ struct ManifestData {
 
 impl Manifest {
     fn load(root: &Path) -> Result<Self, PackageError> {
-        let path = root.join(MANIFEST);
         let data: ManifestData = read_toml(root, Path::new(MANIFEST))?;
+        Self::validate(root.join(MANIFEST), data)
+    }
+
+    fn validate(path: PathBuf, data: ManifestData) -> Result<Self, PackageError> {
         for (field, found, supported) in [
             ("schema_version", data.schema_version, SCHEMA_VERSION),
             ("api_version", data.api_version, API_VERSION),
         ] {
-            if found != supported {
+            let versions = if field == "api_version" {
+                1..=supported
+            } else {
+                supported..=supported
+            };
+            if !versions.contains(&found) {
                 return Err(PackageError::Version {
                     path,
                     field,
@@ -362,6 +413,7 @@ impl Manifest {
         Ok(Self {
             id: parse_id(&path, "id", data.id)?,
             version: data.version,
+            api_version: data.api_version,
             default_locale: normalize_locale(&data.default_locale).ok_or_else(|| {
                 invalid(
                     &path,
@@ -400,10 +452,76 @@ pub(super) fn read_toml<T: DeserializeOwned>(
     relative: &Path,
 ) -> Result<T, PackageError> {
     let text = read_text(root, relative)?;
-    toml::from_str(&text).map_err(|source| PackageError::Toml {
-        path: root.join(relative),
+    parse_toml(root.join(relative), &text)
+}
+
+fn parse_toml<T: DeserializeOwned>(path: PathBuf, text: &str) -> Result<T, PackageError> {
+    toml::from_str(text).map_err(|source| PackageError::Toml {
+        path,
         source: Box::new(source),
     })
+}
+
+// 同一次读取既用于解析也用于计算摘要，避免对正在保存的文件再次读取。
+pub(super) struct PackageFiles<'a> {
+    pub(super) root: &'a Path,
+    contents: BTreeMap<String, String>,
+}
+
+impl<'a> PackageFiles<'a> {
+    fn new(root: &'a Path) -> Self {
+        Self {
+            root,
+            contents: BTreeMap::new(),
+        }
+    }
+
+    fn normalized_path(&self, relative: &Path) -> Result<String, PackageError> {
+        relative
+            .iter()
+            .map(|component| component.to_str())
+            .collect::<Option<Vec<_>>>()
+            .map(|parts| parts.join("/"))
+            .ok_or_else(|| invalid(&self.root.join(relative), "package path must be UTF-8"))
+    }
+
+    pub(super) fn text(&mut self, relative: &Path) -> Result<&str, PackageError> {
+        let name = self.normalized_path(relative)?;
+        let text = match self.contents.entry(name) {
+            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(read_text(self.root, relative)?)
+            }
+        };
+        Ok(text)
+    }
+
+    pub(super) fn toml<T: DeserializeOwned>(&mut self, relative: &Path) -> Result<T, PackageError> {
+        let path = self.root.join(relative);
+        parse_toml(path, self.text(relative)?)
+    }
+
+    fn take_text(&mut self, relative: &Path) -> Result<String, PackageError> {
+        self.contents
+            .remove(&self.normalized_path(relative)?)
+            .ok_or_else(|| invalid(&self.root.join(relative), "package file was not loaded"))
+    }
+
+    fn digest(&self) -> String {
+        let mut hasher = Sha256::new();
+        hasher.update(b"aoidos-historia-scenario-v1\0");
+        for (path, content) in &self.contents {
+            hasher.update((path.len() as u64).to_le_bytes());
+            hasher.update(path.as_bytes());
+            hasher.update((content.len() as u64).to_le_bytes());
+            hasher.update(content.as_bytes());
+        }
+        hasher
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
 }
 
 pub(super) fn read_text(root: &Path, relative: &Path) -> Result<String, PackageError> {
@@ -442,6 +560,30 @@ fn canonical_directory(path: &Path) -> Result<PathBuf, PackageError> {
         return Err(invalid(path, "expected a directory"));
     }
     Ok(target)
+}
+
+pub(super) fn source_digest(path: &Path) -> Result<String, PackageError> {
+    let root = canonical_directory(path)?;
+    let mut files = PackageFiles::new(&root);
+    let manifest = Manifest::validate(root.join(MANIFEST), files.toml(Path::new(MANIFEST))?)?;
+    let locales = catalogs::locale_files(&root)?;
+    if let Some(error) = locales.diagnostics.into_iter().next() {
+        return Err(error);
+    }
+    for locale in locales.files {
+        files.text(&locale.relative)?;
+    }
+    files.text(Path::new("world.toml"))?;
+    files.text(&manifest.entry_path)?;
+    let scene = Path::new("scene.toml");
+    match fs::symlink_metadata(root.join(scene)) {
+        Ok(_) => {
+            files.text(scene)?;
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(io_error(&root.join(scene), error)),
+    }
+    Ok(files.digest())
 }
 
 pub(super) fn contained_path(root: &Path, path: &Path) -> Result<PathBuf, PackageError> {

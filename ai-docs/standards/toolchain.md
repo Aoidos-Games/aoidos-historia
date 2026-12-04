@@ -16,6 +16,7 @@
 | `cargo format [--check] [--changed]` | 只读或就地运行 `cargo fmt` 与 StyLua；`--changed` 仅检查变更包与变更 `.luau` 源码。 |
 | `cargo lint [clippy\|luau\|layering\|scenarios\|negative-luau] --check [--changed]` | 分域或全量运行分层、`cargo clippy --locked --all-targets -- -D warnings`、Luau 类型检查、剧本包校验与负向夹具。 |
 | `cargo scenario check <path>` | 对指定目录执行与桌面应用同源的包校验与脚本入口装配。 |
+| `cargo scenario run <path> [--seed <整数>] [--choice <选项 ID>]... [--expect-ending <词条键>]` | 用正式会话无窗口试跑，输出包含摘要、实际种子、完整选择序列、事件和停止状态的 JSON。执行失败、排程提前耗尽或结局断言失败时返回非零状态。 |
 | `cargo test --locked --workspace` | 运行全量 Rust 测试，并通过嵌入 Luau 验证运行时行为。 |
 | `cargo quality` | 依次运行只读格式、lint、内置和正向夹具的包校验、全量 Rust 测试及预期失败的 Luau 夹具。 |
 | `cargo test-plan [--ci \| --base <ref>]` | 打印按改动文件和反向依赖计算的检查计划；`--ci` 从标准输入读取路径并输出 CI 变量。 |
@@ -25,6 +26,7 @@
 | `cargo sanitize` | 使用固定 nightly 的 AddressSanitizer 运行 `historia-core`、`historia-luau` 和 `xtask` 的测试，包含实际 Luau 回调。Nightly 在 Linux x64 执行。 |
 | `cargo coverage` | 使用锁定的 `cargo-llvm-cov` 生成 Rust 覆盖率基线，报告写入 `target/rust-coverage/`。 |
 | `cargo luau-coverage` | 执行工具链正向夹具和嵌入 VM 的内置剧本用例。报告写入 `target/luau-coverage/`，有效可执行行覆盖率低于 85% 时失败。 |
+| `cargo performance [--samples <次数>]` | 用锁定的 release 构建分段测量固定内置剧本的包校验、Luau 装配和规则执行。报告含样本数、最小值、中位数和 P95。 |
 | `cargo dependency-audit` | 按需安装锁定的 cargo-deny，对 `Cargo.lock` 执行 RustSec 公告、许可证、依赖约束和来源检查。 |
 | `cargo hooks install` | 编译并启用[本地 Git hooks](commits.md#本地-git-hooks)。 |
 
@@ -36,6 +38,6 @@ Luau 检查（StyLua 与 Luau LSP）同时读取 `scenarios/`、`tests/luau/fixt
 
 | 入口 | 语义 |
 | --- | --- |
-| `cargo performance`、`cargo historia-package` | 单独进入基准或桌面打包。按[持续集成](ci.md)成熟度接入。 |
+| `cargo historia-package` | 单独进入桌面打包。按[持续集成](ci.md)成熟度接入。 |
 
 增量计划默认以 `origin/main` 为基线，考虑提交差异、暂存、工作树与未跟踪文件。改 crate 时沿 Cargo 反向依赖扩展，改 Luau、词表和剧本时覆盖相应工具与集成用例，改根工具链与配置或无法判定范围时回退全量。`--ci` 模式下只有明确识别的纯文档变更可以返回空测试计划；本地工作树相对基线无改动时同样返回空计划。保留 `cargo fmt`、`cargo clippy`、`cargo miri` 等原生入口的含义；新增别名时检查是否覆盖外部 Cargo 子命令。

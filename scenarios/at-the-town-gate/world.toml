@@ -1,0 +1,20 @@
+protagonist = "new_arrival"
+people = ["new_arrival", "gatekeeper"]
+events = ["before_dawn", "gate_opens"]
+
+[facts]
+background = "new_arrival"
+
+[relationships]
+gatekeeper = 0
+
+[choices]
+background = ["porter", "scribe"]
+
+[[schedule]]
+event = "before_dawn"
+minute = 0
+
+[[schedule]]
+event = "gate_opens"
+minute = 360

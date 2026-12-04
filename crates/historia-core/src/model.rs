@@ -5,6 +5,11 @@ use crate::DomainError;
 
 /// 剧本内的稳定标识。
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[cfg_attr(
+    feature = "checkpoint-serde",
+    derive(serde::Serialize, serde::Deserialize)
+)]
+#[cfg_attr(feature = "checkpoint-serde", serde(try_from = "String"))]
 pub struct Id(String);
 
 impl Id {
@@ -31,6 +36,15 @@ impl Id {
     }
 }
 
+#[cfg(feature = "checkpoint-serde")]
+impl TryFrom<String> for Id {
+    type Error = DomainError;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::new(value)
+    }
+}
+
 impl fmt::Display for Id {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(self.as_str())
@@ -39,14 +53,26 @@ impl fmt::Display for Id {
 
 /// 自剧本起点经过的整分钟。
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[cfg_attr(
+    feature = "checkpoint-serde",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub struct Minute(pub u32);
 
 /// 会话内单次待选操作的身份。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(
+    feature = "checkpoint-serde",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub struct ChoiceInstance(pub u64);
 
 /// 剧本声明的事实值，类型在会话期间固定。
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[cfg_attr(
+    feature = "checkpoint-serde",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub enum Fact {
     Bool(bool),
     Integer(i32),
@@ -131,6 +157,10 @@ pub enum Intent {
 
 /// 已提交的会话状态和叙事记录。
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[cfg_attr(
+    feature = "checkpoint-serde",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub struct Snapshot {
     pub minute: Minute,
     pub facts: BTreeMap<Id, Fact>,
@@ -141,6 +171,10 @@ pub struct Snapshot {
 
 /// 当前会话阶段。选项按稳定标识排序。
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[cfg_attr(
+    feature = "checkpoint-serde",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub enum Phase {
     Running,
     AwaitingChoice {
@@ -155,6 +189,10 @@ pub enum Phase {
 
 /// 时间线中的词条引用。
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[cfg_attr(
+    feature = "checkpoint-serde",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub struct Moment {
     pub minute: Minute,
     pub key: String,

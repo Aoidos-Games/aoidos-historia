@@ -7,7 +7,9 @@ use serde::Deserialize;
 
 use crate::locale::normalize_locale;
 
-use super::{PackageError, choice_key, contained_path, invalid, io_error, option_key, read_toml};
+use super::{
+    PackageError, PackageFiles, choice_key, contained_path, invalid, io_error, option_key,
+};
 
 const LOCALES: &str = "locales";
 
@@ -92,10 +94,11 @@ pub(super) fn locale_files(root: &Path) -> Result<LocaleFiles, PackageError> {
 }
 
 pub(super) fn load(
-    root: &Path,
+    files: &mut PackageFiles<'_>,
     default: &str,
     title_key: &str,
 ) -> Result<LoadedCatalogs, PackageError> {
+    let root = files.root;
     let locale_files = locale_files(root)?;
     if let Some(error) = locale_files.diagnostics.into_iter().next() {
         return Err(error);
@@ -103,7 +106,7 @@ pub(super) fn load(
     let mut catalogs = BTreeMap::new();
     let mut catalog_paths = BTreeMap::new();
     for LocaleFile { locale, relative } in locale_files.files {
-        let catalog: CatalogData = read_toml(root, &relative)?;
+        let catalog: CatalogData = files.toml(&relative)?;
         catalog_paths.insert(locale.clone(), relative);
         catalogs.insert(locale, catalog.messages);
     }

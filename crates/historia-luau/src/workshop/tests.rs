@@ -150,6 +150,79 @@ fn updating_layout_preserves_a_multiline_handwritten_title() {
 }
 
 #[test]
+fn source_validation_tracks_nested_entries_and_layers_only_edited_fields() {
+    let scratch = Scratch::new();
+    let path = Draft::default()
+        .publish(&scratch.0)
+        .expect("publish source");
+    let manifest_path = path.join("scenario.toml");
+    let manifest = fs::read_to_string(&manifest_path).expect("read manifest");
+    fs::write(
+        &manifest_path,
+        manifest
+            .replace("main.luau", "rules/main.luau")
+            .replace("api_version = 1", "api_version = 2"),
+    )
+    .expect("edit manifest");
+    fs::create_dir(path.join("rules")).expect("create nested rules");
+    let entry = path.join("rules/main.luau");
+    fs::rename(path.join("main.luau"), &entry).expect("move entry");
+    let SourceCheck::Complete {
+        fingerprint,
+        result: Ok(original),
+    } = check_source(&path, None, false)
+    else {
+        panic!("initial source should verify");
+    };
+    assert!(matches!(
+        check_source(&path, Some(&fingerprint), false),
+        SourceCheck::Unchanged
+    ));
+
+    let replacement = path.join("rules/next.luau");
+    fs::write(&replacement, "return function(").expect("write invalid script");
+    fs::rename(&replacement, &entry).expect("replace entry");
+    assert!(matches!(
+        check_source(&path, Some(&fingerprint), false),
+        SourceCheck::Complete {
+            result: Err(error),
+            ..
+        } if error.contains("rules/main.luau")
+    ));
+    let source = format!("{}\n-- 从外部保存\n", generated_script());
+    fs::write(&entry, &source).expect("fix script");
+    let locale = path.join("locales/zh-Hans.toml");
+    let messages = fs::read_to_string(&locale).expect("read locale");
+    fs::write(&locale, messages.replace("一个新的故事", "外部编辑的标题")).expect("edit locale");
+    let SourceCheck::Complete {
+        result: Ok(updated),
+        ..
+    } = check_source(&path, Some(&fingerprint), false)
+    else {
+        panic!("fixed source should verify");
+    };
+    let mut draft = original.draft().clone();
+    draft.scene = Scene::village();
+    draft.version = "0.2.0".to_owned();
+    assert!(matches!(
+        original.publish(original.draft(), &draft, &scratch.0, None, &path),
+        Err(WorkshopError::SourceChanged(stale)) if stale == path
+    ));
+    assert!(!scratch.0.join("my-story-0.2.0").exists());
+    let preview = updated
+        .prepare_preview(original.draft(), &draft)
+        .expect("prepare edited layout");
+    assert_eq!(preview.source, source);
+    assert_eq!(preview.api_version, 2);
+    assert_eq!(preview.entry_path, Path::new("rules/main.luau"));
+    assert_eq!(
+        preview.text("zh-Hans", "scene.title"),
+        Some("外部编辑的标题")
+    );
+    assert_eq!(preview.scene, Scene::village());
+}
+
+#[test]
 fn preserves_other_locales_and_existing_choice_prompt() {
     let scratch = Scratch::new();
     let catalog = scratch.0.join("catalog");

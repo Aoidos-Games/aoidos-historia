@@ -5,6 +5,7 @@ use std::error::Error;
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use historia_core::{Id, Minute};
@@ -12,6 +13,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::package::{self, PackageError, Scenario};
 use crate::{Script, ScriptError};
+
+mod source;
+
+pub use source::{
+    SourceCheck, SourceFingerprint, VerifiedSource, check_source, source_fingerprint,
+};
 
 /// 当前内置编辑模板的兼容标记。
 pub const EDITOR_SCHEMA: u32 = 1;
@@ -154,15 +161,7 @@ pub struct Draft {
 #[derive(Clone, Debug)]
 enum DraftMode {
     Template,
-    Package {
-        source: String,
-        world: String,
-        locales: BTreeMap<String, String>,
-        default_locale: String,
-        title_key: String,
-        entry_path: PathBuf,
-        editor_schema: Option<u32>,
-    },
+    Package(Arc<Scenario>),
 }
 
 impl Default for Draft {
@@ -198,6 +197,7 @@ pub enum WorkshopError {
         detail: String,
     },
     Exists(PathBuf),
+    SourceChanged(PathBuf),
 }
 
 impl fmt::Display for WorkshopError {
@@ -208,6 +208,7 @@ impl fmt::Display for WorkshopError {
             Self::Io { path, source } => write!(f, "{}: {source}", path.display()),
             Self::Invalid { path, detail } => write!(f, "{}: {detail}", path.display()),
             Self::Exists(path) => write!(f, "目标版本已存在：{}", path.display()),
+            Self::SourceChanged(path) => write!(f, "发布期间来源已变更：{}", path.display()),
         }
     }
 }
@@ -241,7 +242,10 @@ impl Draft {
     /// # Errors
     /// 包内容无法加载或受支持文件无法安全读取时返回错误。
     pub fn open(path: &Path) -> Result<Self, WorkshopError> {
-        let scenario = package::load(path)?;
+        Ok(Self::from_scenario(Arc::new(package::load(path)?)))
+    }
+
+    fn from_scenario(scenario: Arc<Scenario>) -> Self {
         let template_compatible = ensure_template(&scenario).is_ok();
         let text = |key: &str| {
             scenario
@@ -250,7 +254,7 @@ impl Draft {
                 .to_owned()
         };
         let title = text(&scenario.title_key);
-        Ok(Self {
+        Self {
             id: scenario.id.to_string(),
             version: scenario.version.clone(),
             title,
@@ -260,34 +264,39 @@ impl Draft {
             left_ending: text("ending.left"),
             right_ending: text("ending.right"),
             scene: scenario.scene.clone(),
-            preserved_catalogs: scenario.catalogs.clone(),
-            catalog_paths: scenario.catalog_paths.clone(),
+            preserved_catalogs: if template_compatible {
+                scenario.catalogs.clone()
+            } else {
+                BTreeMap::new()
+            },
+            catalog_paths: if template_compatible {
+                scenario.catalog_paths.clone()
+            } else {
+                BTreeMap::new()
+            },
             mode: if template_compatible {
                 DraftMode::Template
             } else {
-                let root = path
-                    .canonicalize()
-                    .map_err(|source| io_error(path, source))?;
-                let mut locales = BTreeMap::new();
-                for (locale, relative) in &scenario.catalog_paths {
-                    locales.insert(locale.clone(), package::read_text(&root, relative)?);
-                }
-                DraftMode::Package {
-                    source: scenario.source.clone(),
-                    world: package::read_text(&root, Path::new("world.toml"))?,
-                    locales,
-                    default_locale: scenario.default_locale.clone(),
-                    title_key: scenario.title_key.clone(),
-                    entry_path: scenario.entry_path.clone(),
-                    editor_schema: scenario.editor_schema,
-                }
+                DraftMode::Package(scenario)
             },
-        })
+        }
     }
 
     /// 报告当前草稿是否可编辑双选项故事正文。
     pub fn can_edit_story(&self) -> bool {
         matches!(self.mode, DraftMode::Template)
+    }
+
+    /// 组装临时包并通过正式加载和脚本入口校验，返回独立于磁盘的试玩内容。
+    ///
+    /// # Errors
+    /// 草稿、临时文件、包加载或 Luau 入口校验失败时返回错误。
+    pub fn prepare_preview(&self) -> Result<Arc<Scenario>, WorkshopError> {
+        validate_draft_contents(self, Path::new("<draft>"))?;
+        let cleanup = reserve_stage(&std::env::temp_dir(), "aoidos-preview-")?;
+        let stage = cleanup.0.join("package");
+        write_package(self, &stage)?;
+        validation_candidate(&stage).map(Arc::new)
     }
 
     /// 校验并发布到 `<id>-<version>` 子目录，保留已存在的其他版本。
@@ -306,6 +315,15 @@ impl Draft {
         &self,
         catalog: &Path,
         official: Option<&Path>,
+    ) -> Result<PathBuf, WorkshopError> {
+        self.publish_candidate(catalog, official, || Ok(()))
+    }
+
+    fn publish_candidate(
+        &self,
+        catalog: &Path,
+        official: Option<&Path>,
+        check_source: impl FnOnce() -> Result<(), WorkshopError>,
     ) -> Result<PathBuf, WorkshopError> {
         validate_draft(self)?;
         fs::create_dir_all(catalog).map_err(|source| io_error(catalog, source))?;
@@ -326,11 +344,11 @@ impl Draft {
         let cleanup = unique_stage(&staging)?;
         let stage = cleanup.0.join("package");
         write_package(self, &stage)?;
-        let candidate = package::load(&stage)?;
-        Script::new(&candidate)?;
+        validation_candidate(&stage)?;
         if destination.exists() {
             return Err(WorkshopError::Exists(destination));
         }
+        check_source()?;
         fs::rename(&stage, &destination).map_err(|source| {
             if source.kind() == std::io::ErrorKind::AlreadyExists || destination.exists() {
                 WorkshopError::Exists(destination.clone())
@@ -373,7 +391,8 @@ struct SceneFile {
     objects: Vec<Placement>,
 }
 
-pub(super) fn load_scene(root: &Path) -> Result<Scene, PackageError> {
+pub(super) fn load_scene(files: &mut package::PackageFiles<'_>) -> Result<Scene, PackageError> {
+    let root = files.root;
     let path = root.join("scene.toml");
     match fs::symlink_metadata(&path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Scene::default()),
@@ -385,7 +404,7 @@ pub(super) fn load_scene(root: &Path) -> Result<Scene, PackageError> {
         }
         Ok(_) => {}
     }
-    let data: SceneFile = package::read_toml(root, Path::new("scene.toml"))?;
+    let data: SceneFile = files.toml(Path::new("scene.toml"))?;
     let scene = Scene {
         objects: data.objects,
     };
@@ -400,7 +419,7 @@ fn ensure_template(scenario: &Scenario) -> Result<(), WorkshopError> {
         path: scenario.entry_path.clone(),
         detail: detail.to_owned(),
     };
-    if scenario.editor_schema != Some(EDITOR_SCHEMA) {
+    if scenario.editor_schema != Some(EDITOR_SCHEMA) || scenario.api_version != 1 {
         return Err(fail("剧本未声明兼容的 editor_schema = 1"));
     }
     if scenario.title_key != "scene.title" || scenario.default_locale != "zh-Hans" {
@@ -472,6 +491,10 @@ fn validate_draft(draft: &Draft) -> Result<(), WorkshopError> {
             "version must contain three dot-separated numeric components (max 32 bytes)",
         ));
     }
+    validate_draft_contents(draft, &path)
+}
+
+fn validate_draft_contents(draft: &Draft, path: &Path) -> Result<(), WorkshopError> {
     let mut texts = vec![("title", &draft.title)];
     if draft.can_edit_story() {
         texts.extend([
@@ -485,7 +508,7 @@ fn validate_draft(draft: &Draft) -> Result<(), WorkshopError> {
     for (name, value) in texts {
         if value.trim().is_empty() || value.len() > package::MAX_TEXT_BYTES {
             return Err(invalid(
-                &path,
+                path,
                 format!("{name} must be non-empty text (max 1 MiB)"),
             ));
         }
@@ -493,45 +516,54 @@ fn validate_draft(draft: &Draft) -> Result<(), WorkshopError> {
     draft
         .scene
         .validate()
-        .map_err(|detail| invalid(&path, detail))
+        .map_err(|detail| invalid(path, detail))
+}
+
+fn validation_candidate(path: &Path) -> Result<Scenario, WorkshopError> {
+    let scenario = package::load(path)?;
+    validate_entry_and_session(&scenario, path)?;
+    Ok(scenario)
+}
+
+fn validate_entry_and_session(scenario: &Scenario, path: &Path) -> Result<(), WorkshopError> {
+    Script::new(scenario)?;
+    scenario
+        .new_session(0)
+        .map_err(|error| invalid(path, error.to_string()))?;
+    Ok(())
 }
 
 fn write_package(draft: &Draft, root: &Path) -> Result<(), WorkshopError> {
     fs::create_dir(root.join("locales"))
         .map_err(|source| io_error(&root.join("locales"), source))?;
-    if let DraftMode::Package {
-        source,
-        world,
-        locales,
-        default_locale,
-        title_key,
-        entry_path,
-        editor_schema,
-    } = &draft.mode
-    {
-        let schema =
-            editor_schema.map_or_else(String::new, |schema| format!("editor_schema = {schema}\n"));
+    if let DraftMode::Package(scenario) = &draft.mode {
+        let schema = scenario
+            .editor_schema
+            .map_or_else(String::new, |schema| format!("editor_schema = {schema}\n"));
         let manifest = format!(
-            "id = {}\nversion = {}\nschema_version = 1\napi_version = 1\n{}default_locale = {}\ntitle_key = {}\nentry = {}\n",
+            "id = {}\nversion = {}\nschema_version = 1\napi_version = {}\n{}default_locale = {}\ntitle_key = {}\nentry = {}\n",
             quoted(&draft.id),
             quoted(&draft.version),
+            scenario.api_version,
             schema,
-            quoted(default_locale),
-            quoted(title_key),
-            quoted(&manifest_entry(entry_path))
+            quoted(&scenario.default_locale),
+            quoted(&scenario.title_key),
+            quoted(&manifest_entry(&scenario.entry_path))
         );
         write_file(root, "scenario.toml", &manifest)?;
-        write_file(root, "world.toml", world)?;
-        write_file(root, entry_path, source)?;
-        for (locale, contents) in locales {
-            let relative = draft
+        write_file(root, "world.toml", &scenario.world_source)?;
+        write_file(root, &scenario.entry_path, &scenario.source)?;
+        for (locale, contents) in &scenario.catalog_sources {
+            let relative = scenario
                 .catalog_paths
                 .get(locale)
                 .cloned()
                 .unwrap_or_else(|| PathBuf::from("locales").join(format!("{locale}.toml")));
-            if locale == default_locale {
-                let mut messages = draft.preserved_catalogs[locale].clone();
-                messages.insert(title_key.clone(), draft.title.clone());
+            if locale == &scenario.default_locale
+                && scenario.text(locale, &scenario.title_key) != Some(draft.title.as_str())
+            {
+                let mut messages = scenario.catalogs[locale].clone();
+                messages.insert(scenario.title_key.clone(), draft.title.clone());
                 write_file(root, &relative, &catalog_toml(&messages))?;
             } else {
                 write_file(root, &relative, contents)?;
@@ -677,10 +709,14 @@ fn staging_directory(catalog: &Path) -> Result<PathBuf, WorkshopError> {
 }
 
 fn unique_stage(staging: &Path) -> Result<StageCleanup, WorkshopError> {
+    reserve_stage(staging, "")
+}
+
+fn reserve_stage(staging: &Path, prefix: &str) -> Result<StageCleanup, WorkshopError> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     for _ in 0..100 {
         let nonce = NEXT.fetch_add(1, Ordering::Relaxed);
-        let stage = staging.join(format!("{}-{nonce}", std::process::id()));
+        let stage = staging.join(format!("{prefix}{}-{nonce}", std::process::id()));
         match fs::create_dir(&stage) {
             Ok(()) => {
                 let cleanup = StageCleanup(stage);

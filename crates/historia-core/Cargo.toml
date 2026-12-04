@@ -8,5 +8,11 @@ publish = false
 [lib]
 path = "src/core.rs"
 
+[features]
+checkpoint-serde = ["dep:serde"]
+
+[dependencies]
+serde = { version = "=1.0.229", features = ["derive"], optional = true }
+
 [lints]
 workspace = true

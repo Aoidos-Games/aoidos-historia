@@ -1,0 +1,38 @@
+protagonist = "courier"
+people = ["courier", "neighbor", "ferryman"]
+events = ["morning", "flood", "ferry_departure", "neighbor_offer", "ferry_tip", "evening"]
+
+[facts]
+carried = false
+knows_ford = false
+
+[relationships]
+neighbor = 0
+
+[choices]
+delivery = ["deliver", "ask-neighbor"]
+
+[[schedule]]
+event = "morning"
+minute = 480
+
+[[schedule]]
+event = "flood"
+minute = 750
+
+[[schedule]]
+event = "ferry_departure"
+minute = 960
+
+[[conditional]]
+id = "neighbor-trust"
+event = "neighbor_offer"
+conditions = [{ kind = "relationship_at_least", person = "neighbor", minimum = 1 }]
+
+[[random.ferry-news]]
+event = "ferry_tip"
+weight = 2
+conditions = [{ kind = "fact_is", fact = "carried", value = true }]
+
+[[random.ferry-news]]
+weight = 1

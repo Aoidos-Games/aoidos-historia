@@ -28,6 +28,7 @@ export type HistoriaCommand =
 	{ kind: "SetFact", fact: string, value: HistoriaFact }
 	| { kind: "AdjustRelationship", person: string, delta: number }
 	| { kind: "ScheduleEvent", event: string, minute: number }
+	| { kind: "DrawEvent", pool: string }
 	| { kind: "OfferChoice", choice: string }
 	| { kind: "RecordMoment", key: string }
 	| { kind: "EndSession", key: string }

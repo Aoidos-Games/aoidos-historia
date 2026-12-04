@@ -408,7 +408,7 @@ fn rejects_invalid_manifest_and_non_utf8_entry() {
     }
     fs::write(
         &manifest_path,
-        manifest("1.0.0", "main.luau").replace("api_version = 1", "api_version = 2"),
+        manifest("1.0.0", "main.luau").replace("api_version = 1", "api_version = 3"),
     )
     .expect("write unsupported API version");
     assert!(matches!(

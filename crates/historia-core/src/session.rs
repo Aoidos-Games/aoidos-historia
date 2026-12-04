@@ -2,13 +2,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::mem::discriminant;
 
 use crate::model::validate_fact_value;
+use crate::triggers::matches_conditions;
 use crate::{
     ApplyError, ChoiceInstance, Command, Context, DomainError, Event, Id, Intent, Minute, Moment,
-    Phase, Rules, Snapshot, World,
+    Phase, Rules, Snapshot, TraceStep, TriggerRules, World,
 };
 
+mod checkpoint;
 mod schedule;
 
+pub use checkpoint::{
+    ChoiceOriginCheckpoint, QueuedEventCheckpoint, RngCheckpoint, SessionCheckpoint,
+};
 use schedule::EventQueue;
 
 /// 单条推进意图允许处理的事件数。
@@ -31,6 +36,7 @@ struct Declarations {
     events: BTreeSet<Id>,
     choices: BTreeMap<Id, BTreeSet<Id>>,
     messages: BTreeSet<String>,
+    triggers: TriggerRules,
 }
 
 #[derive(Clone, Debug)]
@@ -38,13 +44,9 @@ struct State {
     snapshot: Snapshot,
     queue: EventQueue,
     next_choice: ChoiceInstance,
-    choice_origin: Option<ChoiceOrigin>,
-}
-
-#[derive(Clone, Debug)]
-struct ChoiceOrigin {
-    event: Id,
-    source: Option<Id>,
+    choice_origin: Option<ChoiceOriginCheckpoint>,
+    triggered: BTreeSet<Id>,
+    random: u64,
 }
 
 impl Session {
@@ -54,19 +56,34 @@ impl Session {
     ///
     /// 初始世界有非法声明或排程序号超出范围时返回错误。
     pub fn new(world: World) -> Result<Self, DomainError> {
+        Self::with_triggers(world, TriggerRules::default(), 0)
+    }
+
+    /// 初始化会话并用给定种子建立随机状态。初始排程之后检查条件规则。
+    ///
+    /// # Errors
+    ///
+    /// 初始世界或规则有非法声明，或初始事件的排程序号超出范围时返回错误。
+    pub fn with_triggers(
+        world: World,
+        triggers: TriggerRules,
+        seed: u64,
+    ) -> Result<Self, DomainError> {
         world.validate()?;
+        triggers.validate(&world)?;
         let mut queue = EventQueue::default();
         for scheduled in world.schedule {
             queue.push(scheduled.minute, scheduled.event, None)?;
         }
 
-        Ok(Self {
+        let mut session = Self {
             declarations: Declarations {
                 protagonist: world.protagonist,
                 people: world.people,
                 events: world.events,
                 choices: world.choices,
                 messages: world.messages,
+                triggers,
             },
             state: State {
                 snapshot: Snapshot {
@@ -79,8 +96,14 @@ impl Session {
                 queue,
                 next_choice: ChoiceInstance(1),
                 choice_origin: None,
+                triggered: BTreeSet::new(),
+                random: seed,
             },
-        })
+        };
+        session
+            .state
+            .check_conditions(&session.declarations.triggers, None)?;
+        Ok(session)
     }
 
     /// 读取最后一次成功提交后的快照。
@@ -103,6 +126,29 @@ impl Session {
         intent: Intent,
         rules: &mut R,
     ) -> Result<(), ApplyError<R::Error>> {
+        self.apply_with_trace(intent, rules, &mut None)
+    }
+
+    /// 执行意图，将尝试过的规则回调追加到轨迹，意图回滚时也保留轨迹。
+    ///
+    /// # Errors
+    ///
+    /// 与 [`Self::apply`] 一致。返回错误时，轨迹中的命令均未提交。
+    pub fn apply_traced<R: Rules>(
+        &mut self,
+        intent: Intent,
+        rules: &mut R,
+        trace: &mut Vec<TraceStep>,
+    ) -> Result<(), ApplyError<R::Error>> {
+        self.apply_with_trace(intent, rules, &mut Some(trace))
+    }
+
+    fn apply_with_trace<R: Rules>(
+        &mut self,
+        intent: Intent,
+        rules: &mut R,
+        trace: &mut Option<&mut Vec<TraceStep>>,
+    ) -> Result<(), ApplyError<R::Error>> {
         let candidate = match intent {
             Intent::AdvanceTo(target) => {
                 if self.snapshot().phase != Phase::Running {
@@ -110,7 +156,7 @@ impl Session {
                 }
                 self.state.validate_minute(target)?;
                 let mut candidate = self.state.clone();
-                candidate.advance(target, rules, &self.declarations)?;
+                candidate.advance(target, rules, &self.declarations, trace)?;
                 candidate
             }
             Intent::Choose { instance, option } => {
@@ -118,7 +164,7 @@ impl Session {
                 let mut candidate = self.state.clone();
                 candidate.choice_origin = None;
                 candidate.snapshot.phase = Phase::Running;
-                candidate.evaluate(&event, rules, &self.declarations)?;
+                candidate.evaluate(&event, rules, &self.declarations, trace)?;
                 candidate
             }
         };
@@ -177,6 +223,7 @@ impl State {
         target: Minute,
         rules: &mut R,
         declarations: &Declarations,
+        trace: &mut Option<&mut Vec<TraceStep>>,
     ) -> Result<(), ApplyError<R::Error>> {
         for _ in 0..MAX_EVENTS_PER_INTENT {
             let Some(queued) = self.queue.pop_due(target) else {
@@ -189,7 +236,7 @@ impl State {
                 minute: queued.minute,
                 source: queued.source,
             };
-            self.evaluate(&event, rules, declarations)?;
+            self.evaluate(&event, rules, declarations, trace)?;
             if self.snapshot.phase != Phase::Running {
                 return Ok(());
             }
@@ -213,18 +260,24 @@ impl State {
         event: &Event,
         rules: &mut R,
         declarations: &Declarations,
+        trace: &mut Option<&mut Vec<TraceStep>>,
     ) -> Result<(), ApplyError<R::Error>> {
         let context = Context {
             protagonist: &declarations.protagonist,
             facts: &self.snapshot.facts,
             relationships: &self.snapshot.relationships,
         };
-        let commands = rules
-            .evaluate(event, context)
-            .map_err(|error| ApplyError::Rules {
-                event: event.id().clone(),
-                error,
-            })?;
+        let evaluated = rules.evaluate(event, context);
+        if let Some(trace) = trace {
+            trace.push(TraceStep {
+                event: event.clone(),
+                commands: evaluated.as_ref().ok().cloned(),
+            });
+        }
+        let commands = evaluated.map_err(|error| ApplyError::Rules {
+            event: event.id().clone(),
+            error,
+        })?;
         if commands.len() > MAX_COMMANDS_PER_EVENT {
             return Err(ApplyError::CommandLimitExceeded {
                 event: event.id().clone(),
@@ -239,6 +292,24 @@ impl State {
                     position: index + 1,
                     error,
                 })?;
+        }
+        self.check_conditions(&declarations.triggers, Some(event.id()))?;
+        Ok(())
+    }
+
+    fn check_conditions(
+        &mut self,
+        rules: &TriggerRules,
+        source: Option<&Id>,
+    ) -> Result<(), DomainError> {
+        for trigger in &rules.conditional {
+            if !self.triggered.contains(&trigger.id)
+                && matches_conditions(&trigger.conditions, &self.snapshot)
+            {
+                self.queue
+                    .push(self.snapshot.minute, trigger.event.clone(), source.cloned())?;
+                self.triggered.insert(trigger.id.clone());
+            }
         }
         Ok(())
     }
@@ -279,11 +350,22 @@ impl State {
                     .ok_or(DomainError::RelationshipOverflow(person))?;
             }
             Command::ScheduleEvent { event, minute } => {
-                if !declarations.events.contains(&event) {
-                    return Err(DomainError::UnknownEvent(event));
-                }
+                declarations.validate_event(&event)?;
                 self.validate_minute(minute)?;
                 self.queue.push(minute, event, Some(source.id().clone()))?;
+            }
+            Command::DrawEvent { pool } => {
+                if let Some(event) =
+                    declarations
+                        .triggers
+                        .draw(&pool, &self.snapshot, &mut self.random)?
+                {
+                    self.queue.push(
+                        self.snapshot.minute,
+                        event.clone(),
+                        Some(source.id().clone()),
+                    )?;
+                }
             }
             Command::OfferChoice { choice } => {
                 self.validate_transition()?;
@@ -297,7 +379,7 @@ impl State {
                         .checked_add(1)
                         .ok_or(DomainError::ChoiceInstanceOverflow)?,
                 );
-                self.choice_origin = Some(ChoiceOrigin {
+                self.choice_origin = Some(ChoiceOriginCheckpoint {
                     event: source.id().clone(),
                     source: source.source().cloned(),
                 });
@@ -308,7 +390,7 @@ impl State {
                 };
             }
             Command::RecordMoment { key } => {
-                let key = declarations.require_message(key)?;
+                declarations.validate_message(&key)?;
                 self.snapshot.timeline.push(Moment {
                     minute: self.snapshot.minute,
                     key,
@@ -316,7 +398,7 @@ impl State {
             }
             Command::EndSession { key } => {
                 self.validate_transition()?;
-                let key = declarations.require_message(key)?;
+                declarations.validate_message(&key)?;
                 self.snapshot.phase = Phase::Ended { key };
             }
         }
@@ -332,11 +414,18 @@ impl State {
 }
 
 impl Declarations {
-    fn require_message(&self, key: String) -> Result<String, DomainError> {
-        if !self.messages.contains(&key) {
-            return Err(DomainError::UnknownMessage(key));
+    fn validate_event(&self, id: &Id) -> Result<(), DomainError> {
+        if !self.events.contains(id) {
+            return Err(DomainError::UnknownEvent(id.clone()));
         }
-        Ok(key)
+        Ok(())
+    }
+
+    fn validate_message(&self, key: &str) -> Result<(), DomainError> {
+        if !self.messages.contains(key) {
+            return Err(DomainError::UnknownMessage(key.to_owned()));
+        }
+        Ok(())
     }
 }
 

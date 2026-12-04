@@ -2,9 +2,9 @@
 
 《往事录》（`aoidos-historia`）是一款人物经历模拟器。选择官方剧本或玩家模组，在其中扮演人物、推进时间、经历事件、作出选择，最后回看这段人生如何展开。官方剧本和模组使用同一套加载规则。
 
-按[依赖供给规范](ai-docs/standards/dependencies.md#工具供给与主机前置)设置项目缓存后，从仓库根运行 `cargo run --locked`。剧本列表可游玩《渡口茶棚》和《晨市来客》。点击「模组工坊」新建，或从官方模板创作。编辑故事和布局后发布，工坊会自动生成 `main.luau`，并可用正式会话试玩。
+按[依赖供给规范](ai-docs/standards/dependencies.md#工具供给与主机前置)设置项目缓存后，从仓库根运行 `cargo run --locked`。剧本列表包含《小镇来信》《城门开时》《渡口茶棚》和《晨市来客》。游玩中可以调速、暂停、切换语言和保存槽位。点击「模组工坊」可新建剧本或从官方模板创作，试玩时可打开内置调试控制台查看事件和回滚诊断。
 
-玩家把完整模组目录放进[本机的模组目录](ai-docs/architecture/scenarios/source-layout.md)即可安装。命令行可用 `cargo run --locked -- --scenario <包目录>` 直接游玩，或用 `cargo scenario check <包目录>` 校验。分发桌面应用时，将官方 `scenarios/` 目录放在可执行文件旁。字体许可证可通过 `--licenses` 查看。[工坊与素材库](ai-docs/architecture/scenarios/workshop.md)
+玩家把完整模组目录放进[本机的模组目录](ai-docs/architecture/scenarios/source-layout.md)即可安装。命令行可用 `cargo run --locked -- --scenario <包目录>` 直接游玩，或用 `cargo scenario check <包目录>` 校验。作者可用 `cargo scenario run scenarios/town-letter --seed 0 --choice deliver --expect-ending ending.ferry` 无窗口复验送信路线。分发桌面应用时，将官方 `scenarios/` 目录放在可执行文件旁。字体许可证可通过 `--licenses` 查看。[工坊与素材库](ai-docs/architecture/scenarios/workshop.md)
 
 | 入口 | 内容 |
 | --- | --- |
