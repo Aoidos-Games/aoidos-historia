@@ -1,6 +1,6 @@
 # 002 — game-TBD 选择性移植与优化
 
-- 状态：进行中，已完成 macOS ARM64 验证，待 Linux 和 Windows 实编译
+- 状态：macOS、Linux 和 Windows 的编译与自动化测试已通过，窗口冒烟已验证 macOS
 - 依赖：[001 — Caret Rust 脚本层](001-caret-rust-toolchain.md)
 
 ## 目标
@@ -38,7 +38,7 @@
 | `cargo ub-check`、`cargo sanitize` | Miri 通过 24 项。AddressSanitizer 通过核心、嵌入 Luau 和工具层的 48 项测试。macOS 全桌面插桩的尝试遇到 Apple 链接器的初始化指针报错，桌面由正常质量入口和窗口冒烟验证。 |
 | `cargo run --locked -- --smoke` | macOS ARM64 的 Bevy 窗口启动，加载《渡口茶棚》并在模拟第 5 分钟产生 2 条时间线记录。运行成功，Apple 链接器仍有紧凑展开表大小提示，winit 在关窗时记录销毁顺序告警。 |
 | 三平台依赖图 | 通过锁定的 Cargo 目标图核对 macOS ARM64、Linux x64 与 Windows x64 的 Bevy feature。Linux 单独启用 X11。 |
-| Linux x64 与 Windows x64 | `historia-core` 分别通过 `x86_64-unknown-linux-gnu` 与 `x86_64-pc-windows-msvc` 的交叉 `cargo check`。桌面与 Luau C++ 的编译仍待托管运行。 |
+| Linux x64 与 Windows x64 | Ubuntu [主分支 CI](https://github.com/Aoidos-Games/aoidos-historia/actions/runs/47126604188)的全量质量检查通过，Windows [每日检查](https://github.com/Aoidos-Games/aoidos-historia/actions/runs/47133187872)的锁定工作区测试通过。两者编译了桌面与 Luau C++。窗口冒烟见上方 macOS 记录及[后续验证](007-open-issues.md)。 |
 
 ## 结果与剩余项
 

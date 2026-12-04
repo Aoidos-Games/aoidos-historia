@@ -17,6 +17,17 @@ const TOOLCHAIN_INSTALL_TIME: Duration = Duration::from_secs(900);
 const LINE_BASELINE: f64 = 85.0;
 const TEST_SOURCES: &str = r"(^|[/\\])(tests[/\\]|tests?\.rs$)";
 
+pub(crate) fn dependency_audit(project: &Project) -> Result {
+    let tool = Tool::CargoDeny.install(project)?;
+    command::run(project.command(tool).args([
+        "--locked",
+        "--config",
+        "deny.toml",
+        "check",
+        "--hide-inclusion-graph",
+    ]))
+}
+
 pub(crate) fn miri(project: &Project) -> Result {
     ensure_components(project, NIGHTLY, &["miri", "rust-src"])?;
     let sysroot = project.cache().join("miri-sysroot").join(NIGHTLY);

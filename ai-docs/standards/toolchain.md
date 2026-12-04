@@ -22,9 +22,12 @@
 | `cargo sanitize` | 使用固定 nightly 的 AddressSanitizer 运行 `historia-core`、`historia-luau` 和 `xtask` 的测试，包含实际 Luau 回调。Nightly 在 Linux x64 执行。 |
 | `cargo coverage` | 使用锁定的 `cargo-llvm-cov` 生成 Rust 覆盖率基线，报告写入 `target/rust-coverage/`。 |
 | `cargo luau-coverage` | 执行工具链正向夹具和嵌入 VM 的内置剧本用例。报告写入 `target/luau-coverage/`，有效可执行行覆盖率低于 85% 时失败。 |
+| `cargo dependency-audit` | 按需安装锁定的 cargo-deny，对 `Cargo.lock` 执行 RustSec 公告、许可证、依赖约束和来源检查。 |
 | `cargo hooks install` | 编译并启用[本地 Git hooks](commits.md#本地-git-hooks)。 |
 
 Luau 检查读取 `scenarios/` 与 `tests/luau/fixtures/` 的 `.luau` 脚本。负向夹具放在 `tests/luau/fixtures/negative/`，由 `cargo quality` 中的检查与测试核对预期结果。Luau LSP 加载 `crates/historia-luau/types/historia.d.luau` 并开启 `LuauSolverV2`，使声明支持只读字段。
+
+从仓库根目录打开 VS Code 时，[工作区设置](../../.vscode/settings.json)加载同一份 Luau 声明。仓库使用 standard 平台，关闭 Rojo 源映射和 Roblox Studio 插件。其他编辑器需要为 Luau LSP 配置该声明文件和新求解器。[Luau LSP 编辑器设置](https://github.com/JohnnyMorganz/luau-lsp/tree/1.70.1/editors/code)
 
 以下入口随对应产物接入。
 
@@ -32,6 +35,6 @@ Luau 检查读取 `scenarios/` 与 `tests/luau/fixtures/` 的 `.luau` 脚本。�
 | --- | --- |
 | `cargo test-plan [--base <ref>]` | 打印按改动文件和反向依赖计算的检查计划。CI 消费同种机器可读结果。 |
 | `cargo test-scope [--base <ref>]`、`cargo verify-changed [--base <ref>]` | 分别执行受影响测试及相应质量检查。完整验证仍从 `cargo quality` 进入。 |
-| `cargo audit`、`cargo performance`、`cargo historia-package` | 单独进入依赖审计、基准或桌面打包。按[持续集成](ci.md)成熟度接入。 |
+| `cargo performance`、`cargo historia-package` | 单独进入基准或桌面打包。按[持续集成](ci.md)成熟度接入。 |
 
 增量计划默认以 `origin/main` 为基线，考虑提交差异、暂存、工作树与未跟踪文件。改 crate 时沿 Cargo 反向依赖扩展，改 Luau、词表和剧本时覆盖相应工具与集成用例，改根工具链与配置或无法判定范围时回退全量。只有明确识别的纯文档变更可以返回空测试计划。保留 `cargo fmt`、`cargo clippy`、`cargo miri` 等原生入口的含义；新增别名时检查是否覆盖外部 Cargo 子命令。

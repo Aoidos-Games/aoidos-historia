@@ -9,8 +9,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   classify:
@@ -19,6 +19,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       run_quality: ${{ steps.changes.outputs.run_quality }}
+      run_audit: ${{ steps.changes.outputs.run_audit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,7 +34,7 @@ jobs:
           MERGE_SHA: ${{ github.sha }}
         run: |
           # 默认全量；只有取得非空且完整的文档路径清单才允许跳过质量检查。
-          echo 'run_quality=true' >> "$GITHUB_OUTPUT"
+          printf 'run_quality=true\nrun_audit=true\n' >> "$GITHUB_OUTPUT"
           if [[ ! "$PR_BASE_SHA" =~ ^[0-9a-f]{40}$ || ! "$MERGE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
             exit 0
           fi
@@ -56,6 +57,12 @@ jobs:
           if git diff --quiet --no-ext-diff --no-renames "$PR_BASE_SHA" "$MERGE_SHA" -- . ':(top,exclude,glob)ai-docs/**/*.md'; then
             echo 'run_quality=false' >> "$GITHUB_OUTPUT"
           fi
+          if git diff --quiet --no-ext-diff --no-renames "$PR_BASE_SHA" "$MERGE_SHA" -- \
+            ':(top,glob)**/Cargo.toml' Cargo.lock deny.toml rust-toolchain.toml .cargo/config.toml \
+            .github/workflows/ci.yml .github/workflows/dependency-audit.yml \
+            ':(top,glob)crates/xtask/src/**'; then
+            echo 'run_audit=false' >> "$GITHUB_OUTPUT"
+          fi
 
   quality:
     needs: classify
@@ -67,10 +74,17 @@ jobs:
     with:
       runner: ubuntu-24.04
 
+  dependency-audit:
+    needs: classify
+    if: >-
+      !cancelled() && github.event_name == 'pull_request' &&
+      needs.classify.result == 'success' && needs.classify.outputs.run_audit != 'false'
+    uses: ./.github/workflows/dependency-audit.yml
+
   merge-gate:
     name: Merge gate
     if: always()
-    needs: [classify, quality]
+    needs: [classify, quality, dependency-audit]
     runs-on: ubuntu-24.04
     steps:
       - name: Require quality or a confirmed documentation-only skip
@@ -80,7 +94,19 @@ jobs:
           CLASSIFY_RESULT: ${{ needs.classify.result }}
           RUN_QUALITY: ${{ needs.classify.outputs.run_quality }}
           QUALITY_RESULT: ${{ needs.quality.result }}
+          RUN_AUDIT: ${{ needs.classify.outputs.run_audit }}
+          AUDIT_RESULT: ${{ needs.dependency-audit.result }}
         run: |
+          if [[ "$EVENT_NAME" == pull_request && "$RUN_AUDIT" != false ]]; then
+            EXPECTED_AUDIT=success
+          else
+            EXPECTED_AUDIT=skipped
+          fi
+          if [[ "$AUDIT_RESULT" != "$EXPECTED_AUDIT" ]]; then
+            echo "Merge gate rejected: run_audit=$RUN_AUDIT audit=$AUDIT_RESULT expected=$EXPECTED_AUDIT" >&2
+            exit 1
+          fi
+
           if [[ "$QUALITY_RESULT" == success ]]; then
             if [[ "$EVENT_NAME" == pull_request && "$CLASSIFY_RESULT" == success ]] || \
                [[ "$EVENT_NAME" == push && "$CLASSIFY_RESULT" == skipped ]]; then

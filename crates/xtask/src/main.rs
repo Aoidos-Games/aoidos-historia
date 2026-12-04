@@ -18,7 +18,7 @@ use paths::Project;
 
 pub(crate) type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-const USAGE: &str = "cargo bootstrap | cargo format [--check] | cargo lint --check | cargo scenario check <路径> | cargo quality | cargo ub-check | cargo sanitize | cargo coverage | cargo luau-coverage | cargo hooks install";
+const USAGE: &str = "cargo bootstrap | cargo format [--check] | cargo lint --check | cargo scenario check <路径> | cargo quality | cargo ub-check | cargo sanitize | cargo coverage | cargo luau-coverage | cargo dependency-audit | cargo hooks install";
 
 fn main() -> ExitCode {
     let arguments = env::args_os().skip(1).collect::<Vec<_>>();
@@ -62,6 +62,7 @@ fn dispatch(arguments: &[OsString]) -> Result {
         [Some("sanitize")] => diagnostics::sanitize,
         [Some("coverage")] => diagnostics::coverage,
         [Some("luau-coverage")] => luau_coverage::run,
+        [Some("dependency-audit")] => diagnostics::dependency_audit,
         [Some("hooks"), Some("install")] => hooks::install,
         _ => {
             return Err(

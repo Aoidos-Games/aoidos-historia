@@ -26,6 +26,7 @@ pub(crate) enum Tool {
     LuauLsp,
     Luau,
     LlvmCov,
+    CargoDeny,
 }
 
 impl Tool {
@@ -35,6 +36,7 @@ impl Tool {
             Self::LuauLsp => "luau-lsp",
             Self::Luau => "luau",
             Self::LlvmCov => "cargo-llvm-cov",
+            Self::CargoDeny => "cargo-deny",
         }
     }
 
@@ -44,6 +46,7 @@ impl Tool {
             Self::LuauLsp => lock::LUAU_LSP,
             Self::Luau => lock::LUAU,
             Self::LlvmCov => lock::LLVM_COV,
+            Self::CargoDeny => lock::CARGO_DENY,
         }
     }
 
@@ -51,7 +54,7 @@ impl Tool {
         let asset = match self {
             Self::Luau => lock::luau(),
             Self::LuauLsp => lock::luau_lsp(),
-            Self::StyLua | Self::LlvmCov => return Ok(None),
+            Self::StyLua | Self::LlvmCov | Self::CargoDeny => return Ok(None),
         };
         asset.map(Some).ok_or_else(|| {
             format!(
@@ -88,6 +91,7 @@ impl Tool {
             let recovery = match self {
                 Self::LlvmCov => "cargo coverage",
                 Self::Luau => "cargo luau-coverage",
+                Self::CargoDeny => "cargo dependency-audit",
                 _ => "cargo bootstrap",
             };
             format!(

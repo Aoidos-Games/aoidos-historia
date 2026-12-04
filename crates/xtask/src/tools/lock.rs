@@ -4,6 +4,7 @@ pub(super) const STYLUA: &str = "2.6.0";
 pub(super) const LUAU_LSP: &str = "1.70.1";
 pub(super) const LUAU: &str = "0.740";
 pub(super) const LLVM_COV: &str = "0.9.1";
+pub(super) const CARGO_DENY: &str = "0.22.3";
 pub(crate) const NIGHTLY: &str = "nightly-2026-11-19";
 
 pub(super) struct Asset {
