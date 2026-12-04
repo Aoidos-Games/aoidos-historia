@@ -1,6 +1,6 @@
 # 009 — 分域 CI 拆分与共享路径选择器
 
-- 状态：已完成本地与 PR 托管 CI 验证（合入 PR #13，待观察首次主干推送与 Nightly）
+- 状态：implemented
 - 依赖：006、007
 
 ## 目标与范围
@@ -22,7 +22,7 @@
 - [x] `actionlint` 与 `shellcheck` 检查所有重构后的工作流与复合 Action 无报错。
 - [x] `test_scope` 单测与工作流路由测试覆盖纯文档跳过、`ai-docs/` 非 Markdown 回退、四 crate 隔离与反向依赖闭包、剧本/夹具/工具链/锁文件/钩子/资产路由、`--ci` 空差异回退、删除文件过滤、脚本协议一致性、Bash 边界夹具以及真实临时 Git 仓库（含 Unicode 与空格未跟踪路径）的本地差异收集。
 - [x] 本地运行 `cargo quality`、`cargo ub-check`、`cargo sanitize`、`cargo luau-coverage`、`cargo dependency-audit`、`cargo test-plan`、`cargo verify-changed` 及分拆增量命令全部通过。
-- [x] 完成 `brooks-review` 独立只读终审（100/100，0 阻断 / 0 告警 / 0 建议），并通过 [PR #13](https://github.com/Aoidos-Games/aoidos-historia/pull/13) 托管 `CI` 实测（[Run 47251490106](https://github.com/Aoidos-Games/aoidos-historia/actions/runs/47251490106)）。
+- [x] 完成 `brooks-review` 独立只读终审（100/100，0 阻断 / 0 告警 / 0 建议），并通过 [PR #13](https://github.com/Aoidos-Games/aoidos-historia/pull/13) 托管 `CI`（[Run 47251490106](https://github.com/Aoidos-Games/aoidos-historia/actions/runs/47251490106)）及合入 `main` 后的首次主干推送 `CI` 实测（[Run 47252849018](https://github.com/Aoidos-Games/aoidos-historia/actions/runs/47252849018)）。
 
 | 环境或命令 | 预期 | 实际结果 |
 | --- | --- | --- |
@@ -36,7 +36,8 @@
 | YAML 解析 + `bash -n` + `shellcheck -s bash -` | 全部复合 Action 与工作流 `run` 脚本无语法或静态告警 | 通过（9 个 `.github/` YAML 文件共 44 段 bash 脚本全通过） |
 | 独立评审（`brooks-review`） | 核对改动边界、注释规范与模块依赖卫生 | 通过（100/100，0 Critical / 0 Warning / 0 Suggestion） |
 | GitHub Actions `CI`（`pull_request`，`ubuntu-24.04`，[Run 47251490106](https://github.com/Aoidos-Games/aoidos-historia/actions/runs/47251490106)） | `changes` 并发调度各分域检查、`dependency-audit`、`miri` 与 `sanitize-asan` 全部通过并自动跳过冗余全量回退 | 通过（`changes` 55s、`format` 1m50s、`lint-clippy` 2m34s、`lint-luau` 1m38s、`dependency-audit` 2m31s、`check` 4m47s、`miri` 2m23s、`sanitize-asan` 1m40s，`runner-tests` 与 `main-full-tests` 0s 自动跳过） |
+| GitHub Actions `CI`（`push` `main@32e57dd`，`ubuntu-24.04`，[Run 47252849018](https://github.com/Aoidos-Games/aoidos-historia/actions/runs/47252849018)） | 主干推送并发完成各分域检查、全工作区依赖测试、`dependency-audit`、`miri` 与 `sanitize-asan` | 通过（`changes`、`format`、`lint-clippy`、`lint-luau`、`dependency-audit`、`check`、`miri`、`sanitize-asan` 全通过；`runner-tests` 与 `main-full-tests` 跳过） |
 
 ## 结果与剩余项
 
-分域 CI、增量选择器与多维质量基线已合入主分支；`main` 推送后的主干工作流与下一次例行 `Nightly` 调度将在托管环境自动运行验证。
+分域 CI、增量选择器与多维质量基线已合入主分支并通过首次 `main` 推送 `CI`；重构后的 `nightly.yml` 与承接自[任务 006](006-ci-checks-and-nightly.md)的 `cold-start.yml`（每周冷启动）将在下一次定时或手动触发时完成托管运行观察。

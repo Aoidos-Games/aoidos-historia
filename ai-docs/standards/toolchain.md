@@ -28,7 +28,7 @@
 | `cargo dependency-audit` | 按需安装锁定的 cargo-deny，对 `Cargo.lock` 执行 RustSec 公告、许可证、依赖约束和来源检查。 |
 | `cargo hooks install` | 编译并启用[本地 Git hooks](commits.md#本地-git-hooks)。 |
 
-Luau 检查读取 `scenarios/` 与 `tests/luau/fixtures/` 的 `.luau` 脚本。负向夹具放在 `tests/luau/fixtures/negative/`，由 `cargo quality` 中的检查与测试核对预期结果。Luau LSP 加载 `crates/historia-luau/types/historia.d.luau` 并开启 `LuauSolverV2`，使声明支持只读字段。
+Luau 检查（StyLua 与 Luau LSP）同时读取 `scenarios/`、`tests/luau/fixtures/` 与 `crates/historia-luau/src/workshop/` 下的 `.luau` 脚本（排除 `.d.luau` 声明与负向夹具）。负向夹具放在 `tests/luau/fixtures/negative/`，由 `cargo quality` 中的检查与测试核对预期结果。Luau LSP 加载 `crates/historia-luau/types/historia.d.luau` 并开启 `LuauSolverV2`，使声明支持只读字段。
 
 从仓库根目录打开 VS Code 时，[工作区设置](../../.vscode/settings.json)加载同一份 Luau 声明。仓库使用 standard 平台，关闭 Rojo 源映射和 Roblox Studio 插件。其他编辑器需要为 Luau LSP 配置该声明文件和新求解器。[Luau LSP 编辑器设置](https://github.com/JohnnyMorganz/luau-lsp/tree/1.70.1/editors/code)
 

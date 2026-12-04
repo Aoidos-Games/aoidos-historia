@@ -1,6 +1,6 @@
 # 005 — 模组工坊与内置素材
 
-- 状态：macOS、Linux 和 Windows 的编译与自动化测试已通过，工坊窗口交互已验证 macOS
+- 状态：implemented
 - 依赖：[002 — game-TBD 选择性移植与优化](002-game-tbd-migration.md)
 
 ## 目标与范围

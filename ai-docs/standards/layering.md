@@ -8,7 +8,7 @@
 | --- | --- | --- | --- |
 | L1 模拟领域 | `historia-core` | 无 | 首版用标准库。输入、模拟、领域状态机和命令协议均可无窗口运行。 |
 | L2 剧本适配 | `historia-luau` | `historia-core` | TOML、包内容校验、Luau VM、规则解码。引擎、渲染、桌面和 SQLite 留在上层。 |
-| L3 桌面组合 | `historia-bevy` | `historia-core`、`historia-luau` | Bevy UI 与输入、宿主装配、用户设置及 SQLite 存档适配器。 |
+| L3 桌面组合 | `historia-bevy` | `historia-core`、`historia-luau` | Bevy UI 与输入、宿主装配、模组工坊，以及规划中的用户设置与 SQLite 存档适配器。 |
 | L4 工程工具 | `xtask` | `historia-luau`，限复用包检查与脚本 API 工具 | 允许进程与工具供给、Cargo 元数据和质量验证。运行时 crate 无指向工具层的边。 |
 
 ```mermaid
@@ -21,7 +21,7 @@ flowchart TD
 
 ## 模块内边界
 
-- `historia-bevy::ui` 只通过宿主接口提交动作、观察视图和诊断。`session_host` 持有会话，装配 `historia-luau` 和 `storage`，并驱动界面投影。`storage` 使用领域快照 DTO 和 SQLite，接口保持无 Bevy、无 Luau。
+- `historia-bevy::ui` 只通过宿主接口提交动作、观察视图和诊断。`session_host` 持有会话、装配 `historia-luau` 并驱动界面投影；规划中的 `storage` 模块接入后由宿主调用，使用领域快照 DTO 和 SQLite 且接口保持无 Bevy、无 Luau。
 - `historia-luau` 的包加载先做 I/O 和结构校验，脚本宿主接收已经校验的代码和领域数据。Luau 值、VM 句柄和文件布局细节留在适配层。
 - 低层需要高层提供的能力时，由低层定义最小接口，高层实现并由组合根注入。例如 `historia-core` 定义规则接口，L2 实现，L3 装配。核心可以通过标准库测试桩独立验证。UI、数据库和脚本类型从边界各自转换，公共接口用领域 ID、稳定数据和结构化结果。
 - 集成测试注册在负责该契约的 crate。测试桩、真实 VM 与 SQLite 适配器无需反向引入运行时层。需要跨层装配的行为覆盖放到拥有对应依赖的入口。
