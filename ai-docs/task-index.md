@@ -32,3 +32,7 @@
 | 008 | [语言分支与繁体中文](task/008-locale-routing.md) | `done` | 002、007 | 共享地区路由、繁体桌面文案和内置剧本词表（合入 PR #11） |
 | 009 | [分域 CI 拆分与共享路径选择器](task/009-ci-split-and-selectors.md) | `implemented` | 006、007 | `xtask test-plan` / `test-scope` / `verify-changed`，分域并行的 CI/Nightly/冷启动工作流（PR #13 与 main CI 已过，待观察 Nightly 与冷启动） |
 | 010 | [全仓文档契约同步与规范收口](task/010-docs-contract-sync.md) | `done` | 002、006、009 | 统一架构规划与实现口径、测试覆盖率口径、评审规约、Caret 任务状态词汇与权威文档去编号 |
+| 011 | [事件触发与事件链](task/011-event-triggers-and-chains.md) | `planned` | 003、004 | 可介入或旁观的定时事件、条件触发、加权随机抽取及可确定复验的剧本范例 |
+| 012 | [工坊调试控制台与文件监听](task/012-workshop-debug-console.md) | `planned` | 005 | 工坊内查看试玩事件、命令、回滚和包校验结果，手写包保存后自动校验 |
+| 013 | [无窗口剧本试跑](task/013-headless-scenario-runs.md) | `planned` | 011 | 用固定种子和选择序列跑出可复现的事件顺序与结局，支持作者本机和 CI 验证 |
+| 014 | [桌面打包与受控发布](task/014-desktop-release-delivery.md) | `ready` | 006 | 三平台便携包、下载产物验收、审核后发布及失败重试 |
