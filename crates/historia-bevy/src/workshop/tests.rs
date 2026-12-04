@@ -19,11 +19,11 @@ fn update_until(app: &mut App, ready: impl Fn(&World) -> bool) -> Result<(), Box
     }
     let diagnostic = app
         .world()
-        .get_resource::<EditorRequest>()
-        .and_then(|request| request.diagnostic.clone());
+        .get_resource::<WorkshopFeedback>()
+        .and_then(|feedback| feedback.diagnostic().map(str::to_owned));
     let state = app.world().get_resource::<Editor>().map(|editor| {
         (
-            editor.open_failed,
+            editor.open_state,
             editor.busy(),
             editor.published_path.clone(),
         )
@@ -32,24 +32,34 @@ fn update_until(app: &mut App, ready: impl Fn(&World) -> bool) -> Result<(), Box
 }
 
 fn open_editor(app: &mut App) -> Result<(), Box<dyn Error>> {
-    update_until(app, |world| !world.resource::<Editor>().open_failed)
+    update_until(app, |world| world.resource::<Editor>().is_ready())
 }
 
-fn working_editor(request: EditorRequest) -> App {
+fn speed_up_source_watch(app: &mut App) {
+    if let Some(source) = app.world_mut().resource_mut::<Editor>().source.as_mut() {
+        source.set_poll_interval(Duration::ZERO);
+    }
+}
+
+fn working_editor(open_request: WorkshopOpenRequest) -> App {
     let mut app = App::new();
-    app.insert_resource(request)
+    app.insert_resource(open_request)
+        .init_resource::<WorkshopCommand>()
+        .init_resource::<PreviewStatus>()
+        .init_resource::<WorkshopFeedback>()
         .init_resource::<EditorInput>()
         .insert_resource(NextState::<Page>::Unchanged)
         .add_systems(
             Update,
             (
-                enter.run_if(|request: Res<EditorRequest>, editor: Option<Res<Editor>>| {
-                    request.fresh || editor.is_none()
-                }),
+                enter.run_if(
+                    |request: Res<WorkshopOpenRequest>, editor: Option<Res<Editor>>| {
+                        request.fresh || editor.is_none()
+                    },
+                ),
                 apply_action,
                 poll_source,
-                poll_publish,
-                poll_preview,
+                poll_job,
             )
                 .chain(),
         );
@@ -77,7 +87,7 @@ fn preview_resume_keeps_draft_and_trace_but_fresh_menu_entry_reloads_package()
         env!("CARGO_MANIFEST_DIR"),
         "/../../scenarios/tea-at-the-ferry"
     ));
-    let mut app = working_editor(EditorRequest {
+    let mut app = working_editor(WorkshopOpenRequest {
         open: Some(source.clone()),
         fresh: true,
         ..default()
@@ -88,32 +98,34 @@ fn preview_resume_keeps_draft_and_trace_but_fresh_menu_entry_reloads_package()
         Some(&source)
     );
     app.world_mut().resource_mut::<Editor>().draft.title = "未保存的标题".to_owned();
-    {
-        let mut request = app.world_mut().resource_mut::<EditorRequest>();
-        request.trace_lines.push("试玩记录".to_owned());
-        request.console_open = true;
-    }
+    app.world_mut()
+        .resource_mut::<PreviewStatus>()
+        .trace_lines
+        .push("试玩记录".to_owned());
+    app.world_mut()
+        .resource_mut::<WorkshopFeedback>()
+        .set_console_open(true);
 
     app.world_mut().run_system_cached(enter)?;
     assert_eq!(app.world().resource::<Editor>().draft.title, "未保存的标题");
     assert_eq!(
-        app.world().resource::<EditorRequest>().trace_lines,
+        app.world().resource::<PreviewStatus>().trace_lines,
         ["试玩记录"]
     );
-    assert!(app.world().resource::<EditorRequest>().console_open);
+    assert!(app.world().resource::<WorkshopFeedback>().console_open());
 
-    app.world_mut().resource_mut::<EditorRequest>().fresh = true;
+    app.world_mut().resource_mut::<WorkshopOpenRequest>().fresh = true;
     open_editor(&mut app)?;
     assert_eq!(app.world().resource::<Editor>().draft.title, "渡口茶棚");
     assert!(
         app.world()
-            .resource::<EditorRequest>()
+            .resource::<PreviewStatus>()
             .trace_lines
             .is_empty()
     );
-    assert!(!app.world().resource::<EditorRequest>().console_open);
+    assert!(!app.world().resource::<WorkshopFeedback>().console_open());
 
-    let mut request = app.world_mut().resource_mut::<EditorRequest>();
+    let mut request = app.world_mut().resource_mut::<WorkshopOpenRequest>();
     request.open = Some(source);
     request.copy = true;
     request.fresh = true;
@@ -189,32 +201,38 @@ fn save_updates_published_path_without_routing_to_preview() {
     assert!(sender.send(WorkResult::Complete(Ok(path.clone()))).is_ok());
     let mut app = App::new();
     app.insert_resource(Editor {
-        pending_publish: Some(PublishPreparation::Writing {
+        pending_job: Some(EditorJob::Publish(PendingWork::Running {
             revision: 0,
             receiver: Mutex::new(receiver),
-        }),
+        })),
         ..default()
     })
-    .init_resource::<EditorRequest>()
-    .add_systems(Update, poll_publish);
+    .init_resource::<WorkshopCommand>()
+    .init_resource::<WorkshopFeedback>()
+    .add_systems(Update, poll_job);
 
     app.update();
 
     let editor = app.world().resource::<Editor>();
     assert_eq!(editor.published_revision, Some(0));
     assert_eq!(editor.published_path.as_ref(), Some(&path));
-    assert!(editor.pending_publish.is_none());
-    let request = app.world().resource::<EditorRequest>();
-    assert!(request.rescan);
-    assert!(request.prepared_preview.is_none());
-    assert!(request.diagnostic.is_none());
+    assert!(editor.pending_job.is_none());
+    let command = app.world().resource::<WorkshopCommand>();
+    assert!(command.rescan);
+    assert!(command.prepared_preview.is_none());
+    assert!(
+        app.world()
+            .resource::<WorkshopFeedback>()
+            .diagnostic()
+            .is_none()
+    );
 }
 
 #[test]
 fn stale_and_failed_publish_results_keep_the_draft_unpublished() {
-    for (revision, result) in [
-        (1, Ok(PathBuf::from("stale"))),
-        (0, Err("disk full".to_owned())),
+    for (revision, result, expect_console_open) in [
+        (1, Ok(PathBuf::from("stale")), false),
+        (0, Err("disk full".to_owned()), true),
     ] {
         let original = Draft::default();
         let (sender, receiver) = mpsc::channel();
@@ -223,33 +241,36 @@ fn stale_and_failed_publish_results_keep_the_draft_unpublished() {
         app.insert_resource(Editor {
             draft: original.clone(),
             draft_revision: 0,
-            pending_publish: Some(PublishPreparation::Writing {
+            pending_job: Some(EditorJob::Publish(PendingWork::Running {
                 revision,
                 receiver: Mutex::new(receiver),
-            }),
+            })),
             ..default()
         })
-        .init_resource::<EditorRequest>()
-        .add_systems(Update, poll_publish);
+        .init_resource::<WorkshopCommand>()
+        .init_resource::<WorkshopFeedback>()
+        .add_systems(Update, poll_job);
 
         app.update();
 
         let editor = app.world().resource::<Editor>();
         assert!(editor.published_revision.is_none());
         assert!(editor.published_path.is_none());
-        assert!(editor.pending_publish.is_none());
+        assert!(editor.pending_job.is_none());
         assert_eq!(editor.draft.title, original.title);
-        let request = app.world().resource::<EditorRequest>();
-        assert!(request.prepared_preview.is_none());
-        assert!(!request.rescan);
-        assert!(request.diagnostic.is_some());
+        let command = app.world().resource::<WorkshopCommand>();
+        assert!(command.prepared_preview.is_none());
+        assert!(!command.rescan);
+        let feedback = app.world().resource::<WorkshopFeedback>();
+        assert!(feedback.diagnostic().is_some());
+        assert_eq!(feedback.console_open(), expect_console_open);
     }
 }
 
 #[test]
 fn duplicate_save_reuses_the_published_path_without_starting_a_job() {
     let path = PathBuf::from("already-published");
-    let mut app = working_editor(EditorRequest {
+    let mut app = working_editor(WorkshopOpenRequest {
         catalog: Some(PathBuf::from("mods")),
         ..default()
     });
@@ -262,11 +283,20 @@ fn duplicate_save_reuses_the_published_path_without_starting_a_job() {
     app.update();
 
     let editor = app.world().resource::<Editor>();
-    assert!(editor.pending_publish.is_none());
+    assert!(editor.pending_job.is_none());
     assert_eq!(editor.published_path, Some(path));
-    let request = app.world().resource::<EditorRequest>();
-    assert!(request.prepared_preview.is_none());
-    assert!(request.diagnostic.is_some());
+    assert!(
+        app.world()
+            .resource::<WorkshopCommand>()
+            .prepared_preview
+            .is_none()
+    );
+    assert!(
+        app.world()
+            .resource::<WorkshopFeedback>()
+            .diagnostic()
+            .is_some()
+    );
 }
 
 #[test]
@@ -276,7 +306,7 @@ fn save_uses_latest_source_and_refuses_to_publish_invalid_source() -> Result<(),
     let entry = path.join("main.luau");
     let script = fs::read_to_string(&entry)?;
     fs::write(&entry, format!("{script}\n-- 第一版手写规则\n"))?;
-    let mut app = working_editor(EditorRequest {
+    let mut app = working_editor(WorkshopOpenRequest {
         open: Some(path.clone()),
         catalog: Some(scratch.0.clone()),
         fresh: true,
@@ -297,7 +327,7 @@ fn save_uses_latest_source_and_refuses_to_publish_invalid_source() -> Result<(),
         apply_layout(&mut editor, Scene::village());
     }
     app.world_mut().resource_mut::<EditorInput>().0 = Some(Action::Save);
-    update_until(&mut app, |world| world.resource::<EditorRequest>().rescan)?;
+    update_until(&mut app, |world| world.resource::<WorkshopCommand>().rescan)?;
     let published = scratch.0.join("my-story-0.2.0");
     let scenario = historia_luau::load(&published)?;
     assert_eq!(scenario.source, updated);
@@ -317,17 +347,17 @@ fn save_uses_latest_source_and_refuses_to_publish_invalid_source() -> Result<(),
         editor.draft.version = "0.3.0".to_owned();
         touch_draft(&mut editor);
     }
-    app.world_mut().resource_mut::<EditorRequest>().rescan = false;
+    app.world_mut().resource_mut::<WorkshopCommand>().rescan = false;
     app.world_mut().resource_mut::<EditorInput>().0 = Some(Action::Save);
     update_until(&mut app, |world| {
-        world.resource::<Editor>().pending_publish.is_none()
-            && world.resource::<EditorRequest>().diagnostic.is_some()
+        !world.resource::<Editor>().busy()
+            && world.resource::<WorkshopFeedback>().diagnostic().is_some()
     })?;
     let editor = app.world().resource::<Editor>();
     assert!(editor.source.as_ref().is_some_and(|source| {
         matches!(&source.status, SourceStatus::Invalid(error) if error.contains("main.luau"))
     }));
-    assert!(!app.world().resource::<EditorRequest>().rescan);
+    assert!(!app.world().resource::<WorkshopCommand>().rescan);
     assert!(!scratch.0.join("my-story-0.3.0").exists());
     assert_eq!(request_preview(&mut app)?.source, updated);
     Ok(())
@@ -336,10 +366,13 @@ fn save_uses_latest_source_and_refuses_to_publish_invalid_source() -> Result<(),
 fn request_preview(app: &mut App) -> Result<Arc<Scenario>, Box<dyn Error>> {
     app.world_mut().resource_mut::<EditorInput>().0 = Some(Action::Preview);
     update_until(app, |world| {
-        world.resource::<EditorRequest>().prepared_preview.is_some()
+        world
+            .resource::<WorkshopCommand>()
+            .prepared_preview
+            .is_some()
     })?;
     app.world_mut()
-        .resource_mut::<EditorRequest>()
+        .resource_mut::<WorkshopCommand>()
         .prepared_preview
         .take()
         .ok_or_else(|| "找不到准备完成的试玩".into())
@@ -349,19 +382,24 @@ fn request_preview(app: &mut App) -> Result<Arc<Scenario>, Box<dyn Error>> {
 fn preview_prepares_unsaved_draft_without_creating_a_mod() -> Result<(), Box<dyn Error>> {
     let scratch = new_scratch()?;
     let catalog = scratch.0.join("mods");
-    let mut app = working_editor(EditorRequest {
+    let mut app = working_editor(WorkshopOpenRequest {
         catalog: Some(catalog.clone()),
-        trace_lines: vec!["上一次试玩".to_owned()],
         ..default()
     });
+    app.world_mut()
+        .resource_mut::<PreviewStatus>()
+        .trace_lines
+        .push("上一次试玩".to_owned());
     app.insert_resource(Editor::default());
     app.world_mut().resource_mut::<Editor>().draft.title = "新草稿".to_owned();
     let preview = request_preview(&mut app)?;
     assert_eq!(preview.text("zh-Hans", "scene.title"), Some("新草稿"));
     assert!(!catalog.exists());
-    let request = app.world().resource::<EditorRequest>();
-    assert!(!request.rescan);
-    assert_eq!(request.trace_lines, ["上一次试玩"]);
+    assert!(!app.world().resource::<WorkshopCommand>().rescan);
+    assert_eq!(
+        app.world().resource::<PreviewStatus>().trace_lines,
+        ["上一次试玩"]
+    );
     assert!(app.world().resource::<Editor>().published_path.is_none());
     Ok(())
 }
@@ -377,12 +415,13 @@ fn watched_source_changes_only_future_previews_and_preserves_draft_edits()
     let original_script = fs::read_to_string(&entry)?;
     let first = format!("{original_script}\n-- 初始来源\n");
     fs::write(&entry, &first)?;
-    let mut app = working_editor(EditorRequest {
+    let mut app = working_editor(WorkshopOpenRequest {
         open: Some(source.clone()),
         fresh: true,
         ..default()
     });
     open_editor(&mut app)?;
+    speed_up_source_watch(&mut app);
     let preview_before_changes = request_preview(&mut app)?;
     assert_eq!(preview_before_changes.source, first);
 
@@ -430,7 +469,14 @@ fn watched_source_changes_only_future_previews_and_preserves_draft_edits()
             .is_some_and(|source| matches!(source.status, SourceStatus::Valid))
     })?;
     assert_eq!(request_preview(&mut app)?.source, repaired);
-    assert_eq!(fs::read_dir(&scratch.0)?.count(), 2);
+    let entries: Vec<_> = fs::read_dir(&scratch.0)?
+        .map(|entry| entry.map(|item| item.file_name()))
+        .collect::<Result<_, _>>()?;
+    assert_eq!(
+        entries.len(),
+        2,
+        "试玩不应向临时目录写入额外模组包，当前目录条目为 {entries:?}"
+    );
     Ok(())
 }
 
@@ -440,14 +486,14 @@ fn switching_packages_replaces_an_in_progress_source_check() -> Result<(), Box<d
 
     let scratch = new_scratch()?;
     let incoming = Draft::default().publish(&scratch.0)?;
-    let mut app = working_editor(EditorRequest {
+    let mut app = working_editor(WorkshopOpenRequest {
         open: Some(scratch.0.join("removed-package")),
         fresh: true,
         ..default()
     });
     app.update();
     {
-        let mut request = app.world_mut().resource_mut::<EditorRequest>();
+        let mut request = app.world_mut().resource_mut::<WorkshopOpenRequest>();
         request.open = Some(incoming.clone());
         request.fresh = true;
     }
@@ -468,12 +514,13 @@ fn source_watcher_keeps_validating_during_workshop_preview() -> Result<(), Box<d
     let entry = path.join("main.luau");
     let script = fs::read_to_string(&entry)?;
     fs::write(&entry, format!("{script}\n-- 手写来源\n"))?;
-    let mut editor_app = working_editor(EditorRequest {
+    let mut editor_app = working_editor(WorkshopOpenRequest {
         open: Some(path),
         fresh: true,
         ..default()
     });
     open_editor(&mut editor_app)?;
+    speed_up_source_watch(&mut editor_app);
     let editor = editor_app
         .world_mut()
         .remove_resource::<Editor>()
@@ -483,11 +530,11 @@ fn source_watcher_keeps_validating_during_workshop_preview() -> Result<(), Box<d
         .add_plugins(bevy::state::app::StatesPlugin)
         .insert_state(Page::InSession)
         .insert_resource(editor)
-        .insert_resource(EditorRequest {
-            preview_active: true,
-            ..default()
-        })
         .add_plugins(WorkshopPlugin);
+    preview_app
+        .world_mut()
+        .resource_mut::<PreviewStatus>()
+        .active = true;
     fs::remove_file(entry)?;
     update_until(&mut preview_app, |world| {
         world
@@ -508,12 +555,12 @@ fn manual_validation_keeps_the_title_input_and_draft_changes() -> Result<(), Box
     let mut app = App::new();
     app.add_plugins(bevy::state::app::StatesPlugin)
         .insert_state(Page::Workshop)
-        .insert_resource(EditorRequest {
-            open: Some(source),
-            fresh: true,
-            ..default()
-        })
         .add_plugins(WorkshopPlugin);
+    *app.world_mut().resource_mut::<WorkshopOpenRequest>() = WorkshopOpenRequest {
+        open: Some(source),
+        fresh: true,
+        ..default()
+    };
     open_editor(&mut app)?;
     app.world_mut().resource_mut::<EditorInput>().0 = Some(Action::ToggleConsole);
     app.update();
@@ -547,22 +594,114 @@ fn preview_result_with_changed_draft_revision_does_not_clear_existing_trace()
     let preview = Draft::default().prepare_preview()?;
     let (sender, receiver) = mpsc::channel();
     assert!(sender.send(WorkResult::Complete(Ok(preview))).is_ok());
-    let mut app = working_editor(EditorRequest {
-        trace_lines: vec!["已经完成的试玩".to_owned()],
-        ..default()
-    });
+    let mut app = working_editor(WorkshopOpenRequest::default());
+    app.world_mut()
+        .resource_mut::<PreviewStatus>()
+        .trace_lines
+        .push("已经完成的试玩".to_owned());
     app.insert_resource(Editor {
         draft_revision: 2,
-        pending_preview: Some(PreviewPreparation::Building {
+        pending_job: Some(EditorJob::Preview(PendingWork::Running {
             revision: 1,
             receiver: Mutex::new(receiver),
-        }),
+        })),
         ..default()
     });
     app.update();
-    let request = app.world().resource::<EditorRequest>();
-    assert!(request.diagnostic.is_some());
-    assert!(request.prepared_preview.is_none());
-    assert_eq!(request.trace_lines, ["已经完成的试玩"]);
+    assert!(
+        app.world()
+            .resource::<WorkshopFeedback>()
+            .diagnostic()
+            .is_some()
+    );
+    assert!(
+        app.world()
+            .resource::<WorkshopCommand>()
+            .prepared_preview
+            .is_none()
+    );
+    assert_eq!(
+        app.world().resource::<PreviewStatus>().trace_lines,
+        ["已经完成的试玩"]
+    );
+    Ok(())
+}
+
+#[test]
+fn source_changed_during_preview_and_publish_revalidates_and_retries() -> Result<(), Box<dyn Error>>
+{
+    let scratch = new_scratch()?;
+    let source_dir = Draft::default().publish(&scratch.0)?;
+    let entry = source_dir.join("main.luau");
+    let script = fs::read_to_string(&entry)?;
+    let updated_script = format!("{script}\n-- 重试后的最新来源\n");
+
+    let mut app = working_editor(WorkshopOpenRequest {
+        open: Some(source_dir.clone()),
+        catalog: Some(scratch.0.clone()),
+        fresh: true,
+        ..default()
+    });
+    open_editor(&mut app)?;
+    speed_up_source_watch(&mut app);
+
+    // 模拟试玩准备过程中来源文件被修改并收到 SourceChanged，验证重检后自动重试成功。
+    fs::write(&entry, &updated_script)?;
+    let (preview_tx, preview_rx) = mpsc::channel();
+    preview_tx.send(WorkResult::SourceChanged)?;
+    {
+        let mut editor = app.world_mut().resource_mut::<Editor>();
+        let revision = editor.draft_revision;
+        editor.pending_job = Some(EditorJob::Preview(PendingWork::Running {
+            revision,
+            receiver: Mutex::new(preview_rx),
+        }));
+    }
+    update_until(&mut app, |world| {
+        world
+            .resource::<WorkshopCommand>()
+            .prepared_preview
+            .is_some()
+    })?;
+    let retried_preview = app
+        .world_mut()
+        .resource_mut::<WorkshopCommand>()
+        .prepared_preview
+        .take()
+        .ok_or("重试后缺少试玩剧本")?;
+    assert_eq!(retried_preview.source, updated_script);
+
+    // 模拟发布过程中来源再次变化并收到 SourceChanged，验证重检后自动重试并写出新版本。
+    let published_script = format!("{script}\n-- 发布重试后的来源\n");
+    fs::write(&entry, &published_script)?;
+    let (publish_tx, publish_rx) = mpsc::channel();
+    publish_tx.send(WorkResult::SourceChanged)?;
+    {
+        let mut editor = app.world_mut().resource_mut::<Editor>();
+        editor.draft.version = "0.2.0".to_owned();
+        touch_draft(&mut editor);
+        let revision = editor.draft_revision;
+        editor.pending_job = Some(EditorJob::Publish(PendingWork::Running {
+            revision,
+            receiver: Mutex::new(publish_rx),
+        }));
+    }
+    update_until(&mut app, |world| world.resource::<WorkshopCommand>().rescan)?;
+    let published_path = app
+        .world()
+        .resource::<Editor>()
+        .published_path
+        .clone()
+        .ok_or("重试后未记录发布路径")?;
+    assert_eq!(
+        historia_luau::load(&published_path)?.source,
+        published_script
+    );
+    assert!(
+        app.world()
+            .resource::<WorkshopFeedback>()
+            .diagnostic()
+            .is_none()
+    );
     Ok(())
 }

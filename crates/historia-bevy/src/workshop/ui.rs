@@ -6,7 +6,7 @@ use bevy::text::EditableText;
 use bevy::ui_widgets::{Button, ScrollArea, TextInput, observe};
 use historia_luau::workshop::{Draft, Prefab};
 
-use crate::navigation::EditorRequest;
+use crate::handoff::WorkshopFeedback;
 use crate::scene_view::{self, SceneGridStyle};
 
 use super::{
@@ -23,7 +23,7 @@ pub(super) struct RenderedEditor {
 pub(super) fn render(
     mut commands: Commands,
     mut editor: Option<ResMut<Editor>>,
-    request: Res<EditorRequest>,
+    feedback: Res<WorkshopFeedback>,
     roots: Query<Entity, With<EditorRoot>>,
     scroll: Query<&ScrollPosition, With<EditorScroll>>,
     mut rendered: Local<Option<RenderedEditor>>,
@@ -31,12 +31,14 @@ pub(super) fn render(
     let Some(editor) = editor.as_deref_mut() else {
         return;
     };
+    let console_open = feedback.console_open();
+    let diagnostic = feedback.diagnostic();
     if !editor.changed
         && !roots.is_empty()
         && rendered.as_ref().is_some_and(|last| {
             last.revision == editor.revision
-                && last.console_open == request.console_open
-                && last.diagnostic == request.diagnostic
+                && last.console_open == console_open
+                && last.diagnostic.as_deref() == diagnostic
         })
     {
         return;
@@ -44,8 +46,8 @@ pub(super) fn render(
     editor.changed = false;
     *rendered = Some(RenderedEditor {
         revision: editor.revision,
-        console_open: request.console_open,
-        diagnostic: request.diagnostic.clone(),
+        console_open,
+        diagnostic: diagnostic.map(str::to_owned),
     });
     if let Ok(scroll) = scroll.single() {
         editor.scroll = scroll.0;
@@ -80,13 +82,13 @@ pub(super) fn render(
                     flex_shrink: 0.0,
                     ..default()
                 })
-                .with_children(|toolbar| spawn_toolbar(toolbar, editor, request.console_open));
+                .with_children(|toolbar| spawn_toolbar(toolbar, editor, console_open));
             console::spawn(panel);
-            if let Some(message) = &request.diagnostic
-                && !request.console_open
+            if let Some(message) = diagnostic
+                && !console_open
             {
                 panel.spawn((
-                    Text::new(message.clone()),
+                    Text::new(message.to_owned()),
                     crate::theme::text_style(14.0),
                     TextColor(Color::srgb(1.0, 0.57, 0.45)),
                 ));
@@ -97,7 +99,7 @@ pub(super) fn render(
                     TextColor(Color::srgb(0.70, 0.88, 0.73)),
                 ));
             }
-            if !editor.open_failed {
+            if editor.is_ready() {
                 panel
                     .spawn((
                         EditorScroll,
@@ -120,7 +122,7 @@ pub(super) fn render(
 fn spawn_toolbar(toolbar: &mut ChildSpawnerCommands, editor: &Editor, console_open: bool) {
     if editor.busy() {
         toolbar.spawn((
-            Text::new(if editor.pending_publish.is_some() {
+            Text::new(if editor.is_publishing() {
                 "保存中… / Saving…"
             } else {
                 "正在准备试玩… / Preparing preview…"
@@ -128,7 +130,7 @@ fn spawn_toolbar(toolbar: &mut ChildSpawnerCommands, editor: &Editor, console_op
             crate::theme::text_style(15.0),
             TextColor(Color::srgb(0.84, 0.77, 0.60)),
         ));
-    } else if !editor.open_failed {
+    } else if editor.is_ready() {
         add_button(
             toolbar,
             "保存 / Save".to_owned(),
@@ -153,7 +155,7 @@ fn spawn_toolbar(toolbar: &mut ChildSpawnerCommands, editor: &Editor, console_op
         Action::ToggleConsole,
         Color::srgb(0.27, 0.32, 0.38),
     );
-    if editor.pending_publish.is_none() {
+    if !editor.is_publishing() {
         add_button(
             toolbar,
             "返回 / Back".to_owned(),

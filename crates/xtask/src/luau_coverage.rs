@@ -4,10 +4,12 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::io;
+use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::paths::{self, Project};
 use crate::tools::{Tool, install_lock};
-use crate::{Result, command, paths::Project};
+use crate::{Result, command};
 
 #[cfg(test)]
 mod tests;
@@ -16,21 +18,51 @@ const MINIMUM_PERCENT: u128 = 85;
 const FIXTURES: &[&str] = &["tests/luau/fixtures/positive/toolchain/typed-function.luau"];
 const COVERAGE_TIME: Duration = Duration::from_secs(60);
 
+struct CoveragePaths {
+    directory: PathBuf,
+    report: PathBuf,
+    summary: PathBuf,
+    embedded: PathBuf,
+}
+
 pub(crate) fn run(project: &Project) -> Result {
     let _lock = install_lock(project, "luau-coverage")?;
-    let directory = project.root().join("target/luau-coverage");
-    let report_path = directory.join("coverage.out");
-    let summary_path = directory.join("summary.txt");
-    let embedded_path = directory.join("scenarios.json");
-    fs::create_dir_all(&directory)?;
-    for path in [&report_path, &summary_path, &embedded_path] {
-        match fs::remove_file(path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-        }
-    }
+    let output_paths = prepare_output_paths(project)?;
+    let (fixture_files, total) = measure_toolchain_fixtures(project, &output_paths)?;
+    let embedded = embedded_coverage(project)?;
+    let (summary, measured) = render_coverage_summary(&fixture_files, &total, &embedded)?;
 
+    fs::write(
+        &output_paths.embedded,
+        serde_json::to_vec_pretty(&embedded)?,
+    )?;
+    fs::write(&output_paths.summary, &summary)?;
+    print!("{summary}");
+    println!("报告目录：{}", output_paths.directory.display());
+    verify_minimum_coverage(&total, &measured)
+}
+
+fn prepare_output_paths(project: &Project) -> Result<CoveragePaths> {
+    let directory = project.root().join("target/luau-coverage");
+    let report = directory.join("coverage.out");
+    let summary = directory.join("summary.txt");
+    let embedded = directory.join("scenarios.json");
+    fs::create_dir_all(&directory)?;
+    for path in [&report, &summary, &embedded] {
+        paths::remove_file_if_exists(path)?;
+    }
+    Ok(CoveragePaths {
+        directory,
+        report,
+        summary,
+        embedded,
+    })
+}
+
+fn measure_toolchain_fixtures(
+    project: &Project,
+    output_paths: &CoveragePaths,
+) -> Result<(Vec<Lines>, Lines)> {
     let executable = Tool::Luau.install(project)?;
     let fixtures: Vec<_> = FIXTURES
         .iter()
@@ -51,7 +83,7 @@ pub(crate) fn run(project: &Project) -> Result {
     let result = command::timed(
         project
             .command(executable)
-            .current_dir(&directory)
+            .current_dir(&output_paths.directory)
             .args(["--coverage", "-O0"])
             .args(&scripts),
         COVERAGE_TIME,
@@ -63,38 +95,47 @@ pub(crate) fn run(project: &Project) -> Result {
     }
     result?;
 
-    let report = fs::read_to_string(&report_path).map_err(|error| {
+    let report = fs::read_to_string(&output_paths.report).map_err(|error| {
         format!(
             "无法读取 Luau 覆盖率报告 {}：{error}",
-            report_path.display()
+            output_paths.report.display()
         )
     })?;
     let files = parse_coverage(&report, &scripts)?;
-    let mut total = Lines::default();
+    let total = files.iter().fold(Lines::default(), |mut acc, lines| {
+        acc.covered += lines.covered;
+        acc.executable += lines.executable;
+        acc
+    });
+    Ok((files, total))
+}
+
+fn render_coverage_summary<'a>(
+    fixture_files: &[Lines],
+    total: &Lines,
+    embedded: &'a BTreeMap<String, BTreeMap<u32, u64>>,
+) -> Result<(String, Vec<(&'a str, Lines)>)> {
     let mut summary = format!(
         "Luau 行覆盖率（门槛 {MINIMUM_PERCENT}%）\n范围：标准 Luau CLI 以 -O0 执行仓库正向工具链夹具。\n"
     );
-    for (path, lines) in FIXTURES.iter().zip(files) {
+    for (path, lines) in FIXTURES.iter().zip(fixture_files) {
         writeln!(summary, "{path}  {}", lines.summary())?;
-        total.covered += lines.covered;
-        total.executable += lines.executable;
     }
     writeln!(summary, "工具链夹具合计  {}", total.summary())?;
-    let embedded = embedded_coverage(project)?;
     writeln!(summary, "\n范围：通过正式会话入口执行的内置剧本。")?;
     let mut measured = Vec::new();
-    for (source, hits) in &embedded {
+    for (source, hits) in embedded {
         let lines = Lines {
             covered: hits.values().filter(|&&count| count > 0).count(),
             executable: hits.len(),
         };
         writeln!(summary, "{source}  {}", lines.summary())?;
-        measured.push((source, lines));
+        measured.push((source.as_str(), lines));
     }
-    fs::write(embedded_path, serde_json::to_vec_pretty(&embedded)?)?;
-    fs::write(&summary_path, &summary)?;
-    print!("{summary}");
-    println!("报告目录：{}", directory.display());
+    Ok((summary, measured))
+}
+
+fn verify_minimum_coverage(total: &Lines, measured: &[(&str, Lines)]) -> Result {
     total.require_minimum()?;
     for (source, lines) in measured {
         lines

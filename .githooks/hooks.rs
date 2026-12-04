@@ -46,6 +46,7 @@ fn pre_commit() -> Result<i32, String> {
 
 fn pre_push() -> Result<i32, String> {
     let root = env::current_dir().map_err(|error| format!("读取仓库根目录失败：{error}"))?;
+    // 与 crates/xtask/src/paths.rs 共享仓库本地 `.toolchain/`（cargo、rustup）目录契约。
     let cache = root.join(".toolchain");
     Command::new("cargo")
         .args(["format", "--check"])

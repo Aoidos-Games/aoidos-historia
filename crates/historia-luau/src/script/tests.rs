@@ -396,3 +396,44 @@ fn reference_diagnostics_normalize_native_formatting_and_keep_explicit_tostring(
     assert_eq!(first.to_string(), second.to_string());
     assert!(first.to_string().contains("table: <reference>"));
 }
+
+#[test]
+fn decodes_draw_event_only_under_api_version_two() {
+    let source = "return function() return {{kind = 'DrawEvent', pool = 'weather'}} end";
+    let mut v2 = Script::build(&id("sample"), Path::new(ENTRY_PATH), source, 2, false)
+        .expect("compile api_version 2 script");
+    assert_eq!(
+        eval(&mut v2, &scheduled()).expect("decode DrawEvent on api_version 2"),
+        vec![Command::DrawEvent {
+            pool: id("weather"),
+        }]
+    );
+
+    let mut v1 = Script::build(&id("sample"), Path::new(ENTRY_PATH), source, 1, false)
+        .expect("compile api_version 1 script");
+    let error = eval(&mut v1, &scheduled()).expect_err("reject DrawEvent on api_version 1");
+    assert_eq!(error.phase, ScriptPhase::Decode);
+    assert!(
+        error
+            .to_string()
+            .contains("DrawEvent requires api_version = 2"),
+        "{error}"
+    );
+}
+
+#[test]
+fn rejects_command_text_exceeding_output_budget() {
+    let source = r#"
+        local chunk = string.rep("a", 1024 * 1024)
+        return function()
+            return table.create(9, { kind = "RecordMoment", key = chunk })
+        end
+    "#;
+    let mut script = build(source).expect("compile output text budget script");
+    let error = eval(&mut script, &scheduled()).expect_err("exceed OUTPUT_TEXT_BYTES");
+    assert_eq!(error.phase, ScriptPhase::Budget, "{error}");
+    assert!(
+        error.to_string().contains("命令文本总字节数超过限制"),
+        "{error}"
+    );
+}

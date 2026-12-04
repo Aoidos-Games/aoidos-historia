@@ -404,6 +404,47 @@ fn xtask_submodules_enable_their_owned_check_domains() {
             ("runner_tests", hooks.runner_tests, true),
         ],
     );
+
+    let metadata = make_plan_with_packages(
+        &["crates/xtask/src/metadata.rs".to_owned()],
+        root,
+        &packages,
+    );
+    assert_flags(
+        "crates/xtask/src/metadata.rs 变更",
+        &[
+            ("layering", metadata.layering, true),
+            ("miri", metadata.miri, true),
+            ("sanitize_asan", metadata.sanitize_asan, true),
+            ("runner_tests", metadata.runner_tests, true),
+            ("luau_lint", metadata.luau_lint, false),
+            ("scenarios", metadata.scenarios, false),
+            ("hooks", metadata.hooks, false),
+            ("full", metadata.full, false),
+        ],
+    );
+
+    for standalone in [
+        "crates/xtask/src/performance.rs",
+        "crates/xtask/src/scenario_run.rs",
+    ] {
+        let plan = make_plan_with_packages(&[standalone.to_owned()], root, &packages);
+        assert_flags(
+            standalone,
+            &[
+                ("runner_tests", plan.runner_tests, true),
+                ("rust", plan.rust, true),
+                ("layering", plan.layering, false),
+                ("luau_lint", plan.luau_lint, false),
+                ("luau_format", plan.luau_format, false),
+                ("scenarios", plan.scenarios, false),
+                ("negative_luau", plan.negative_luau, false),
+                ("hooks", plan.hooks, false),
+                ("cargo_deps", plan.cargo_deps, false),
+                ("full", plan.full, false),
+            ],
+        );
+    }
 }
 
 #[test]
@@ -1276,31 +1317,6 @@ fn workspace_metadata_plan_matches_core_reverse_dependency_closure() -> Result {
             ("full_tests", core_plan.full_tests, true),
             ("full", core_plan.full, false),
         ],
-    );
-    Ok(())
-}
-
-#[cfg(not(miri))]
-#[test]
-fn run_rust_packages_validates_json_package_list_arguments() -> Result {
-    let project = Project::load()?;
-
-    assert!(
-        run_rust_packages(&project, &["[]"]).is_ok(),
-        "空 JSON 包列表应被接受"
-    );
-    assert!(run_rust_packages(&project, &[]).is_err(), "缺少参数应报错");
-    assert!(
-        run_rust_packages(&project, &["[]", "extra"]).is_err(),
-        "多余参数应报错"
-    );
-    assert!(
-        run_rust_packages(&project, &["not-json"]).is_err(),
-        "非法 JSON 应报错"
-    );
-    assert!(
-        run_rust_packages(&project, &[r#"["historia-core",""]"#]).is_err(),
-        "含空包名应报错"
     );
     Ok(())
 }

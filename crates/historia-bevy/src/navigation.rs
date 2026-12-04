@@ -1,10 +1,8 @@
-//! 桌面应用跨页面导航状态与工坊交接请求。
+//! 桌面应用跨页面导航状态与菜单打开工坊的单向路径请求。
 
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use bevy::prelude::*;
-use historia_luau::Scenario;
 
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, States)]
 pub(crate) enum Page {
@@ -15,17 +13,12 @@ pub(crate) enum Page {
     Workshop,
 }
 
+/// 菜单发往工坊的单向打开请求，仅携带目录与打开模式路径参数。
 #[derive(Default, Resource)]
-pub(crate) struct EditorRequest {
+pub(crate) struct WorkshopOpenRequest {
     pub catalog: Option<PathBuf>,
     pub official_catalog: Option<PathBuf>,
     pub open: Option<PathBuf>,
     pub copy: bool,
     pub fresh: bool,
-    pub(crate) prepared_preview: Option<Arc<Scenario>>,
-    pub(crate) preview_active: bool,
-    pub(crate) console_open: bool,
-    pub(crate) trace_lines: Vec<String>,
-    pub rescan: bool,
-    pub diagnostic: Option<String>,
 }

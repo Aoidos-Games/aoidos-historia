@@ -2,23 +2,22 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{self, Read, Write};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::Command;
-
-use serde_json::Value;
 
 use crate::Result;
 use crate::command;
+use crate::metadata::WorkspaceMetadata;
 use crate::paths::{
-    self, LUAU_DEFINITIONS, NEGATIVE_FIXTURES, NEGATIVE_PACKAGES_DIR, POSITIVE_PACKAGE_ROOTS,
-    Project, SCRIPT_API_FIXTURE, TOOLCHAIN_DEFINITIONS_DIR, TOOLCHAIN_POSITIVE_DIR,
-    WORKSHOP_LUAU_DIR, WORKSHOP_TEMPLATE,
+    self, ASAN_PACKAGES, LUAU_DEFINITIONS, MIRI_PACKAGES, NEGATIVE_FIXTURES, NEGATIVE_PACKAGES_DIR,
+    POSITIVE_PACKAGE_ROOTS, Project, SCRIPT_API_FIXTURE, TOOLCHAIN_DEFINITIONS_DIR,
+    TOOLCHAIN_POSITIVE_DIR, WORKSHOP_LUAU_DIR, WORKSHOP_TEMPLATE,
 };
 
 #[cfg(test)]
 mod tests;
 
-const DEFAULT_BASE_REF: &str = "origin/main";
+pub(crate) const DEFAULT_BASE_REF: &str = "origin/main";
 
 /// 基于变更路径和 Cargo 反向依赖推导出的增量检查与测试计划。
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -153,26 +152,6 @@ pub(crate) fn print_plan(project: &Project, arguments: &[&str]) -> Result {
     Ok(())
 }
 
-/// 根据给定的包列表或 `--workspace` 运行 `cargo check --benches` 与 `cargo test`。
-pub(crate) fn run_rust_packages(project: &Project, arguments: &[&str]) -> Result {
-    let [argument] = arguments else {
-        return Err(
-            "用法：cargo run --locked --package xtask -- test-rust '<JSON package list>|--workspace'"
-                .into(),
-        );
-    };
-    if *argument == "--workspace" {
-        return run_workspace_rust_tests(project);
-    }
-    let packages: Vec<String> = serde_json::from_str(argument)
-        .map_err(|error| format!("解析 Rust package 列表失败：{error}"))?;
-    if packages.iter().any(String::is_empty) {
-        return Err("Rust package 列表包含空名称".into());
-    }
-    let packages: BTreeSet<String> = packages.into_iter().collect();
-    run_rust_packages_set(project, &packages)
-}
-
 /// 解析当前变更并返回 `(paths, Plan)`；无变更且未强制全量时返回 `None`。
 pub(crate) fn resolve_changed_plan(
     project: &Project,
@@ -251,32 +230,6 @@ pub(crate) fn lint_plan_from(plan: &Plan, paths: &[String], root: &Path) -> Chan
 pub(crate) fn make_plan(paths: &[String], project: &Project) -> Result<Plan> {
     let packages = cargo_packages(project)?;
     Ok(make_plan_with_packages(paths, project.root(), &packages))
-}
-
-fn run_workspace_rust_tests(project: &Project) -> Result {
-    command::run(
-        project
-            .cargo()
-            .args(["check", "--locked", "--workspace", "--benches"]),
-    )?;
-    command::run(project.cargo().args(["test", "--locked", "--workspace"]))
-}
-
-pub(crate) fn run_rust_packages_set(project: &Project, packages: &BTreeSet<String>) -> Result {
-    println!("Rust 测试 package：{}", display_set(packages));
-    if packages.is_empty() {
-        return Ok(());
-    }
-    let mut check = project.cargo();
-    check.args(["check", "--locked", "--benches"]);
-    let mut test = project.cargo();
-    test.args(["test", "--locked"]);
-    for package in packages {
-        check.args(["-p", package]);
-        test.args(["-p", package]);
-    }
-    command::run(&mut check)?;
-    command::run(&mut test)
 }
 
 fn parse_plan_args<'a>(arguments: &[&'a str]) -> Result<(bool, &'a str)> {
@@ -603,9 +556,18 @@ impl<'a> ScopeCollector<'a> {
             self.plan.hooks = true;
         } else if is_xtask_submodule(path, "hooks") {
             self.plan.hooks = true;
-        } else if !is_xtask_submodule(path, "test_scope")
-            && !is_xtask_submodule(path, "luau_coverage")
+        } else if is_xtask_submodule(path, "metadata") {
+            // metadata 被 layering、diagnostics 和 test_scope 共用，按公共元数据模块路由。
+            self.plan.layering = true;
+            self.plan.miri = true;
+            self.plan.sanitize_asan = true;
+        } else if is_xtask_submodule(path, "test_scope")
+            || is_xtask_submodule(path, "luau_coverage")
+            || is_xtask_submodule(path, "performance")
+            || is_xtask_submodule(path, "scenario_run")
         {
+            // 独立子命令或纯规划模块改动仅需运行 xtask 单测与 runner_tests。
+        } else {
             // main.rs、command.rs、paths.rs 等公共调度边界改动需复验全部检查域。
             enable_all_check_domains(&mut self.plan);
         }
@@ -739,13 +701,14 @@ fn derive_ci_flags(
         || plan.rust_lint_packages.contains("historia-bevy");
     plan.miri = plan.full
         || plan.miri
-        || plan.rust_lint_packages.contains("historia-core")
-        || plan.rust_lint_packages.contains("xtask");
+        || MIRI_PACKAGES
+            .iter()
+            .any(|package| plan.rust_lint_packages.contains(*package));
     plan.sanitize_asan = plan.full
         || plan.sanitize_asan
-        || test_packages.contains("historia-core")
-        || test_packages.contains("historia-luau")
-        || test_packages.contains("xtask");
+        || ASAN_PACKAGES
+            .iter()
+            .any(|package| test_packages.contains(*package));
     plan.full_tests = plan.full || (!all_packages.is_empty() && test_packages == all_packages);
     plan.format = !plan.rust_format_packages.is_empty()
         || plan.luau_format
@@ -795,61 +758,28 @@ fn is_document_path(path: &str) -> bool {
 }
 
 fn cargo_packages(project: &Project) -> Result<Packages> {
-    let output = command::output(project.cargo().args([
-        "metadata",
-        "--locked",
-        "--no-deps",
-        "--format-version",
-        "1",
-    ]))?;
-    let metadata: Value = serde_json::from_slice(&output.stdout)
-        .map_err(|error| format!("无法读取 Cargo 元数据：{error}"))?;
-    let members = metadata["workspace_members"]
-        .as_array()
-        .ok_or("Cargo metadata 缺少 workspace_members")?
-        .iter()
-        .map(|id| id.as_str().ok_or("workspace member id 不是字符串"))
-        .collect::<std::result::Result<BTreeSet<_>, _>>()?;
+    let workspace = WorkspaceMetadata::load_no_deps(project)?;
+    Ok(packages_from_metadata(&workspace))
+}
+
+fn packages_from_metadata(workspace: &WorkspaceMetadata) -> Packages {
     let mut packages = Packages::new();
-    for package in metadata["packages"]
-        .as_array()
-        .ok_or("Cargo metadata 缺少 packages")?
-    {
-        let id = package["id"].as_str().ok_or("Cargo package 缺少 id")?;
-        if !members.contains(id) {
-            continue;
-        }
-        let name = package["name"]
-            .as_str()
-            .ok_or("Cargo package 缺少 name")?
-            .to_owned();
-        let manifest = PathBuf::from(
-            package["manifest_path"]
-                .as_str()
-                .ok_or("Cargo package 缺少 manifest_path")?,
-        );
-        let targets = package["targets"]
-            .as_array()
+    for package in &workspace.packages {
+        let dependencies = workspace
+            .workspace_dependencies(package)
             .into_iter()
-            .flatten()
-            .filter_map(|target| target["src_path"].as_str().map(PathBuf::from))
-            .collect();
-        let dependencies = package["dependencies"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|dependency| dependency["name"].as_str().map(str::to_owned))
+            .map(str::to_owned)
             .collect();
         packages.insert(
-            name,
+            package.name.clone(),
             Package {
-                manifest,
-                targets,
+                manifest: package.manifest_path.clone(),
+                targets: package.targets.clone(),
                 dependencies,
             },
         );
     }
-    Ok(packages)
+    packages
 }
 
 fn reverse_dependencies(packages: &Packages) -> BTreeMap<String, BTreeSet<String>> {
@@ -886,18 +816,18 @@ fn dependency_closure(
 }
 
 fn package_for_path(path: &str, packages: &Packages, root: &Path) -> Option<String> {
-    let resolved = normalize_path(&root.join(path));
+    let resolved = paths::normalize_path(&root.join(path));
     packages
         .iter()
         .filter_map(|(name, package)| {
-            let manifest = normalize_path(&package.manifest);
-            let package_root = normalize_path(package.manifest.parent()?);
+            let manifest = paths::normalize_path(&package.manifest);
+            let package_root = paths::normalize_path(package.manifest.parent()?);
             let manifest_match = resolved == manifest || resolved.starts_with(&package_root);
             let target_depth = package
                 .targets
                 .iter()
-                .filter(|source| resolved == normalize_path(source))
-                .map(|source| normalize_path(source).components().count())
+                .filter(|source| resolved == paths::normalize_path(source))
+                .map(|source| paths::normalize_path(source).components().count())
                 .max()
                 .unwrap_or(0);
             let root_depth = if manifest_match {
@@ -912,27 +842,11 @@ fn package_for_path(path: &str, packages: &Packages, root: &Path) -> Option<Stri
         .map(|(_, name)| name)
 }
 
-fn normalize_path(path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if !normalized.pop() && !path.is_absolute() {
-                    normalized.push(component.as_os_str());
-                }
-            }
-            component => normalized.push(component.as_os_str()),
-        }
-    }
-    normalized
-}
-
 fn json_array(values: &BTreeSet<String>) -> std::result::Result<String, serde_json::Error> {
     serde_json::to_string(&values.iter().collect::<Vec<_>>())
 }
 
-fn display_set(values: &BTreeSet<String>) -> String {
+pub(crate) fn display_set(values: &BTreeSet<String>) -> String {
     if values.is_empty() {
         "无".into()
     } else {

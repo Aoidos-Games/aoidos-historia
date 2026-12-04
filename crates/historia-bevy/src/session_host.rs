@@ -10,11 +10,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bevy::prelude::*;
 use bevy::window::{AppLifecycle, PrimaryWindow, WindowFocused};
-use historia_core::{ChoiceInstance, Event, Id, Intent, Minute, Phase, Session};
-use historia_luau::workshop::Scene;
-use historia_luau::{Scenario, ScenarioSummary, Script, load, locale_preferences};
+use historia_core::{ChoiceInstance, Event, Id, Intent, Minute, Phase, Session, TraceStep};
+use historia_luau::{Scenario, ScenarioSummary, Scene, Script, load, locale_preferences};
 
-use crate::navigation::{EditorRequest, Page};
+use crate::handoff::{PreviewStatus, WorkshopCommand, WorkshopFeedback};
+use crate::navigation::{Page, WorkshopOpenRequest};
 use crate::scenario_source::LocalScenarios;
 use crate::session_clock::{ForegroundClock, SessionClock};
 use crate::storage::{LoadedSave, SaveSummary, SessionId, Slot, Storage};
@@ -96,6 +96,100 @@ impl UiLocale {
         match self {
             Self::SimplifiedChinese | Self::English => "Aoidos Historia · 往事录",
             Self::TraditionalChinese => "Aoidos Historia · 往事錄",
+        }
+    }
+
+    pub(super) fn busy_loading_error(self) -> String {
+        self.label(
+            "上一次目录读取还在结束，请稍后重试。",
+            "上一次目錄讀取仍在結束，請稍後重試。",
+            "The previous background load is still finishing. Please try again shortly.",
+        )
+    }
+
+    pub(super) fn no_pending_event_error(self) -> String {
+        self.label("没有待处理事件", "沒有待處理事件", "No pending event.")
+    }
+
+    pub(super) fn scenario_loader_exited_error(self) -> String {
+        self.label(
+            "剧本加载任务意外退出",
+            "劇本載入工作意外結束",
+            "The scenario loader stopped unexpectedly.",
+        )
+    }
+
+    pub(super) fn no_active_session_error(self) -> String {
+        self.label("没有活动会话", "沒有進行中的會話", "No active session.")
+    }
+
+    pub(super) fn scenario_identity_changed_error(self, path: &Path) -> String {
+        let display = path.display();
+        match self {
+            Self::SimplifiedChinese => format!("剧本身份已变更，请重新扫描 {display}"),
+            Self::TraditionalChinese => format!("劇本身分已變更，請重新掃描 {display}"),
+            Self::English => format!("Scenario identity changed; please rescan {display}"),
+        }
+    }
+
+    pub(super) fn cannot_save_session_error(self) -> String {
+        self.label(
+            "当前无法保存会话",
+            "目前無法儲存會話",
+            "Cannot save the current session.",
+        )
+    }
+
+    pub(super) fn no_pending_save_error(self) -> String {
+        self.label(
+            "没有待确认的存档",
+            "沒有待確認的存檔",
+            "No pending save confirmation.",
+        )
+    }
+
+    pub(super) fn empty_save_slot_error(self, slot: Slot) -> String {
+        let number = slot.number();
+        match self {
+            Self::SimplifiedChinese => format!("槽位 {number} 没有存档"),
+            Self::TraditionalChinese => format!("欄位 {number} 沒有存檔"),
+            Self::English => format!("Slot {number} has no save."),
+        }
+    }
+
+    pub(super) fn missing_save_directory_error(self) -> String {
+        self.label(
+            "无法确定本机存档目录",
+            "無法確定本機存檔目錄",
+            "Could not determine the local save directory.",
+        )
+    }
+
+    pub(super) fn missing_saved_scenario_error(self, id: &Id, version: &str) -> String {
+        match self {
+            Self::SimplifiedChinese => format!("缺少存档所需的剧本 {id} {version}"),
+            Self::TraditionalChinese => format!("缺少存檔所需的劇本 {id} {version}"),
+            Self::English => format!("Missing scenario {id} {version} required by this save."),
+        }
+    }
+
+    pub(super) fn mismatched_saved_scenario_error(
+        self,
+        id: &Id,
+        version: &str,
+        path: &Path,
+    ) -> String {
+        let display = path.display();
+        match self {
+            Self::SimplifiedChinese => {
+                format!("存档的剧本 {id} {version} 与 {display} 的内容不匹配")
+            }
+            Self::TraditionalChinese => {
+                format!("存檔的劇本 {id} {version} 與 {display} 的內容不符")
+            }
+            Self::English => {
+                format!("Saved scenario {id} {version} does not match the contents of {display}.")
+            }
         }
     }
 }
@@ -248,6 +342,46 @@ impl PreviewConsole {
     fn take_trace_update(&mut self) -> Option<Vec<String>> {
         std::mem::take(&mut self.trace_changed).then(|| self.trace.iter().cloned().collect())
     }
+
+    fn record_trace(&mut self, locale: UiLocale, trace: &[TraceStep], error: Option<&str>) {
+        if !self.active {
+            return;
+        }
+        let label = if error.is_none() {
+            locale.label("提交", "提交", "Committed")
+        } else {
+            locale.label("回滚", "復原", "Rolled back")
+        };
+        for step in trace {
+            let (event, minute, source, choice) = match &step.event {
+                Event::ScheduledEvent {
+                    event,
+                    minute,
+                    source,
+                } => (event, minute, source, None),
+                Event::ChoiceMade {
+                    event,
+                    minute,
+                    source,
+                    choice,
+                    option,
+                } => (event, minute, source, Some((choice, option))),
+            };
+            let source = source.as_ref().map_or("–", Id::as_str);
+            self.push_trace(format!("{} · {event} ← {source} · {label}", minute.0));
+            if let Some((choice, option)) = choice {
+                self.push_trace(format!("  {choice} → {option}"));
+            }
+            if let Some(commands) = &step.commands {
+                for (index, command) in commands.iter().enumerate() {
+                    self.push_trace(format!("  {} {command:?}", index + 1));
+                }
+            }
+        }
+        if let Some(error) = error {
+            self.push_trace(format!("{label} · {error}"));
+        }
+    }
 }
 
 pub(super) struct Host {
@@ -255,6 +389,7 @@ pub(super) struct Host {
     language: String,
     catalog: CatalogState,
     pending: Option<Pending>,
+    pending_workshop_open: Option<WorkshopOpenRequest>,
     active: Option<Active>,
     error: Option<String>,
     revision: u64,
@@ -274,6 +409,7 @@ impl Host {
             language,
             catalog: CatalogState::default(),
             pending: None,
+            pending_workshop_open: None,
             active: None,
             error: None,
             revision: 0,
@@ -287,6 +423,10 @@ impl Host {
             history_page: 0,
             unresolved_keys: RefCell::new(BTreeSet::new()),
         }
+    }
+
+    pub(super) fn ui_locale(&self) -> UiLocale {
+        UiLocale::for_language(&self.language)
     }
 
     pub fn revision(&self) -> u64 {
@@ -305,19 +445,21 @@ impl Host {
 
     pub fn clock_text(&self) -> Option<(Minute, String)> {
         let minute = self.visible_minute()?;
-        Some((
-            minute,
-            format_minute(UiLocale::for_language(&self.language), minute),
-        ))
+        Some((minute, format_minute(self.ui_locale(), minute)))
     }
 
-    pub fn editor_request(&self, request: &mut EditorRequest, path: Option<PathBuf>, copy: bool) {
-        request.catalog = self.source.workshop_catalog();
-        request.official_catalog = self.source.official_catalog().map(Path::to_path_buf);
-        request.fresh = true;
-        request.copy = copy;
-        request.open = path;
-        request.diagnostic = None;
+    fn build_workshop_open_request(
+        &self,
+        path: Option<PathBuf>,
+        copy: bool,
+    ) -> WorkshopOpenRequest {
+        WorkshopOpenRequest {
+            catalog: self.source.workshop_catalog(),
+            official_catalog: self.source.official_catalog().map(Path::to_path_buf),
+            open: path,
+            copy,
+            fresh: true,
+        }
     }
 
     pub fn handle(&mut self, action: &Action, page: Page, next: &mut NextState<Page>) {
@@ -336,7 +478,9 @@ impl Host {
             (Page::Menu, Action::Open(path)) => self.open(path.clone(), next),
             (Page::Menu, Action::Rescan) => self.scan(true, next),
             (Page::Menu, Action::LoadSlot(slot)) => self.restore_slot(*slot, next),
-            (Page::Menu, Action::Edit(..)) => {
+            (Page::Menu, Action::Edit(path, copy)) => {
+                self.pending_workshop_open =
+                    Some(self.build_workshop_open_request(path.clone(), *copy));
                 next.set(Page::Workshop);
                 Ok(())
             }
@@ -413,7 +557,7 @@ impl Host {
         next: &mut NextState<Page>,
     ) -> Result<(), String> {
         if self.pending.is_some() {
-            return Err("上一次目录读取还在结束，请稍后重试。".to_owned());
+            return Err(self.ui_locale().busy_loading_error());
         }
         self.preview.active = true;
         match self.publish(Loaded::Preview(scenario)) {
@@ -432,11 +576,12 @@ impl Host {
         let expected =
             selected.map(|entry| (entry.summary.id.clone(), entry.summary.version.clone()));
         let previous = selected.and_then(|entry| entry.verified.clone());
+        let locale = self.ui_locale();
         self.start(next, move || {
             let identity = expected
                 .as_ref()
                 .map(|(id, version)| (id, version.as_str()));
-            let candidate = load_selected(&path, identity).map(Arc::new);
+            let candidate = load_selected(&path, identity, locale).map(Arc::new);
             Ok(Loaded::Scenario {
                 source_hint: path.canonicalize().ok(),
                 path,
@@ -449,7 +594,10 @@ impl Host {
     fn scan(&mut self, refreshed: bool, next: &mut NextState<Page>) -> Result<(), String> {
         let source = self.source.clone();
         let known = self.catalog.verified_roots();
-        self.start(next, move || Ok(scan_catalog(&source, refreshed, &known)))
+        let locale = self.ui_locale();
+        self.start(next, move || {
+            Ok(scan_catalog(&source, refreshed, &known, locale))
+        })
     }
 
     fn start(
@@ -467,7 +615,7 @@ impl Host {
         work: impl FnOnce() -> Result<Loaded, String> + Send + 'static,
     ) -> Result<(), String> {
         if self.pending.is_some() {
-            return Err("上一次目录读取还在结束，请稍后重试。".to_owned());
+            return Err(self.ui_locale().busy_loading_error());
         }
         let (sender, receiver) = mpsc::sync_channel(1);
         thread::Builder::new()
@@ -580,7 +728,7 @@ impl Host {
                 .active
                 .as_ref()
                 .and_then(|active| active.session.next_event_minute())
-                .ok_or("没有待处理事件")?;
+                .ok_or_else(|| self.ui_locale().no_pending_event_error())?;
             self.advance(&Action::Advance(minute))?;
         }
         Ok(Page::InSession)
@@ -606,7 +754,7 @@ impl Host {
         let pending = self.pending.as_ref()?;
         let result = match pending.receiver.try_recv() {
             Ok(result) => result,
-            Err(TryRecvError::Disconnected) => Err("剧本加载任务意外退出".to_owned()),
+            Err(TryRecvError::Disconnected) => Err(self.ui_locale().scenario_loader_exited_error()),
             Err(TryRecvError::Empty) => return None,
         };
         let canceled = pending.canceled;
@@ -667,7 +815,11 @@ impl Host {
     }
 
     fn apply_intent(&mut self, intent: Intent) -> Result<(), String> {
-        let active = self.active.as_mut().ok_or("没有活动会话")?;
+        let locale = self.ui_locale();
+        let active = self
+            .active
+            .as_mut()
+            .ok_or_else(|| locale.no_active_session_error())?;
         let mut trace = Vec::new();
         let result = if self.preview.active {
             active
@@ -677,46 +829,8 @@ impl Host {
             active.session.apply(intent, &mut active.script)
         }
         .map_err(|error| error.to_string());
-        if self.preview.active {
-            let locale = UiLocale::for_language(&self.language);
-            let committed = result.is_ok();
-            let label = if committed {
-                locale.label("提交", "提交", "Committed")
-            } else {
-                locale.label("回滚", "復原", "Rolled back")
-            };
-            for step in trace {
-                let (event, minute, source, choice) = match &step.event {
-                    Event::ScheduledEvent {
-                        event,
-                        minute,
-                        source,
-                    } => (event, minute, source, None),
-                    Event::ChoiceMade {
-                        event,
-                        minute,
-                        source,
-                        choice,
-                        option,
-                    } => (event, minute, source, Some((choice, option))),
-                };
-                let source = source.as_ref().map_or("–", Id::as_str);
-                self.preview
-                    .push_trace(format!("{} · {event} ← {source} · {label}", minute.0));
-                if let Some((choice, option)) = choice {
-                    self.preview.push_trace(format!("  {choice} → {option}"));
-                }
-                if let Some(commands) = step.commands {
-                    for (index, command) in commands.iter().enumerate() {
-                        self.preview
-                            .push_trace(format!("  {} {command:?}", index + 1));
-                    }
-                }
-            }
-            if let Err(error) = &result {
-                self.preview.push_trace(format!("{label} · {error}"));
-            }
-        }
+        self.preview
+            .record_trace(locale, &trace, result.as_ref().err().map(String::as_str));
         result
     }
 
@@ -775,17 +889,26 @@ fn prepare(scenario: Arc<Scenario>, seed: u64) -> Result<Active, String> {
     })
 }
 
-fn load_selected(path: &Path, identity: Option<(&Id, &str)>) -> Result<Scenario, String> {
+fn load_selected(
+    path: &Path,
+    identity: Option<(&Id, &str)>,
+    locale: UiLocale,
+) -> Result<Scenario, String> {
     let scenario = load(path).map_err(|error| error.to_string())?;
     if let Some((id, version)) = identity
         && (id != &scenario.id || version != scenario.version)
     {
-        return Err(format!("剧本身份已变更，请重新扫描 {}", path.display()));
+        return Err(locale.scenario_identity_changed_error(path));
     }
     Ok(scenario)
 }
 
-fn scan_catalog(source: &LocalScenarios, refreshed: bool, known: &[PathBuf]) -> Loaded {
+fn scan_catalog(
+    source: &LocalScenarios,
+    refreshed: bool,
+    known: &[PathBuf],
+    locale: UiLocale,
+) -> Loaded {
     let mut entries = Vec::new();
     let mut diagnostics = Vec::new();
     let mut conflicts = BTreeSet::new();
@@ -801,7 +924,8 @@ fn scan_catalog(source: &LocalScenarios, refreshed: bool, known: &[PathBuf]) -> 
         diagnostics.extend(summary.title_diagnostics.iter().cloned());
         let result = (|| -> Result<Entry, String> {
             let verified = if refreshed {
-                let scenario = load_selected(&summary.root, Some((&summary.id, &summary.version)))?;
+                let scenario =
+                    load_selected(&summary.root, Some((&summary.id, &summary.version)), locale)?;
                 Script::new(&scenario).map_err(|error| error.to_string())?;
                 Some(Arc::new(scenario))
             } else {
@@ -846,32 +970,41 @@ pub(super) fn begin(
 
 pub(super) fn editor_updates(
     mut host: NonSendMut<Host>,
-    mut request: ResMut<EditorRequest>,
+    mut open_workshop: ResMut<WorkshopOpenRequest>,
+    mut command: ResMut<WorkshopCommand>,
+    mut preview_status: ResMut<PreviewStatus>,
+    mut feedback: ResMut<WorkshopFeedback>,
     page: Res<State<Page>>,
     mut next: ResMut<NextState<Page>>,
 ) {
+    if let Some(request) = host.pending_workshop_open.take() {
+        *open_workshop = request;
+        feedback.clear_diagnostic();
+    }
     match *page.get() {
         Page::Workshop => {
-            if let Some(scenario) = request.prepared_preview.take() {
-                host.preview.console_open = request.console_open;
-                request.diagnostic = host.preview_prepared(scenario, &mut next).err();
+            if let Some(scenario) = command.prepared_preview.take() {
+                host.preview.console_open = feedback.console_open();
+                feedback.replace_diagnostic(host.preview_prepared(scenario, &mut next).err());
             }
         }
-        Page::InSession if host.preview.active => request.console_open = host.preview.console_open,
+        Page::InSession if host.preview.active => {
+            feedback.set_console_open(host.preview.console_open);
+        }
         Page::Menu
-            if request.rescan
+            if command.rescan
                 && host.pending.is_none()
                 && matches!(*next, NextState::Unchanged) =>
         {
-            request.rescan = false;
+            command.rescan = false;
             host.handle(&Action::Rescan, Page::Menu, &mut next);
         }
         _ => {}
     }
     if let Some(lines) = host.preview.take_trace_update() {
-        request.trace_lines = lines;
+        preview_status.trace_lines = lines;
     }
-    request.preview_active = host.preview.active;
+    preview_status.active = host.preview.active;
 }
 
 pub(super) fn tick(
@@ -913,12 +1046,12 @@ pub(super) fn sync_window_title(
 
 pub(super) fn poll(
     mut host: NonSendMut<Host>,
-    mut request: ResMut<EditorRequest>,
+    mut feedback: ResMut<WorkshopFeedback>,
     mut next: ResMut<NextState<Page>>,
 ) {
     if let Some(page) = host.finish_pending() {
         if page == Page::Workshop {
-            request.diagnostic = host.error.take();
+            feedback.replace_diagnostic(host.error.take());
         }
         next.set(page);
     }

@@ -190,23 +190,20 @@ mod tests {
                 vec!["zh-x-hongkong", "zh-x", "zh-Hans", "zh", "en"],
             ),
         ] {
-            assert!(
-                locale_preferences(input)
-                    .is_some_and(|actual| { actual.iter().map(String::as_str).eq(expected) }),
-                "{input}"
-            );
+            let expected: Vec<String> = expected.into_iter().map(str::to_owned).collect();
+            assert_eq!(locale_preferences(input), Some(expected), "{input}");
         }
     }
 
     #[test]
     fn does_not_infer_english_sibling_locales() {
-        assert!(
-            locale_preferences("en-US")
-                .is_some_and(|actual| { actual.iter().map(String::as_str).eq(["en-US", "en"]) })
+        assert_eq!(
+            locale_preferences("en-US"),
+            Some(vec!["en-US".to_owned(), "en".to_owned()])
         );
-        assert!(
-            locale_preferences("en-GB")
-                .is_some_and(|actual| { actual.iter().map(String::as_str).eq(["en-GB", "en"]) })
+        assert_eq!(
+            locale_preferences("en-GB"),
+            Some(vec!["en-GB".to_owned(), "en".to_owned()])
         );
     }
 }

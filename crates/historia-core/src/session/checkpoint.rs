@@ -1,11 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::mem::discriminant;
 
-use crate::model::validate_fact_value;
+use crate::model::DeclarationView;
 use crate::triggers::RANDOM_VERSION;
 use crate::{ChoiceInstance, DomainError, Id, Minute, Phase, Snapshot, TriggerRules, World};
 
-use super::{Declarations, EventQueue, Session, State};
+use super::schedule::{EventQueue, QueuedEvent};
+use super::{ChoiceOrigin, Session, State};
 
 /// 恢复已提交会话所需的完整数据，使用外层存档版本区分语义。
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -63,16 +63,63 @@ pub struct RngCheckpoint {
     pub state: u64,
 }
 
+impl From<QueuedEvent> for QueuedEventCheckpoint {
+    fn from(entry: QueuedEvent) -> Self {
+        Self {
+            minute: entry.minute,
+            sequence: entry.sequence,
+            event: entry.event,
+            source: entry.source,
+        }
+    }
+}
+
+impl From<QueuedEventCheckpoint> for QueuedEvent {
+    fn from(entry: QueuedEventCheckpoint) -> Self {
+        Self {
+            minute: entry.minute,
+            sequence: entry.sequence,
+            event: entry.event,
+            source: entry.source,
+        }
+    }
+}
+
+impl From<ChoiceOrigin> for ChoiceOriginCheckpoint {
+    fn from(origin: ChoiceOrigin) -> Self {
+        Self {
+            event: origin.event,
+            source: origin.source,
+        }
+    }
+}
+
+impl From<ChoiceOriginCheckpoint> for ChoiceOrigin {
+    fn from(origin: ChoiceOriginCheckpoint) -> Self {
+        Self {
+            event: origin.event,
+            source: origin.source,
+        }
+    }
+}
+
 impl Session {
     /// 复制当前已提交的会话状态，用于稍后恢复。
     pub fn checkpoint(&self) -> SessionCheckpoint {
         let (pending, next_sequence) = self.state.queue.checkpoint();
         SessionCheckpoint {
             snapshot: self.state.snapshot.clone(),
-            pending,
+            pending: pending
+                .into_iter()
+                .map(QueuedEventCheckpoint::from)
+                .collect(),
             next_sequence,
             next_choice: self.state.next_choice,
-            choice_origin: self.state.choice_origin.clone(),
+            choice_origin: self
+                .state
+                .choice_origin
+                .clone()
+                .map(ChoiceOriginCheckpoint::from),
             triggered: self.state.triggered.clone(),
             rng: (!self.declarations.triggers.pools.is_empty()).then_some(RngCheckpoint {
                 version: RANDOM_VERSION,
@@ -95,9 +142,16 @@ impl Session {
         checkpoint.validate(&session)?;
         session.state = State {
             snapshot: checkpoint.snapshot,
-            queue: EventQueue::restore(checkpoint.pending, checkpoint.next_sequence),
+            queue: EventQueue::restore(
+                checkpoint
+                    .pending
+                    .into_iter()
+                    .map(QueuedEvent::from)
+                    .collect(),
+                checkpoint.next_sequence,
+            ),
             next_choice: checkpoint.next_choice,
-            choice_origin: checkpoint.choice_origin,
+            choice_origin: checkpoint.choice_origin.map(ChoiceOrigin::from),
             triggered: checkpoint.triggered,
             random: checkpoint.rng.map_or(0, |rng| rng.state),
         };
@@ -107,37 +161,27 @@ impl Session {
 
 impl SessionCheckpoint {
     fn validate(&self, initial: &Session) -> Result<(), DomainError> {
-        self.validate_snapshot(initial)?;
-        self.validate_choice(&initial.declarations)?;
-        self.validate_queue(initial)?;
+        let declarations = initial.declarations.view(&initial.state.snapshot.facts);
+        self.validate_snapshot(initial, declarations)?;
+        self.validate_choice(declarations)?;
+        self.validate_queue(initial, declarations)?;
         self.validate_triggers(initial)
     }
 
-    fn validate_snapshot(&self, initial: &Session) -> Result<(), DomainError> {
-        let declarations = &initial.declarations;
+    fn validate_snapshot(
+        &self,
+        initial: &Session,
+        declarations: DeclarationView<'_>,
+    ) -> Result<(), DomainError> {
         let initial_snapshot = &initial.state.snapshot;
         for (fact, value) in &self.snapshot.facts {
-            let initial_value = initial_snapshot
-                .facts
-                .get(fact)
-                .ok_or_else(|| DomainError::UnknownFact(fact.clone()))?;
-            if discriminant(initial_value) != discriminant(value) {
-                return Err(DomainError::FactTypeMismatch(fact.clone()));
-            }
-            validate_fact_value(
-                value,
-                &declarations.people,
-                &declarations.events,
-                &declarations.choices,
-            )?;
+            declarations.validate_fact_assignment(fact, value)?;
         }
         if self.snapshot.facts.len() != initial_snapshot.facts.len() {
             return Err(DomainError::InvalidCheckpoint("missing declared fact"));
         }
         for person in self.snapshot.relationships.keys() {
-            if !declarations.people.contains(person) {
-                return Err(DomainError::UnknownPerson(person.clone()));
-            }
+            declarations.validate_person(person)?;
         }
         if !initial_snapshot
             .relationships
@@ -161,7 +205,7 @@ impl SessionCheckpoint {
         Ok(())
     }
 
-    fn validate_choice(&self, declarations: &Declarations) -> Result<(), DomainError> {
+    fn validate_choice(&self, declarations: DeclarationView<'_>) -> Result<(), DomainError> {
         if self.next_choice.0 == 0 {
             return Err(DomainError::InvalidCheckpoint("choice counter is zero"));
         }
@@ -204,7 +248,11 @@ impl SessionCheckpoint {
         Ok(())
     }
 
-    fn validate_queue(&self, initial: &Session) -> Result<(), DomainError> {
+    fn validate_queue(
+        &self,
+        initial: &Session,
+        declarations: DeclarationView<'_>,
+    ) -> Result<(), DomainError> {
         let (initial_queue, initial_next_sequence) = initial.state.queue.checkpoint();
         if self.next_sequence < initial_next_sequence {
             return Err(DomainError::InvalidCheckpoint(
@@ -213,6 +261,7 @@ impl SessionCheckpoint {
         }
         let initial_queue: BTreeMap<_, _> = initial_queue
             .into_iter()
+            .map(QueuedEventCheckpoint::from)
             .map(|entry| (entry.sequence, entry))
             .collect();
         let mut sequences = BTreeSet::new();
@@ -230,9 +279,9 @@ impl SessionCheckpoint {
                     "invalid pending event sequence",
                 ));
             }
-            initial.declarations.validate_event(&entry.event)?;
+            declarations.validate_event(&entry.event)?;
             if let Some(source) = &entry.source {
-                initial.declarations.validate_event(source)?;
+                declarations.validate_event(source)?;
             }
             if let Some(initial_entry) = initial_queue.get(&entry.sequence) {
                 if entry != initial_entry {

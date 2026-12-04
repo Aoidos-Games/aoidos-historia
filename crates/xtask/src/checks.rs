@@ -173,7 +173,7 @@ pub(super) fn run_scope(project: &Project, arguments: &[&str]) -> Result {
 
     let selected = test_scope::selected_packages(scope, &plan)?;
     if !selected.is_empty() {
-        test_scope::run_rust_packages_set(project, &selected)?;
+        run_rust_packages_set(project, &selected)?;
     }
     // 剧本与负向夹具属于直接/全范围契约验证；l2 仅在全量回退时重复运行。
     if plan.full || scope != "l2" {
@@ -203,7 +203,7 @@ pub(super) fn verify_changed(project: &Project, arguments: &[&str]) -> Result {
 
     let selected = plan.packages();
     if !selected.is_empty() {
-        test_scope::run_rust_packages_set(project, &selected)?;
+        run_rust_packages_set(project, &selected)?;
     }
     if plan.scenarios {
         scenarios(project)?;
@@ -265,6 +265,50 @@ fn run_luau_analyze(project: &Project, files: &[PathBuf]) -> Result {
 pub(super) fn test(project: &Project) -> Result {
     run(project.cargo().args(["test", "--locked", "--workspace"]))?;
     check_negative_luau_fixtures(project)
+}
+
+/// 根据给定的包列表或 `--workspace` 运行 `cargo check --benches` 与 `cargo test`。
+pub(super) fn run_rust_packages(project: &Project, arguments: &[&str]) -> Result {
+    let [argument] = arguments else {
+        return Err(
+            "用法：cargo run --locked --package xtask -- test-rust '<JSON package list>|--workspace'"
+                .into(),
+        );
+    };
+    if *argument == "--workspace" {
+        return run_workspace_rust_tests(project);
+    }
+    let packages: Vec<String> = serde_json::from_str(argument)
+        .map_err(|error| format!("解析 Rust package 列表失败：{error}"))?;
+    if packages.iter().any(String::is_empty) {
+        return Err("Rust package 列表包含空名称".into());
+    }
+    let packages: BTreeSet<String> = packages.into_iter().collect();
+    run_rust_packages_set(project, &packages)
+}
+
+fn run_workspace_rust_tests(project: &Project) -> Result {
+    run(project
+        .cargo()
+        .args(["check", "--locked", "--workspace", "--benches"]))?;
+    run(project.cargo().args(["test", "--locked", "--workspace"]))
+}
+
+fn run_rust_packages_set(project: &Project, packages: &BTreeSet<String>) -> Result {
+    println!("Rust 测试 package：{}", test_scope::display_set(packages));
+    if packages.is_empty() {
+        return Ok(());
+    }
+    let mut check = project.cargo();
+    check.args(["check", "--locked", "--benches"]);
+    let mut test = project.cargo();
+    test.args(["test", "--locked"]);
+    for package in packages {
+        check.args(["-p", package]);
+        test.args(["-p", package]);
+    }
+    run(&mut check)?;
+    run(&mut test)
 }
 
 pub(super) fn scenario(path: &Path) -> Result {
@@ -424,4 +468,111 @@ fn expect_fixture_failure(
         .into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::{ExitStatus, Output};
+
+    #[cfg(not(miri))]
+    use super::run_rust_packages;
+    use super::{luau_diagnostics, only_luau_diagnostic};
+    #[cfg(not(miri))]
+    use crate::{Result, paths::Project};
+
+    fn fake_output(stderr: &str) -> Output {
+        Output {
+            status: ExitStatus::default(),
+            stdout: Vec::new(),
+            stderr: stderr.as_bytes().to_vec(),
+        }
+    }
+
+    #[test]
+    fn luau_diagnostics_skips_blank_and_info_lines() {
+        let stderr = "\n[INFO] loading definitions\n\nfoo.luau(1,2): TypeError: mismatch\n[INFO] done\nbar.luau(3,4): LocalUnused: x\n";
+        let lines: Vec<_> = luau_diagnostics(stderr).collect();
+        assert_eq!(
+            lines,
+            vec![
+                "foo.luau(1,2): TypeError: mismatch",
+                "bar.luau(3,4): LocalUnused: x",
+            ]
+        );
+    }
+
+    #[test]
+    fn only_luau_diagnostic_matches_single_normalized_entry_and_rejects_mismatches() {
+        let fixture = "tests/luau/fixtures/negative/toolchain/type-mismatch.luau";
+        let windows_stderr = "[INFO] start\ntests\\luau\\fixtures\\negative\\toolchain\\type-mismatch.luau(3,1-5): TypeError: Type 'string' could not be converted into 'number'\n";
+        assert!(
+            only_luau_diagnostic(
+                &fake_output(windows_stderr),
+                fixture,
+                "TypeError",
+                &["'string'", "'number'"],
+            ),
+            "应接受带反斜杠路径且匹配唯一诊断的 stderr"
+        );
+
+        let multiple = format!(
+            "{fixture}(3,1): TypeError: 'string' 'number'\n{fixture}(4,1): LocalUnused: 'x'\n"
+        );
+        assert!(
+            !only_luau_diagnostic(
+                &fake_output(&multiple),
+                fixture,
+                "TypeError",
+                &["'string'", "'number'"],
+            ),
+            "存在多条诊断时应返回 false"
+        );
+
+        let wrong_code = format!("{fixture}(3,1): LocalUnused: 'string' 'number'\n");
+        assert!(
+            !only_luau_diagnostic(
+                &fake_output(&wrong_code),
+                fixture,
+                "TypeError",
+                &["'string'", "'number'"],
+            ),
+            "诊断码不匹配时应返回 false"
+        );
+
+        let missing_fragment = format!("{fixture}(3,1): TypeError: 'string'\n");
+        assert!(
+            !only_luau_diagnostic(
+                &fake_output(&missing_fragment),
+                fixture,
+                "TypeError",
+                &["'string'", "'number'"],
+            ),
+            "缺少预期片段时应返回 false"
+        );
+    }
+
+    #[cfg(not(miri))]
+    #[test]
+    fn run_rust_packages_validates_json_package_list_arguments() -> Result {
+        let project = Project::load()?;
+
+        assert!(
+            run_rust_packages(&project, &["[]"]).is_ok(),
+            "空 JSON 包列表应被接受"
+        );
+        assert!(run_rust_packages(&project, &[]).is_err(), "缺少参数应报错");
+        assert!(
+            run_rust_packages(&project, &["[]", "extra"]).is_err(),
+            "多余参数应报错"
+        );
+        assert!(
+            run_rust_packages(&project, &["not-json"]).is_err(),
+            "非法 JSON 应报错"
+        );
+        assert!(
+            run_rust_packages(&project, &[r#"["historia-core",""]"#]).is_err(),
+            "含空包名应报错"
+        );
+        Ok(())
+    }
 }

@@ -11,13 +11,17 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
-use crate::locale::{lookup, normalize_locale};
-use crate::scene::{Placement, STAGING_DIR, Scene};
+use crate::locale::lookup;
+use crate::scene::Scene;
 use historia_core::{DomainError, Id, Session, TriggerRules, World};
 use serde::{Deserialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 
+/// 工作坊临时暂存子目录名，包发现阶段会忽略该目录。
+pub(crate) const STAGING_DIR: &str = ".workshop";
 const MANIFEST: &str = "scenario.toml";
+const WORLD_FILE: &str = "world.toml";
+const SCENE_FILE: &str = "scene.toml";
 const SCHEMA_VERSION: u32 = 1;
 const API_VERSION: u32 = 2;
 // 清单、世界数据、入口源码和词表的单个 UTF-8 文件大小上限为 1 MiB。
@@ -41,6 +45,7 @@ pub struct Scenario {
     pub source: String,
     pub scene: Scene,
     pub editor_schema: Option<u32>,
+    loaded_paths: Vec<PathBuf>,
     digest: String,
 }
 
@@ -55,6 +60,11 @@ impl Scenario {
     /// 返回实际校验和加载的文件内容摘要。
     pub fn content_digest(&self) -> &str {
         &self.digest
+    }
+
+    /// 返回本包加载阶段校验过的受管相对文件路径清单。
+    pub(crate) fn loaded_paths(&self) -> &[PathBuf] {
+        &self.loaded_paths
     }
 
     /// 用本包的初始世界、事件规则和种子创建会话。
@@ -97,6 +107,18 @@ impl ScenarioSummary {
     }
 }
 
+/// 不透明的 TOML 解析错误包装，避免向公开 API 暴露第三方错误类型。
+#[derive(Debug)]
+pub struct TomlError(Box<toml::de::Error>);
+
+impl fmt::Display for TomlError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
+
+impl Error for TomlError {}
+
 /// 保留来源路径的单包或发现目录诊断。
 #[derive(Debug)]
 pub enum PackageError {
@@ -106,7 +128,7 @@ pub enum PackageError {
     },
     Toml {
         path: PathBuf,
-        source: Box<toml::de::Error>,
+        source: TomlError,
     },
     Version {
         path: PathBuf,
@@ -166,7 +188,7 @@ impl Error for PackageError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Io { source, .. } => Some(source),
-            Self::Toml { source, .. } => Some(source.as_ref()),
+            Self::Toml { source, .. } => Some(source),
             Self::Domain { source, .. } => Some(source),
             _ => None,
         }
@@ -180,47 +202,61 @@ impl Error for PackageError {
 pub fn load(path: &Path) -> Result<Scenario, PackageError> {
     let root = canonical_directory(path)?;
     let mut files = PackageFiles::new(&root);
-    let data = files.toml(Path::new(MANIFEST))?;
-    let manifest = Manifest::validate(root.join(MANIFEST), data)?;
-    let loaded_catalogs =
-        catalogs::load(&mut files, &manifest.default_locale, &manifest.title_key)?;
+    let layout = collect_layout(&mut files)?;
+    let loaded_paths = layout.managed_paths();
+    let loaded_catalogs = catalogs::load(
+        &mut files,
+        layout.locale_files,
+        &layout.manifest.default_locale,
+        &layout.manifest.title_key,
+    )?;
     let catalogs = loaded_catalogs.messages;
     let catalog_paths = loaded_catalogs.paths;
     let (world, triggers) = world::load(
         &mut files,
-        catalogs[&manifest.default_locale].keys().cloned(),
+        catalogs[&layout.manifest.default_locale].keys().cloned(),
     )?;
-    if manifest.api_version < 2 && triggers != TriggerRules::default() {
+    if layout.manifest.api_version < 2 && triggers != TriggerRules::default() {
         return Err(invalid(
             &root.join(MANIFEST),
             "conditional and random events require api_version = 2",
         ));
     }
-    catalogs::validate_choice_keys(&root, &catalog_paths, &manifest.default_locale, &world)?;
-    let source = files.text(&manifest.entry_path)?.to_owned();
-    let scene = load_scene(&mut files)?;
+    catalogs::validate_choice_keys(
+        &root,
+        &catalog_paths,
+        &layout.manifest.default_locale,
+        &world,
+    )?;
+    let source = files.text(&layout.manifest.entry_path)?.to_owned();
+    let scene = if layout.has_scene {
+        load_scene(&mut files)?
+    } else {
+        Scene::default()
+    };
     let digest = files.digest();
-    let world_source = files.take_text(Path::new("world.toml"))?;
+    let world_source = files.take_text(Path::new(WORLD_FILE))?;
     let catalog_sources = catalog_paths
         .iter()
         .map(|(locale, path)| Ok((locale.clone(), files.take_text(path)?)))
         .collect::<Result<_, PackageError>>()?;
     Ok(Scenario {
-        id: manifest.id,
-        version: manifest.version,
-        api_version: manifest.api_version,
-        title_key: manifest.title_key,
-        default_locale: manifest.default_locale,
+        id: layout.manifest.id,
+        version: layout.manifest.version,
+        api_version: layout.manifest.api_version,
+        title_key: layout.manifest.title_key,
+        default_locale: layout.manifest.default_locale,
         world,
         triggers,
         catalogs,
         catalog_paths,
         world_source,
         catalog_sources,
-        entry_path: manifest.entry_path,
+        entry_path: layout.manifest.entry_path,
         source,
         scene,
-        editor_schema: manifest.editor_schema,
+        editor_schema: layout.manifest.editor_schema,
+        loaded_paths,
         digest,
     })
 }
@@ -297,12 +333,6 @@ fn discover_one(root: &Path, path: &Path) -> Result<Option<ScenarioSummary>, Pac
     }))
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct TitleCatalog {
-    messages: BTreeMap<String, String>,
-}
-
 fn read_titles(root: &Path, manifest: &Manifest) -> (BTreeMap<String, String>, Vec<String>) {
     let locale_files = match catalogs::locale_files(root) {
         Ok(files) => files,
@@ -317,7 +347,7 @@ fn read_titles(root: &Path, manifest: &Manifest) -> (BTreeMap<String, String>, V
         .map(|error| error.to_string())
         .collect::<Vec<_>>();
     for catalogs::LocaleFile { locale, relative } in locale_files.files {
-        match read_toml::<TitleCatalog>(root, &relative) {
+        match read_toml::<catalogs::CatalogData>(root, &relative) {
             Ok(catalog) if !locale_files.collisions.contains(&locale) => {
                 let Some(title) = catalog.messages.get(&manifest.title_key) else {
                     continue;
@@ -409,17 +439,12 @@ impl Manifest {
             return Err(invalid(&path, "invalid content version"));
         }
         catalogs::validate_key(&path, &data.title_key)?;
-        catalogs::validate_language(&path, &data.default_locale)?;
+        let default_locale = catalogs::validate_language(&path, &data.default_locale)?;
         Ok(Self {
             id: parse_id(&path, "id", data.id)?,
             version: data.version,
             api_version: data.api_version,
-            default_locale: normalize_locale(&data.default_locale).ok_or_else(|| {
-                invalid(
-                    &path,
-                    format_args!("invalid locale {:?}", data.default_locale),
-                )
-            })?,
+            default_locale,
             title_key: data.title_key,
             entry_path: entry_path(&path, &data.entry)?,
             editor_schema: data.editor_schema,
@@ -458,7 +483,7 @@ pub(super) fn read_toml<T: DeserializeOwned>(
 fn parse_toml<T: DeserializeOwned>(path: PathBuf, text: &str) -> Result<T, PackageError> {
     toml::from_str(text).map_err(|source| PackageError::Toml {
         path,
-        source: Box::new(source),
+        source: TomlError(Box::new(source)),
     })
 }
 
@@ -562,26 +587,52 @@ fn canonical_directory(path: &Path) -> Result<PathBuf, PackageError> {
     Ok(target)
 }
 
-pub(super) fn source_digest(path: &Path) -> Result<String, PackageError> {
-    let root = canonical_directory(path)?;
-    let mut files = PackageFiles::new(&root);
+struct PackageLayout {
+    manifest: Manifest,
+    locale_files: Vec<catalogs::LocaleFile>,
+    has_scene: bool,
+}
+
+impl PackageLayout {
+    fn managed_paths(&self) -> Vec<PathBuf> {
+        let mut paths = Vec::with_capacity(self.locale_files.len() + 4);
+        paths.push(PathBuf::from(MANIFEST));
+        paths.extend(self.locale_files.iter().map(|file| file.relative.clone()));
+        paths.push(PathBuf::from(WORLD_FILE));
+        paths.push(self.manifest.entry_path.clone());
+        if self.has_scene {
+            paths.push(PathBuf::from(SCENE_FILE));
+        }
+        paths
+    }
+}
+
+fn collect_layout(files: &mut PackageFiles<'_>) -> Result<PackageLayout, PackageError> {
+    let root = files.root;
     let manifest = Manifest::validate(root.join(MANIFEST), files.toml(Path::new(MANIFEST))?)?;
-    let locales = catalogs::locale_files(&root)?;
+    let locales = catalogs::locale_files(root)?;
     if let Some(error) = locales.diagnostics.into_iter().next() {
         return Err(error);
     }
-    for locale in locales.files {
-        files.text(&locale.relative)?;
-    }
-    files.text(Path::new("world.toml"))?;
-    files.text(&manifest.entry_path)?;
-    let scene = Path::new("scene.toml");
-    match fs::symlink_metadata(root.join(scene)) {
-        Ok(_) => {
-            files.text(scene)?;
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(io_error(&root.join(scene), error)),
+    let scene_path = root.join(SCENE_FILE);
+    let has_scene = match fs::symlink_metadata(&scene_path) {
+        Ok(_) => true,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+        Err(error) => return Err(io_error(&scene_path, error)),
+    };
+    Ok(PackageLayout {
+        manifest,
+        locale_files: locales.files,
+        has_scene,
+    })
+}
+
+pub(super) fn source_digest(path: &Path) -> Result<String, PackageError> {
+    let root = canonical_directory(path)?;
+    let mut files = PackageFiles::new(&root);
+    let layout = collect_layout(&mut files)?;
+    for relative in layout.managed_paths() {
+        files.text(&relative)?;
     }
     Ok(files.digest())
 }
@@ -596,33 +647,11 @@ pub(super) fn contained_path(root: &Path, path: &Path) -> Result<PathBuf, Packag
     Ok(target)
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SceneFile {
-    #[serde(default)]
-    objects: Vec<Placement>,
-}
-
 fn load_scene(files: &mut PackageFiles<'_>) -> Result<Scene, PackageError> {
-    let root = files.root;
-    let path = root.join("scene.toml");
-    match fs::symlink_metadata(&path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Scene::default()),
-        Err(error) => {
-            return Err(PackageError::Io {
-                path,
-                source: error,
-            });
-        }
-        Ok(_) => {}
-    }
-    let data: SceneFile = files.toml(Path::new("scene.toml"))?;
-    let scene = Scene {
-        objects: data.objects,
-    };
+    let scene: Scene = files.toml(Path::new(SCENE_FILE))?;
     scene
         .validate()
-        .map_err(|detail| invalid(&root.join("scene.toml"), detail))?;
+        .map_err(|detail| invalid(&files.root.join(SCENE_FILE), detail))?;
     Ok(scene)
 }
 

@@ -11,7 +11,8 @@ use bevy::ui_widgets::{Activate, Button, observe};
 use historia_luau::Scenario;
 use historia_luau::workshop::{Draft, Placement, Prefab, Scene};
 
-use crate::navigation::{EditorRequest, Page};
+use crate::handoff::{PreviewStatus, WorkshopCommand, WorkshopFeedback};
+use crate::navigation::{Page, WorkshopOpenRequest};
 
 mod console;
 mod source;
@@ -72,10 +73,18 @@ enum Layout {
 #[derive(Default, Resource)]
 struct EditorInput(Option<Action>);
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum OpenState {
+    #[default]
+    Ready,
+    Loading,
+    Failed,
+}
+
 #[derive(Resource)]
 struct Editor {
     draft: Draft,
-    open_failed: bool,
+    open_state: OpenState,
     scroll: Vec2,
     prefab: Prefab,
     erase: bool,
@@ -86,31 +95,34 @@ struct Editor {
     draft_revision: u64,
     published_revision: Option<u64>,
     published_path: Option<PathBuf>,
-    pending_publish: Option<PublishPreparation>,
-    pending_preview: Option<PreviewPreparation>,
+    pending_job: Option<EditorJob>,
 }
 
-enum PublishPreparation {
+enum PendingWork<T> {
     CheckingSource,
-    Writing {
+    Running {
         revision: u64,
-        receiver: Mutex<Receiver<WorkResult<PathBuf>>>,
+        receiver: Mutex<Receiver<WorkResult<T>>>,
     },
 }
 
-enum PreviewPreparation {
-    CheckingSource,
-    Building {
-        revision: u64,
-        receiver: Mutex<Receiver<WorkResult<Arc<Scenario>>>>,
-    },
+enum EditorJob {
+    Publish(PendingWork<PathBuf>),
+    Preview(PendingWork<Arc<Scenario>>),
+}
+
+enum PollOutcome<T> {
+    Pending,
+    Stale,
+    SourceChanged,
+    Completed(Result<T, String>),
 }
 
 impl Default for Editor {
     fn default() -> Self {
         Self {
             draft: Draft::default(),
-            open_failed: false,
+            open_state: OpenState::Ready,
             scroll: Vec2::ZERO,
             prefab: Prefab::Building,
             erase: false,
@@ -121,15 +133,36 @@ impl Default for Editor {
             draft_revision: 0,
             published_revision: None,
             published_path: None,
-            pending_publish: None,
-            pending_preview: None,
+            pending_job: None,
         }
     }
 }
 
 impl Editor {
+    fn is_ready(&self) -> bool {
+        self.open_state == OpenState::Ready
+    }
+
+    fn is_loading_source(&self) -> bool {
+        self.open_state == OpenState::Loading
+    }
+
     fn busy(&self) -> bool {
-        self.pending_publish.is_some() || self.pending_preview.is_some()
+        self.pending_job.is_some()
+    }
+
+    fn is_publishing(&self) -> bool {
+        matches!(self.pending_job, Some(EditorJob::Publish(_)))
+    }
+
+    fn is_running_job(&self) -> bool {
+        matches!(
+            self.pending_job,
+            Some(
+                EditorJob::Publish(PendingWork::Running { .. })
+                    | EditorJob::Preview(PendingWork::Running { .. })
+            )
+        )
     }
 
     fn invalidate_view(&mut self) {
@@ -142,7 +175,10 @@ pub(super) struct WorkshopPlugin;
 
 impl Plugin for WorkshopPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<EditorRequest>()
+        app.init_resource::<WorkshopOpenRequest>()
+            .init_resource::<WorkshopCommand>()
+            .init_resource::<PreviewStatus>()
+            .init_resource::<WorkshopFeedback>()
             .init_resource::<EditorInput>()
             .add_systems(OnEnter(Page::Workshop), enter)
             .add_systems(OnExit(Page::Workshop), leave)
@@ -153,8 +189,7 @@ impl Plugin for WorkshopPlugin {
                     sync_editor_fields,
                     apply_action,
                     poll_source,
-                    poll_publish,
-                    poll_preview,
+                    poll_job,
                     render,
                     console::update,
                 )
@@ -165,16 +200,19 @@ impl Plugin for WorkshopPlugin {
     }
 }
 
-fn watch_in_preview(page: Res<State<Page>>, request: Res<EditorRequest>) -> bool {
-    request.preview_active && matches!(*page.get(), Page::Loading | Page::InSession)
+fn watch_in_preview(page: Res<State<Page>>, preview: Res<PreviewStatus>) -> bool {
+    preview.active && matches!(*page.get(), Page::Loading | Page::InSession)
 }
 
 fn enter(
     mut commands: Commands,
     mut existing: Option<ResMut<Editor>>,
-    mut request: ResMut<EditorRequest>,
+    mut open_request: ResMut<WorkshopOpenRequest>,
+    mut command: ResMut<WorkshopCommand>,
+    mut preview: ResMut<PreviewStatus>,
+    mut feedback: ResMut<WorkshopFeedback>,
 ) {
-    if !std::mem::take(&mut request.fresh)
+    if !std::mem::take(&mut open_request.fresh)
         && let Some(editor) = existing.as_deref_mut()
     {
         if let Some(source) = &mut editor.source {
@@ -182,13 +220,16 @@ fn enter(
         }
         return;
     }
-    request.prepared_preview = None;
-    request.console_open = false;
-    request.trace_lines.clear();
-    request.diagnostic = None;
+    command.prepared_preview = None;
+    preview.trace_lines.clear();
+    feedback.reset();
     let editor = Editor {
-        open_failed: request.open.is_some(),
-        source: request.open.clone().map(SourceWatch::new),
+        open_state: if open_request.open.is_some() {
+            OpenState::Loading
+        } else {
+            OpenState::Ready
+        },
+        source: open_request.open.clone().map(SourceWatch::new),
         ..default()
     };
     if let Some(existing) = existing.as_deref_mut() {
@@ -258,7 +299,9 @@ fn sync_editor_fields(
 fn apply_action(
     mut input: ResMut<EditorInput>,
     mut editor: Option<ResMut<Editor>>,
-    mut request: ResMut<EditorRequest>,
+    open_request: Res<WorkshopOpenRequest>,
+    mut command: ResMut<WorkshopCommand>,
+    mut feedback: ResMut<WorkshopFeedback>,
     mut next: ResMut<NextState<Page>>,
 ) {
     let Some(action) = input.0.take() else {
@@ -269,7 +312,7 @@ fn apply_action(
     };
     match action {
         Action::ToggleConsole => {
-            request.console_open = !request.console_open;
+            feedback.toggle_console();
             return;
         }
         Action::ValidateSource if !editor.busy() => {
@@ -278,12 +321,12 @@ fn apply_action(
             }
             return;
         }
-        Action::Back if editor.pending_publish.is_none() => {
-            editor.pending_preview = None;
-            request.prepared_preview = None;
+        Action::Back if !editor.is_publishing() => {
+            editor.pending_job = None;
+            command.prepared_preview = None;
             next.set(Page::Menu);
         }
-        _ if editor.busy() || editor.open_failed => return,
+        _ if editor.busy() || !editor.is_ready() => return,
         Action::SelectPrefab(prefab) => {
             editor.prefab = prefab;
             editor.erase = false;
@@ -301,21 +344,21 @@ fn apply_action(
             undo_scene(editor);
         }
         Action::Save => {
-            request.diagnostic = None;
+            feedback.clear_diagnostic();
             if let Some(source) = &mut editor.source {
                 source.request_check();
-                editor.pending_publish = Some(PublishPreparation::CheckingSource);
+                editor.pending_job = Some(EditorJob::Publish(PendingWork::CheckingSource));
             } else {
-                prepare_publish(editor, &mut request, None);
+                prepare_publish(editor, &open_request, &mut feedback, None);
             }
         }
         Action::Preview => {
-            request.diagnostic = None;
+            feedback.clear_diagnostic();
             if let Some(source) = &mut editor.source {
                 source.request_check();
-                editor.pending_preview = Some(PreviewPreparation::CheckingSource);
+                editor.pending_job = Some(EditorJob::Preview(PendingWork::CheckingSource));
             } else {
-                prepare_preview(editor, &mut request, None);
+                prepare_preview(editor, &mut feedback, None);
             }
         }
         Action::Back | Action::ValidateSource => {}
@@ -323,17 +366,15 @@ fn apply_action(
     editor.invalidate_view();
 }
 
-fn poll_source(mut editor: Option<ResMut<Editor>>, mut request: ResMut<EditorRequest>) {
+fn poll_source(
+    mut editor: Option<ResMut<Editor>>,
+    open_request: Res<WorkshopOpenRequest>,
+    mut feedback: ResMut<WorkshopFeedback>,
+) {
     let Some(editor) = editor.as_deref_mut() else {
         return;
     };
-    if matches!(
-        editor.pending_preview,
-        Some(PreviewPreparation::Building { .. })
-    ) || matches!(
-        editor.pending_publish,
-        Some(PublishPreparation::Writing { .. })
-    ) {
+    if editor.is_running_job() {
         return;
     }
     let Some(source) = &mut editor.source else {
@@ -342,58 +383,152 @@ fn poll_source(mut editor: Option<ResMut<Editor>>, mut request: ResMut<EditorReq
     if !source.poll() {
         return;
     }
-    if editor.open_failed {
+    if editor.open_state != OpenState::Ready {
         if let Some(opened) = &source.opened {
             editor.draft = opened.clone();
-            if request.copy {
+            if open_request.copy {
                 editor.draft.id = format!("{}-copy", editor.draft.id);
             } else {
                 editor.published_revision = Some(editor.draft_revision);
                 editor.published_path = Some(source.path.clone());
             }
-            editor.open_failed = false;
+            editor.open_state = OpenState::Ready;
             editor.invalidate_view();
         } else {
-            request.console_open = true;
+            editor.open_state = OpenState::Failed;
+            feedback.set_console_open(true);
         }
     }
-    if matches!(
-        editor.pending_preview,
-        Some(PreviewPreparation::CheckingSource)
-    ) {
-        if let Some(preview) = editor.source.as_ref().and_then(SourceWatch::candidate) {
-            prepare_preview(editor, &mut request, Some(preview));
-        } else {
-            editor.pending_preview = None;
-            request.console_open = true;
-            request.diagnostic =
-                Some("没有可用于试玩的来源快照 / No verified source for preview".into());
+    match editor.pending_job {
+        Some(EditorJob::Preview(PendingWork::CheckingSource)) => {
+            if let Some(preview) = editor.source.as_ref().and_then(SourceWatch::candidate) {
+                prepare_preview(editor, &mut feedback, Some(preview));
+            } else {
+                editor.pending_job = None;
+                feedback.set_console_open(true);
+                feedback
+                    .set_diagnostic("没有可用于试玩的来源快照 / No verified source for preview");
+            }
+            editor.invalidate_view();
         }
-        editor.invalidate_view();
-    } else if matches!(
-        editor.pending_publish,
-        Some(PublishPreparation::CheckingSource)
-    ) {
-        if let Some(candidate) = editor
-            .source
-            .as_ref()
-            .filter(|source| source.status == SourceStatus::Valid)
-            .and_then(SourceWatch::candidate)
-        {
-            prepare_publish(editor, &mut request, Some(candidate));
-        } else {
-            editor.pending_publish = None;
-            request.console_open = true;
-            request.diagnostic =
-                Some("来源校验失败，无法发布 / Save requires a verified source".into());
+        Some(EditorJob::Publish(PendingWork::CheckingSource)) => {
+            if let Some(candidate) = editor
+                .source
+                .as_ref()
+                .filter(|source| source.status == SourceStatus::Valid)
+                .and_then(SourceWatch::candidate)
+            {
+                prepare_publish(editor, &open_request, &mut feedback, Some(candidate));
+            } else {
+                editor.pending_job = None;
+                feedback.set_console_open(true);
+                feedback.set_diagnostic("来源校验失败，无法发布 / Save requires a verified source");
+            }
+            editor.invalidate_view();
         }
-        editor.invalidate_view();
+        _ => {}
     }
+}
+
+fn poll_pending_work<T>(
+    work: &mut PendingWork<T>,
+    draft_revision: u64,
+    disconnected_message: &str,
+) -> PollOutcome<T> {
+    let PendingWork::Running { revision, receiver } = work else {
+        return PollOutcome::Pending;
+    };
+    let received = match receiver.get_mut() {
+        Ok(receiver) => receiver.try_recv(),
+        Err(_) => Err(TryRecvError::Disconnected),
+    };
+    let result = match received {
+        Ok(result) => result,
+        Err(TryRecvError::Empty) => return PollOutcome::Pending,
+        Err(TryRecvError::Disconnected) => {
+            WorkResult::Complete(Err(disconnected_message.to_owned()))
+        }
+    };
+    if *revision != draft_revision {
+        return PollOutcome::Stale;
+    }
+    match result {
+        WorkResult::Complete(result) => PollOutcome::Completed(result),
+        WorkResult::SourceChanged => PollOutcome::SourceChanged,
+    }
+}
+
+fn poll_job(
+    mut editor: Option<ResMut<Editor>>,
+    mut command: ResMut<WorkshopCommand>,
+    mut feedback: ResMut<WorkshopFeedback>,
+) {
+    let Some(editor) = editor.as_deref_mut() else {
+        return;
+    };
+    let Some(mut job) = editor.pending_job.take() else {
+        return;
+    };
+    let draft_revision = editor.draft_revision;
+    match &mut job {
+        EditorJob::Preview(work) => {
+            match poll_pending_work(work, draft_revision, "后台试玩准备任务意外退出") {
+                PollOutcome::Pending => {
+                    editor.pending_job = Some(job);
+                    return;
+                }
+                PollOutcome::Stale => {
+                    feedback.set_diagnostic("准备试玩期间草稿发生变化，已保留当前编辑");
+                }
+                PollOutcome::SourceChanged => {
+                    if let Some(source) = &mut editor.source {
+                        source.request_check();
+                        editor.pending_job = Some(EditorJob::Preview(PendingWork::CheckingSource));
+                    }
+                }
+                PollOutcome::Completed(Ok(scenario)) => {
+                    command.prepared_preview = Some(scenario);
+                }
+                PollOutcome::Completed(Err(error)) => {
+                    feedback.set_console_open(true);
+                    feedback.set_diagnostic(error);
+                }
+            }
+        }
+        EditorJob::Publish(work) => {
+            match poll_pending_work(work, draft_revision, "后台保存任务意外退出") {
+                PollOutcome::Pending => {
+                    editor.pending_job = Some(job);
+                    return;
+                }
+                PollOutcome::Stale => {
+                    feedback.set_diagnostic("保存期间草稿发生变化，已保留当前编辑");
+                }
+                PollOutcome::SourceChanged => {
+                    if let Some(source) = &mut editor.source {
+                        source.request_check();
+                        editor.pending_job = Some(EditorJob::Publish(PendingWork::CheckingSource));
+                    }
+                }
+                PollOutcome::Completed(Ok(path)) => {
+                    feedback.clear_diagnostic();
+                    command.rescan = true;
+                    editor.published_revision = Some(editor.draft_revision);
+                    editor.published_path = Some(path);
+                }
+                PollOutcome::Completed(Err(error)) => {
+                    feedback.set_console_open(true);
+                    feedback.set_diagnostic(error);
+                }
+            }
+        }
+    }
+    editor.invalidate_view();
 }
 
 fn prepare_preview(
     editor: &mut Editor,
-    request: &mut EditorRequest,
+    feedback: &mut WorkshopFeedback,
     source: Option<SourceCandidate>,
 ) {
     let draft = editor.draft.clone();
@@ -410,79 +545,38 @@ fn prepare_preview(
             let _ = sender.send(result);
         }) {
         Ok(_) => {
-            editor.pending_preview = Some(PreviewPreparation::Building {
+            editor.pending_job = Some(EditorJob::Preview(PendingWork::Running {
                 revision: editor.draft_revision,
                 receiver: Mutex::new(receiver),
-            });
+            }));
         }
         Err(error) => {
-            editor.pending_preview = None;
-            request.diagnostic = Some(format!(
+            editor.pending_job = None;
+            feedback.set_console_open(true);
+            feedback.set_diagnostic(format!(
                 "无法启动试玩准备 / Could not prepare preview: {error}"
             ));
         }
     }
 }
 
-fn poll_preview(mut editor: Option<ResMut<Editor>>, mut request: ResMut<EditorRequest>) {
-    let Some(editor) = editor.as_deref_mut() else {
-        return;
-    };
-    let Some(PreviewPreparation::Building { revision, receiver }) = &mut editor.pending_preview
-    else {
-        return;
-    };
-    let received = match receiver.get_mut() {
-        Ok(receiver) => receiver.try_recv(),
-        Err(_) => Err(TryRecvError::Disconnected),
-    };
-    let result = match received {
-        Ok(result) => result,
-        Err(TryRecvError::Empty) => return,
-        Err(TryRecvError::Disconnected) => {
-            WorkResult::Complete(Err("后台试玩准备任务意外退出".to_owned()))
-        }
-    };
-    let stale = *revision != editor.draft_revision;
-    editor.pending_preview = None;
-    if stale {
-        request.diagnostic = Some("准备试玩期间草稿发生变化，已保留当前编辑".to_owned());
-    } else {
-        match result {
-            WorkResult::Complete(Ok(scenario)) => {
-                request.prepared_preview = Some(scenario);
-            }
-            WorkResult::Complete(Err(error)) => {
-                request.console_open = true;
-                request.diagnostic = Some(error);
-            }
-            WorkResult::SourceChanged => {
-                if let Some(source) = &mut editor.source {
-                    source.request_check();
-                    editor.pending_preview = Some(PreviewPreparation::CheckingSource);
-                }
-            }
-        }
-    }
-    editor.invalidate_view();
-}
-
 fn prepare_publish(
     editor: &mut Editor,
-    request: &mut EditorRequest,
+    open_request: &WorkshopOpenRequest,
+    feedback: &mut WorkshopFeedback,
     source: Option<SourceCandidate>,
 ) {
-    editor.pending_publish = None;
-    let Some(catalog) = request.catalog.clone() else {
-        request.diagnostic = Some("未配置模组目录 / Mod directory is not configured".into());
+    editor.pending_job = None;
+    let Some(catalog) = open_request.catalog.clone() else {
+        feedback.set_diagnostic("未配置模组目录 / Mod directory is not configured");
         return;
     };
     if editor.published_revision == Some(editor.draft_revision) {
-        request.diagnostic = Some("模组已保存 / Mod already saved".into());
+        feedback.set_diagnostic("模组已保存 / Mod already saved");
         return;
     }
     let draft = editor.draft.clone();
-    let official = request.official_catalog.clone();
+    let official = open_request.official_catalog.clone();
     let (sender, receiver) = mpsc::channel();
     match thread::Builder::new()
         .name("historia-workshop-publish".to_owned())
@@ -498,60 +592,18 @@ fn prepare_publish(
             let _ = sender.send(result);
         }) {
         Ok(_) => {
-            editor.pending_publish = Some(PublishPreparation::Writing {
+            editor.pending_job = Some(EditorJob::Publish(PendingWork::Running {
                 revision: editor.draft_revision,
                 receiver: Mutex::new(receiver),
-            });
+            }));
         }
         Err(error) => {
-            request.diagnostic = Some(format!(
+            feedback.set_console_open(true);
+            feedback.set_diagnostic(format!(
                 "无法启动后台保存 / Could not start background save: {error}"
             ));
         }
     }
-}
-
-fn poll_publish(mut editor: Option<ResMut<Editor>>, mut request: ResMut<EditorRequest>) {
-    let Some(editor) = editor.as_deref_mut() else {
-        return;
-    };
-    let Some(PublishPreparation::Writing { revision, receiver }) = &mut editor.pending_publish
-    else {
-        return;
-    };
-    let received = match receiver.get_mut() {
-        Ok(receiver) => receiver.try_recv(),
-        Err(_) => Err(TryRecvError::Disconnected),
-    };
-    let result = match received {
-        Ok(result) => result,
-        Err(TryRecvError::Disconnected) => {
-            WorkResult::Complete(Err("后台保存任务意外退出".to_owned()))
-        }
-        Err(TryRecvError::Empty) => return,
-    };
-    let stale = *revision != editor.draft_revision;
-    editor.pending_publish = None;
-    if stale {
-        request.diagnostic = Some("保存期间草稿发生变化，已保留当前编辑".to_owned());
-    } else {
-        match result {
-            WorkResult::Complete(Ok(path)) => {
-                request.diagnostic = None;
-                request.rescan = true;
-                editor.published_revision = Some(editor.draft_revision);
-                editor.published_path = Some(path);
-            }
-            WorkResult::Complete(Err(error)) => request.diagnostic = Some(error),
-            WorkResult::SourceChanged => {
-                if let Some(source) = &mut editor.source {
-                    source.request_check();
-                    editor.pending_publish = Some(PublishPreparation::CheckingSource);
-                }
-            }
-        }
-    }
-    editor.invalidate_view();
 }
 
 fn apply_layout(editor: &mut Editor, scene: Scene) {

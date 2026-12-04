@@ -3,15 +3,16 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
 use serde_json::Value;
 
+use crate::metadata::WorkspaceMetadata;
+use crate::paths::{self, ASAN_PACKAGES, MIRI_PACKAGES, Project};
 use crate::tools::{NIGHTLY, Tool, install_lock};
-use crate::{Result, command, paths::Project};
+use crate::{Result, command};
 
 const TOOLCHAIN_INSTALL_TIME: Duration = Duration::from_secs(900);
 const LINE_BASELINE: f64 = 85.0;
@@ -50,17 +51,21 @@ pub(crate) fn miri(project: &Project) -> Result {
         command::run(miri_command().arg("setup"))?;
     }
     // 这里执行领域和工具单测，嵌入 Luau VM 的测试由 AddressSanitizer 原生执行。
-    command::run(miri_command().args([
-        "test",
-        "--locked",
-        "-p",
-        "historia-core",
-        "--lib",
-        "-p",
-        "xtask",
-        "--bin",
-        "xtask",
-    ]))
+    let mut command = miri_command();
+    command.args(["test", "--locked"]);
+    for package in MIRI_PACKAGES {
+        command.args(["-p", package]);
+        match package {
+            "historia-core" => {
+                command.arg("--lib");
+            }
+            "xtask" => {
+                command.args(["--bin", "xtask"]);
+            }
+            _ => {}
+        }
+    }
+    command::run(&mut command)
 }
 
 pub(crate) fn sanitize(project: &Project) -> Result {
@@ -81,55 +86,54 @@ pub(crate) fn sanitize(project: &Project) -> Result {
 
     ensure_components(project, NIGHTLY, &["rust-src"])?;
     // 指定目标三元组，令 Cargo 只为目标 crate 应用 sanitizer 参数。
-    command::run(
-        cargo_on(project, NIGHTLY)
-            .env("CARGO_TARGET_DIR", project.root().join("target/asan"))
-            .env("CARGO_ENCODED_RUSTFLAGS", "-Zsanitizer=address")
-            .env("CARGO_ENCODED_RUSTDOCFLAGS", "-Zsanitizer=address")
-            .args([
-                "test",
-                "--locked",
-                "-p",
-                "historia-core",
-                "-p",
-                "historia-luau",
-                "-p",
-                "xtask",
-                "-Zbuild-std",
-                "--target",
-                host,
-            ]),
-    )
+    let mut command = cargo_on(project, NIGHTLY);
+    command
+        .env("CARGO_TARGET_DIR", project.root().join("target/asan"))
+        .env("CARGO_ENCODED_RUSTFLAGS", "-Zsanitizer=address")
+        .env("CARGO_ENCODED_RUSTDOCFLAGS", "-Zsanitizer=address")
+        .args(["test", "--locked"]);
+    for package in ASAN_PACKAGES {
+        command.args(["-p", package]);
+    }
+    command.args(["-Zbuild-std", "--target", host]);
+    command::run(&mut command)
 }
 
 pub(crate) fn coverage(project: &Project) -> Result {
     let toolchain = project.rust_toolchain()?;
     let toolchain = toolchain.as_str();
     let _lock = install_lock(project, "coverage")?;
+    let (directory, report_path, summary_path) = prepare_coverage_paths(project)?;
+
+    ensure_components(project, toolchain, &["llvm-tools"])?;
+    let tool = Tool::LlvmCov.install(project)?;
+    let mut cargo = cargo_on(project, toolchain);
+    let metadata = WorkspaceMetadata::load_no_deps_with(&mut cargo)?;
+    let packages = coverage_packages(&metadata)?;
+
+    run_llvm_cov(project, toolchain, &tool, &report_path)?;
+
+    let llvm_report = serde_json::from_slice(&fs::read(&report_path)?)?;
+    let summary = coverage_summary(&llvm_report, project.root(), &packages)?;
+    fs::write(&summary_path, &summary)?;
+    print!("{summary}");
+    println!("报告目录：{}", directory.display());
+    Ok(())
+}
+
+fn prepare_coverage_paths(project: &Project) -> Result<(PathBuf, PathBuf, PathBuf)> {
     let directory = project.root().join("target/rust-coverage");
     let report_path = directory.join("coverage.json");
     let summary_path = directory.join("summary.txt");
     fs::create_dir_all(&directory)?;
     // 先清理两个已知报告路径，检查失败时不会把上一次的报告当成新结果。
     for path in [&report_path, &summary_path] {
-        match fs::remove_file(path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-        }
+        paths::remove_file_if_exists(path)?;
     }
-    ensure_components(project, toolchain, &["llvm-tools"])?;
-    let tool = Tool::LlvmCov.install(project)?;
-    let output = command::output(cargo_on(project, toolchain).args([
-        "metadata",
-        "--locked",
-        "--no-deps",
-        "--format-version",
-        "1",
-    ]))?;
-    let metadata = serde_json::from_slice(&output.stdout)?;
-    let packages = coverage_packages(&metadata)?;
+    Ok((directory, report_path, summary_path))
+}
 
+fn run_llvm_cov(project: &Project, toolchain: &str, tool: &Path, report_path: &Path) -> Result {
     command::run(
         project
             .command("rustup")
@@ -150,15 +154,8 @@ pub(crate) fn coverage(project: &Project) -> Result {
                 "--summary-only",
             ])
             .args(["--ignore-filename-regex", TEST_SOURCES, "--output-path"])
-            .arg(&report_path),
-    )?;
-
-    let llvm_report = serde_json::from_slice(&fs::read(report_path)?)?;
-    let summary = coverage_summary(&llvm_report, project.root(), &packages)?;
-    fs::write(&summary_path, &summary)?;
-    print!("{summary}");
-    println!("报告目录：{}", directory.display());
-    Ok(())
+            .arg(report_path),
+    )
 }
 
 fn cargo_on(project: &Project, toolchain: &str) -> Command {
@@ -205,35 +202,13 @@ fn ensure_components(project: &Project, toolchain: &str, components: &[&str]) ->
     command::timed(&mut install, TOOLCHAIN_INSTALL_TIME)
 }
 
-fn coverage_packages(metadata: &Value) -> Result<BTreeMap<PathBuf, &str>> {
-    let members = metadata["workspace_members"]
-        .as_array()
-        .ok_or("Cargo metadata 缺少 workspace_members")?;
-    let packages = metadata["packages"]
-        .as_array()
-        .ok_or("Cargo metadata 缺少 packages")?;
+fn coverage_packages(metadata: &WorkspaceMetadata) -> Result<BTreeMap<PathBuf, String>> {
     let mut roots = BTreeMap::new();
-    for package in packages
-        .iter()
-        .filter(|package| members.contains(&package["id"]))
-    {
-        let name = package["name"].as_str().ok_or("Cargo metadata 缺少包名")?;
-        let manifest = package["manifest_path"]
-            .as_str()
-            .ok_or("Cargo metadata 缺少包 manifest")?;
-        let directory = Path::new(manifest)
-            .parent()
-            .ok_or("包 manifest 缺少父目录")?;
-        roots.insert(directory.canonicalize()?, name);
-        let targets = package["targets"]
-            .as_array()
-            .ok_or("Cargo metadata 缺少包的 targets")?;
-        for target in targets {
+    for package in &metadata.packages {
+        roots.insert(package.directory.canonicalize()?, package.name.clone());
+        for source in &package.targets {
             // Cargo 允许 bin 入口位于 crate 目录外，例如 .githooks/hooks.rs。
-            let source = target["src_path"]
-                .as_str()
-                .ok_or("Cargo metadata 缺少构建目标的源码路径")?;
-            roots.insert(Path::new(source).canonicalize()?, name);
+            roots.insert(source.canonicalize()?, package.name.clone());
         }
     }
     if roots.is_empty() {
@@ -279,7 +254,7 @@ impl Lines {
 fn coverage_summary(
     report: &Value,
     root: &Path,
-    packages: &BTreeMap<PathBuf, &str>,
+    packages: &BTreeMap<PathBuf, String>,
 ) -> Result<String> {
     if report["type"] != "llvm.coverage.json.export" {
         return Err("不支持的 LLVM coverage JSON 格式".into());
@@ -293,7 +268,7 @@ fn coverage_summary(
         .ok_or("LLVM coverage 缺少文件数据")?;
     let mut crates: BTreeMap<&str, Lines> = packages
         .values()
-        .map(|&name| (name, Lines::default()))
+        .map(|name| (name.as_str(), Lines::default()))
         .collect();
     let mut total = Lines::default();
     for file in files {
@@ -307,7 +282,7 @@ fn coverage_summary(
             .find_map(|directory| packages.get(directory))
         {
             let counts = &file["summary"]["lines"];
-            crates.entry(name).or_default().add(counts)?;
+            crates.entry(name.as_str()).or_default().add(counts)?;
             total.add(counts)?;
         }
     }
@@ -322,4 +297,147 @@ fn coverage_summary(
     }
     summary.push_str("统计排除独立测试源码、生成文件和第三方依赖。同文件内的测试计入统计。\n");
     Ok(summary)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::path::{Path, PathBuf};
+
+    use serde_json::json;
+
+    use super::{Lines, coverage_summary};
+    use crate::Result;
+
+    #[test]
+    fn lines_add_and_summary_handle_zero_valid_and_invalid_counts() -> Result {
+        let mut lines = Lines::default();
+        assert_eq!(lines.summary(), "无可执行行");
+
+        lines.add(&json!({"count": 100, "covered": 90}))?;
+        lines.add(&json!({"count": 100, "covered": 80}))?;
+        assert_eq!(lines.covered, 170);
+        assert_eq!(lines.count, 200);
+        assert_eq!(lines.summary(), "170/200 (85.00%，+0.00 个百分点)");
+
+        let mut below = Lines::default();
+        below.add(&json!({"count": 20, "covered": 15}))?;
+        assert_eq!(below.summary(), "15/20 (75.00%，-10.00 个百分点)");
+
+        let over = lines
+            .add(&json!({"count": 5, "covered": 6}))
+            .err()
+            .ok_or("已覆盖行数大于总行数应报错")?
+            .to_string();
+        assert!(over.contains("大于行总数"), "实际错误：{over}");
+
+        let missing = lines
+            .add(&json!({"covered": 1}))
+            .err()
+            .ok_or("缺少 count 应报错")?
+            .to_string();
+        assert!(missing.contains("缺少行总数"), "实际错误：{missing}");
+
+        let mut overflow = Lines {
+            covered: u64::MAX,
+            count: u64::MAX,
+        };
+        let overflow_err = overflow
+            .add(&json!({"count": 1, "covered": 1}))
+            .err()
+            .ok_or("行数溢出应报错")?
+            .to_string();
+        assert!(overflow_err.contains("溢出"), "实际错误：{overflow_err}");
+        Ok(())
+    }
+
+    #[test]
+    fn coverage_summary_aggregates_workspace_crates_and_ignores_third_party() -> Result {
+        let root = Path::new("/repo");
+        let packages = BTreeMap::from([
+            (
+                PathBuf::from("/repo/crates/historia-core"),
+                "historia-core".to_owned(),
+            ),
+            (PathBuf::from("/repo/crates/xtask"), "xtask".to_owned()),
+        ]);
+        let report = json!({
+            "type": "llvm.coverage.json.export",
+            "data": [{
+                "files": [
+                    {
+                        "filename": "crates/historia-core/src/lib.rs",
+                        "summary": { "lines": { "count": 10, "covered": 9 } }
+                    },
+                    {
+                        "filename": "crates/xtask/src/main.rs",
+                        "summary": { "lines": { "count": 10, "covered": 8 } }
+                    },
+                    {
+                        "filename": "/third_party/serde/src/lib.rs",
+                        "summary": { "lines": { "count": 100, "covered": 1 } }
+                    }
+                ]
+            }]
+        });
+
+        let summary = coverage_summary(&report, root, &packages)?;
+        assert!(
+            summary.contains("workspace  17/20 (85.00%，+0.00 个百分点)"),
+            "{summary}"
+        );
+        assert!(
+            summary.contains("historia-core  9/10 (90.00%，+5.00 个百分点)"),
+            "{summary}"
+        );
+        assert!(
+            summary.contains("xtask  8/10 (80.00%，-5.00 个百分点)"),
+            "{summary}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn coverage_summary_rejects_invalid_format_and_empty_first_party_lines() -> Result {
+        let root = Path::new("/repo");
+        let packages = BTreeMap::from([(PathBuf::from("/repo/crates/xtask"), "xtask".to_owned())]);
+
+        let bad_type = coverage_summary(&json!({"type": "other"}), root, &packages)
+            .err()
+            .ok_or("错误类型应报错")?
+            .to_string();
+        assert!(bad_type.contains("不支持的 LLVM coverage"), "{bad_type}");
+
+        let bad_data = coverage_summary(
+            &json!({"type": "llvm.coverage.json.export", "data": []}),
+            root,
+            &packages,
+        )
+        .err()
+        .ok_or("空 data 数组应报错")?
+        .to_string();
+        assert!(bad_data.contains("合并结果"), "{bad_data}");
+
+        let no_first_party = coverage_summary(
+            &json!({
+                "type": "llvm.coverage.json.export",
+                "data": [{
+                    "files": [{
+                        "filename": "/third_party/other/lib.rs",
+                        "summary": { "lines": { "count": 5, "covered": 5 } }
+                    }]
+                }]
+            }),
+            root,
+            &packages,
+        )
+        .err()
+        .ok_or("无第一方行统计应报错")?
+        .to_string();
+        assert!(
+            no_first_party.contains("没有第一方可执行行统计"),
+            "{no_first_party}"
+        );
+        Ok(())
+    }
 }

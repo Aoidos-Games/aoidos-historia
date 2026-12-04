@@ -2,16 +2,14 @@
 
 use std::collections::BTreeSet;
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
-/// 工作坊临时暂存子目录名，包发现阶段会忽略该目录。
-pub(crate) const STAGING_DIR: &str = ".workshop";
 const MAX_OBJECTS: usize = 48;
 const COLUMNS: u8 = 8;
 const ROWS: u8 = 6;
 
 /// 场景中可摆放的美术占位物件。
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub enum Prefab {
     Building,
@@ -21,7 +19,7 @@ pub enum Prefab {
 }
 
 /// 一个占用网格单元的场景物件。
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Placement {
     pub kind: Prefab,
@@ -30,7 +28,7 @@ pub struct Placement {
 }
 
 /// 使用 8×6 网格描述的可编辑场景。
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Scene {
     #[serde(default)]

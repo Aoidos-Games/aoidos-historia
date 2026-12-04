@@ -45,13 +45,50 @@ fn applies_the_85_percent_minimum() -> Result {
 }
 
 #[test]
-fn rejects_empty_missing_and_incomplete_data() {
+fn rejects_empty_missing_and_incomplete_data() -> Result {
     let fixtures = ["alpha.luau", "beta.luau"].map(str::to_owned);
-    assert!(parse_coverage("", &fixtures).is_err());
-    assert!(parse_coverage("SF:alpha.luau\nend_of_record\n", &fixtures).is_err());
-    assert!(parse_coverage("SF:alpha.luau\nDA:1,1\nend_of_record\n", &fixtures).is_err());
-    assert!(parse_coverage("SF:alpha.luau\nDA:1,1\n", &fixtures[..1]).is_err());
-    assert!(parse_coverage("SF:other.luau\nDA:1,1\nend_of_record\n", &fixtures).is_err());
+    for (case, report, target_fixtures, expected_fragment) in [
+        (
+            "空报告",
+            "",
+            &fixtures[..],
+            "缺少 alpha.luau 的可执行行数据",
+        ),
+        (
+            "无 DA 记录的夹具",
+            "SF:alpha.luau\nend_of_record\n",
+            &fixtures[..],
+            "缺少 alpha.luau 的可执行行数据",
+        ),
+        (
+            "缺少第二个夹具数据",
+            "SF:alpha.luau\nDA:1,1\nend_of_record\n",
+            &fixtures[..],
+            "缺少 beta.luau 的可执行行数据",
+        ),
+        (
+            "缺少 end_of_record",
+            "SF:alpha.luau\nDA:1,1\n",
+            &fixtures[..1],
+            "缺少 end_of_record",
+        ),
+        (
+            "未登记的夹具文件",
+            "SF:other.luau\nDA:1,1\nend_of_record\n",
+            &fixtures[..],
+            "未登记的夹具文件 other.luau",
+        ),
+    ] {
+        let error = parse_coverage(report, target_fixtures)
+            .err()
+            .ok_or_else(|| format!("{case} 应被拒绝"))?
+            .to_string();
+        assert!(
+            error.contains(expected_fragment),
+            "{case} 的错误应包含 {expected_fragment:?}，实际为：{error}"
+        );
+    }
+    Ok(())
 }
 
 #[test]

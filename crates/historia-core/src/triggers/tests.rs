@@ -16,10 +16,12 @@ fn splitmix64_and_rejection_sampling_have_stable_outputs() {
     assert_eq!(state, increment);
 }
 
-#[test]
-fn validates_trigger_references_and_weight_positions() {
-    let id = |value| Id::new(value).expect("valid ID");
-    let world = World {
+fn id(value: &str) -> Id {
+    Id::new(value).expect("valid ID")
+}
+
+fn fixture_world() -> World {
+    World {
         protagonist: id("hero"),
         people: BTreeSet::from([id("hero")]),
         facts: BTreeMap::from([
@@ -31,12 +33,21 @@ fn validates_trigger_references_and_weight_positions() {
         choices: BTreeMap::new(),
         messages: BTreeSet::new(),
         schedule: vec![],
-    };
-    let trigger = ConditionalTrigger {
+    }
+}
+
+fn base_trigger() -> ConditionalTrigger {
+    ConditionalTrigger {
         id: id("once"),
         event: id("event"),
         conditions: vec![],
-    };
+    }
+}
+
+#[test]
+fn validates_duplicate_and_unknown_conditional_trigger_events() {
+    let world = fixture_world();
+    let trigger = base_trigger();
     let rules = TriggerRules {
         conditional: vec![trigger.clone(), trigger.clone()],
         ..TriggerRules::default()
@@ -45,20 +56,30 @@ fn validates_trigger_references_and_weight_positions() {
         rules.validate(&world),
         Err(DomainError::DuplicateTrigger(id("once")))
     );
+
     let invalid = TriggerRules {
         conditional: vec![ConditionalTrigger {
             event: id("unknown"),
-            ..trigger.clone()
+            ..trigger
         }],
         ..TriggerRules::default()
     };
-    assert!(
-        matches!(invalid.validate(&world), Err(DomainError::InvalidConditionalTrigger { trigger, error })
-        if trigger == id("once") && *error == DomainError::UnknownEvent(id("unknown")))
+    assert_eq!(
+        invalid.validate(&world),
+        Err(DomainError::InvalidConditionalTrigger {
+            trigger: id("once"),
+            error: Box::new(DomainError::UnknownEvent(id("unknown"))),
+        })
     );
+}
 
-    for (condition, expected) in [
+#[test]
+fn validates_conditional_trigger_condition_references_and_types() {
+    let world = fixture_world();
+    let trigger = base_trigger();
+    for (case, condition, expected) in [
         (
+            "unknown person",
             Condition::RelationshipAtLeast {
                 person: id("unknown"),
                 minimum: 1,
@@ -66,6 +87,7 @@ fn validates_trigger_references_and_weight_positions() {
             DomainError::UnknownPerson(id("unknown")),
         ),
         (
+            "unknown fact",
             Condition::FactIs {
                 fact: id("unknown"),
                 value: Fact::Bool(true),
@@ -73,6 +95,7 @@ fn validates_trigger_references_and_weight_positions() {
             DomainError::UnknownFact(id("unknown")),
         ),
         (
+            "fact type mismatch",
             Condition::FactIs {
                 fact: id("flag"),
                 value: Fact::Integer(1),
@@ -80,6 +103,7 @@ fn validates_trigger_references_and_weight_positions() {
             DomainError::FactTypeMismatch(id("flag")),
         ),
         (
+            "unknown fact value",
             Condition::FactIs {
                 fact: id("target"),
                 value: Fact::Id(id("unknown")),
@@ -94,19 +118,28 @@ fn validates_trigger_references_and_weight_positions() {
             }],
             ..TriggerRules::default()
         };
-        assert!(
-            matches!(invalid.validate(&world), Err(DomainError::InvalidConditionalTrigger { trigger, error })
-            if trigger == id("once") && *error == expected)
+        assert_eq!(
+            invalid.validate(&world),
+            Err(DomainError::InvalidConditionalTrigger {
+                trigger: id("once"),
+                error: Box::new(expected),
+            }),
+            "unexpected validation result for {case}"
         );
     }
+}
 
+#[test]
+fn validates_weighted_event_candidates_and_total_weight_overflow() {
+    let world = fixture_world();
     let eligible = WeightedEvent {
         event: Some(id("event")),
         weight: u64::MAX,
         conditions: vec![],
     };
-    for (candidate, expected) in [
+    for (case, candidate, expected) in [
         (
+            "zero event weight",
             WeightedEvent {
                 weight: 0,
                 ..eligible.clone()
@@ -114,6 +147,7 @@ fn validates_trigger_references_and_weight_positions() {
             DomainError::ZeroEventWeight,
         ),
         (
+            "unknown candidate event",
             WeightedEvent {
                 event: Some(id("unknown")),
                 ..eligible.clone()
@@ -125,12 +159,18 @@ fn validates_trigger_references_and_weight_positions() {
             pools: BTreeMap::from([(id("pool"), vec![eligible.clone(), candidate])]),
             ..TriggerRules::default()
         };
-        assert!(
-            matches!(invalid.validate(&world), Err(DomainError::InvalidWeightedEvent { pool, position: 2, error })
-            if pool == id("pool") && *error == expected)
+        assert_eq!(
+            invalid.validate(&world),
+            Err(DomainError::InvalidWeightedEvent {
+                pool: id("pool"),
+                position: 2,
+                error: Box::new(expected),
+            }),
+            "unexpected validation result for {case}"
         );
     }
-    let invalid = TriggerRules {
+
+    let overflow = TriggerRules {
         pools: BTreeMap::from([(
             id("pool"),
             vec![
@@ -145,7 +185,7 @@ fn validates_trigger_references_and_weight_positions() {
         ..TriggerRules::default()
     };
     assert_eq!(
-        invalid.validate(&world),
+        overflow.validate(&world),
         Err(DomainError::WeightOverflow(id("pool")))
     );
 }

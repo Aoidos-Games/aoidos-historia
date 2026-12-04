@@ -3,7 +3,6 @@
 use historia_core::{Fact, Minute};
 
 use super::*;
-use crate::locale::locale_preferences;
 
 const WORLD: &str = r#"
 protagonist = "main"
@@ -109,17 +108,6 @@ fn loads_nested_entry_and_resolves_catalogs() {
 
 #[test]
 fn normalizes_locale_aliases_for_manifest_catalogs_and_lookup() {
-    for (input, expected) in [
-        ("zh-CN", "zh-CN"),
-        ("zh-Hans-CN", "zh-Hans-CN"),
-        ("en-US", "en-US"),
-        ("en_US", "en-US"),
-        ("en-GB", "en-GB"),
-        ("EN", "en"),
-    ] {
-        assert_eq!(normalize_locale(input).as_deref(), Some(expected));
-    }
-
     let scratch = new_scratch();
     let root = package(&scratch.0);
     let manifest = fs::read_to_string(root.join(MANIFEST)).expect("read manifest");
@@ -158,22 +146,6 @@ fn normalizes_locale_aliases_for_manifest_catalogs_and_lookup() {
     assert_eq!(scenario.text("zh-CN", "scene.title"), Some("剧本"));
     assert_eq!(scenario.text("zh-Hans-CN", "scene.title"), Some("剧本"));
     assert_eq!(scenario.text("fr-CA", "scene.title"), Some("English"));
-    assert_eq!(
-        locale_preferences("ZH").expect("valid Chinese locale"),
-        vec!["zh", "zh-Hans", "en"]
-    );
-    assert_eq!(
-        locale_preferences("zh-CN").expect("valid Chinese locale"),
-        vec!["zh-CN", "zh-Hans", "zh", "en"]
-    );
-    assert_eq!(
-        locale_preferences("zh-Hans-CN").expect("valid Chinese locale"),
-        vec!["zh-Hans-CN", "zh-Hans", "zh", "en"]
-    );
-    assert_eq!(
-        locale_preferences("en-US").expect("valid English locale"),
-        vec!["en-US", "en"]
-    );
 }
 
 #[test]
@@ -246,14 +218,6 @@ fn locale_hierarchy_routes_chinese_regions_without_english_sibling_fallback() {
     assert_eq!(summary.title("invalid!"), Some("English"));
     assert_eq!(scenario.text("en-AU", "scene.title"), Some("English"));
     assert_eq!(summary.title("en-AU"), Some("English"));
-    assert_eq!(
-        locale_preferences("zh-HongKong").expect("valid alias locale"),
-        vec!["zh-hongkong", "zh-HK", "zh-Hant", "zh", "en"]
-    );
-    assert_eq!(
-        locale_preferences("zh").expect("valid generic locale"),
-        vec!["zh", "zh-Hans", "en"]
-    );
 }
 
 #[test]

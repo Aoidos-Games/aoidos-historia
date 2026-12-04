@@ -2,11 +2,15 @@
 
 use std::env;
 use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
+use std::fs;
+use std::io;
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 use crate::{Result, command};
 
+pub(crate) const MIRI_PACKAGES: [&str; 2] = ["historia-core", "xtask"];
+pub(crate) const ASAN_PACKAGES: [&str; 3] = ["historia-core", "historia-luau", "xtask"];
 pub(crate) const LUAU_SOURCE_ROOTS: [&str; 3] = [
     "scenarios",
     "tests/luau/fixtures",
@@ -49,6 +53,32 @@ pub(crate) fn changed_luau_sources(root: &Path, paths: &[String]) -> Vec<PathBuf
     files.sort();
     files.dedup();
     files
+}
+
+/// 删除已存在的单个文件；若目标不存在则视为空操作。
+pub(crate) fn remove_file_if_exists(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+/// 折叠路径中的 `.` 与 `..` 片段而不访问文件系统。
+pub(crate) fn normalize_path(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !normalized.pop() && !path.is_absolute() {
+                    normalized.push(component.as_os_str());
+                }
+            }
+            component => normalized.push(component.as_os_str()),
+        }
+    }
+    normalized
 }
 
 pub(crate) struct Project {
@@ -118,4 +148,55 @@ fn same_absolute_path(configured: &Path, expected: &Path) -> bool {
         && (configured == expected
             || matches!((configured.canonicalize(), expected.canonicalize()),
                 (Ok(configured), Ok(expected)) if configured == expected))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::{is_luau_source_relative, normalize_path};
+
+    #[test]
+    fn luau_source_relative_accepts_positive_sources_and_excludes_negative_and_declarations() {
+        for accepted in [
+            "scenarios/tea-at-the-ferry/main.luau",
+            "tests/luau/fixtures/positive/script-api.luau",
+            "tests/luau/fixtures/positive/packages/rollback/main.luau",
+            "crates/historia-luau/src/workshop/template.luau",
+        ] {
+            assert!(
+                is_luau_source_relative(Path::new(accepted)),
+                "{accepted} 应被识别为受检 Luau 源码"
+            );
+        }
+
+        for rejected in [
+            "tests/luau/fixtures/negative/toolchain/formatting.luau",
+            "tests/luau/fixtures/negative/packages/incompatible/main.luau",
+            "crates/historia-luau/types/historia.d.luau",
+            "scenarios/tea-at-the-ferry/types.d.luau",
+            "scenarios/tea-at-the-ferry/scenario.toml",
+            "crates/historia-luau/src/lib.rs",
+            "other/script.luau",
+        ] {
+            assert!(
+                !is_luau_source_relative(Path::new(rejected)),
+                "{rejected} 不应被识别为受检 Luau 源码"
+            );
+        }
+    }
+
+    #[test]
+    fn normalize_path_collapses_dot_and_parent_components() {
+        assert_eq!(
+            normalize_path(Path::new(
+                "/repo/crates/xtask/../historia-luau/./Cargo.toml"
+            )),
+            Path::new("/repo/crates/historia-luau/Cargo.toml")
+        );
+        assert_eq!(
+            normalize_path(Path::new("../crates/./xtask")),
+            Path::new("../crates/xtask")
+        );
+    }
 }

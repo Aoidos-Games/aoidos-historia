@@ -80,7 +80,58 @@ mod tests {
         assert_eq!(options.seed, 42);
         assert_eq!(options.choices, ["ask", "keep"]);
         assert_eq!(options.ending, Some("ending.good"));
-        let duplicate = ["--seed", "0", "--seed", "1"].map(OsString::from);
-        assert!(Options::parse(&duplicate).is_err());
+
+        let default_options = Options::parse(&[]).expect("empty options should use defaults");
+        assert_eq!(default_options, Options::default());
+
+        let duplicate_seed = ["--seed", "0", "--seed", "1"].map(OsString::from);
+        let error = Options::parse(&duplicate_seed)
+            .expect_err("duplicate --seed should fail")
+            .to_string();
+        assert!(error.contains("未知或重复的参数"), "实际错误：{error}");
+
+        let duplicate_ending =
+            ["--expect-ending", "ending.a", "--expect-ending", "ending.b"].map(OsString::from);
+        let error = Options::parse(&duplicate_ending)
+            .expect_err("duplicate --expect-ending should fail")
+            .to_string();
+        assert!(error.contains("未知或重复的参数"), "实际错误：{error}");
+    }
+
+    #[test]
+    fn parse_rejects_missing_empty_flag_like_unknown_and_invalid_seed_values() {
+        for (case, raw_args, expected_fragment) in [
+            ("缺少 --seed 值", vec!["--seed"], "需要有效的值"),
+            ("缺少 --choice 值", vec!["--choice"], "需要有效的值"),
+            (
+                "缺少 --expect-ending 值",
+                vec!["--expect-ending"],
+                "需要有效的值",
+            ),
+            ("空参数值", vec!["--choice", ""], "需要有效的值"),
+            (
+                "紧跟另一标志",
+                vec!["--seed", "--choice", "ask"],
+                "需要有效的值",
+            ),
+            ("未知标志", vec!["--unknown", "value"], "未知或重复的参数"),
+        ] {
+            let args: Vec<_> = raw_args.into_iter().map(OsString::from).collect();
+            let error = Options::parse(&args)
+                .expect_err(&format!("{case} 应报错"))
+                .to_string();
+            assert!(
+                error.contains(expected_fragment),
+                "{case} 的错误应包含 {expected_fragment:?}，实际为：{error}"
+            );
+        }
+
+        for invalid_seed in ["abc", "-1", "999999999999999999999999"] {
+            let args = ["--seed", invalid_seed].map(OsString::from);
+            assert!(
+                Options::parse(&args).is_err(),
+                "非法 seed {invalid_seed:?} 应报错"
+            );
+        }
     }
 }

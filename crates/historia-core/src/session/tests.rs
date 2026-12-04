@@ -140,8 +140,7 @@ fn advance_orders_by_minute_and_insertion_and_reads_prior_candidate_changes() {
     assert_eq!(run(), (events, snapshot));
 }
 
-#[test]
-fn choice_stops_at_event_minute_and_rejects_wrong_or_repeated_input() {
+fn start_awaiting_choice() -> (Session, ChoiceInstance) {
     let mut session = start(&[("open", 5), ("later", 6)]);
     session
         .apply(
@@ -153,8 +152,54 @@ fn choice_stops_at_event_minute_and_rejects_wrong_or_repeated_input() {
             }),
         )
         .expect("offer stops advance");
+    let first = pending(session.snapshot());
+    (session, first)
+}
+
+fn assert_domain_error(
+    result: Result<(), ApplyError<io::Error>>,
+    expected: DomainError,
+    context: &str,
+) {
+    match result {
+        Err(ApplyError::Domain(actual)) => {
+            assert_eq!(actual, expected, "unexpected domain error for {context}");
+        }
+        other => panic!("expected Domain({expected:?}) for {context}, got {other:?}"),
+    }
+}
+
+fn assert_invalid_command(
+    result: Result<(), ApplyError<io::Error>>,
+    expected_event: &str,
+    expected_position: usize,
+    expected_error: DomainError,
+    context: &str,
+) {
+    match result {
+        Err(ApplyError::InvalidCommand {
+            event,
+            position,
+            error,
+        }) => {
+            assert_eq!(event, id(expected_event), "unexpected event for {context}");
+            assert_eq!(
+                position, expected_position,
+                "unexpected position for {context}"
+            );
+            assert_eq!(error, expected_error, "unexpected error for {context}");
+        }
+        other => panic!(
+            "expected InvalidCommand({expected_event}, {expected_position}, {expected_error:?}) \
+             for {context}, got {other:?}"
+        ),
+    }
+}
+
+#[test]
+fn choice_offer_pauses_advance_and_rejects_advance_or_unknown_option() {
+    let (mut session, first) = start_awaiting_choice();
     let awaiting = session.snapshot().clone();
-    let first = pending(&awaiting);
     assert_eq!(awaiting.minute, Minute(5));
     assert_eq!(session.next_event_minute(), Some(Minute(5)));
     assert_eq!(
@@ -165,16 +210,28 @@ fn choice_stops_at_event_minute_and_rejects_wrong_or_repeated_input() {
             options: vec![id("delegate"), id("self")],
         }
     );
+
     let mut no_rule = rule(|_, _| panic!("rejected intent must not invoke rules"));
-    assert!(matches!(
+    assert_domain_error(
         session.apply(Intent::AdvanceTo(Minute(5)), &mut no_rule),
-        Err(ApplyError::Domain(DomainError::AdvanceUnavailable))
-    ));
-    assert!(matches!(
+        DomainError::AdvanceUnavailable,
+        "advance while awaiting choice",
+    );
+    assert_domain_error(
         session.apply(choose(first, "missing"), &mut no_rule),
-        Err(ApplyError::Domain(DomainError::UnknownOption { .. }))
-    ));
+        DomainError::UnknownOption {
+            choice: id("delivery"),
+            option: id("missing"),
+        },
+        "unknown choice option",
+    );
     assert_eq!(session.snapshot(), &awaiting);
+}
+
+#[test]
+fn chained_choice_issues_fresh_instance_and_rejects_stale_or_repeated_choice() {
+    let (mut session, first) = start_awaiting_choice();
+    let mut no_rule = rule(|_, _| panic!("rejected intent must not invoke rules"));
 
     session
         .apply(
@@ -196,18 +253,32 @@ fn choice_stops_at_event_minute_and_rejects_wrong_or_repeated_input() {
         .expect("choice offers fresh instance");
     let second = pending(session.snapshot());
     assert_ne!(first, second);
-    assert!(matches!(
+    assert_domain_error(
         session.apply(choose(first, "self"), &mut no_rule),
-        Err(ApplyError::Domain(DomainError::StaleChoice { expected, received }))
-            if expected == second && received == first
-    ));
+        DomainError::StaleChoice {
+            expected: second,
+            received: first,
+        },
+        "stale choice instance",
+    );
+
     session
         .apply(choose(second, "delegate"), &mut rule(|_, _| Ok(Vec::new())))
         .expect("second choice resumes session");
-    assert!(matches!(
+    assert_domain_error(
         session.apply(choose(second, "delegate"), &mut no_rule),
-        Err(ApplyError::Domain(DomainError::ChooseUnavailable))
-    ));
+        DomainError::ChooseUnavailable,
+        "repeated choice after resuming",
+    );
+}
+
+#[test]
+fn same_minute_advance_resumes_queue_and_ended_session_blocks_further_advance() {
+    let (mut session, first) = start_awaiting_choice();
+    let mut no_rule = rule(|_, _| panic!("rejected intent must not invoke rules"));
+    session
+        .apply(choose(first, "delegate"), &mut rule(|_, _| Ok(Vec::new())))
+        .expect("choice resumes session");
 
     session
         .apply(
@@ -227,10 +298,11 @@ fn choice_stops_at_event_minute_and_rejects_wrong_or_repeated_input() {
         }
     );
     assert_eq!(session.next_event_minute(), Some(Minute(6)));
-    assert!(matches!(
+    assert_domain_error(
         session.apply(Intent::AdvanceTo(Minute(6)), &mut no_rule),
-        Err(ApplyError::Domain(DomainError::AdvanceUnavailable))
-    ));
+        DomainError::AdvanceUnavailable,
+        "advance after session ended",
+    );
 }
 
 #[test]
@@ -430,6 +502,7 @@ fn invalid_commands_preserve_snapshot_and_schedule() {
     let before = session.snapshot().clone();
     let cases = [
         (
+            "unknown fact",
             Command::SetFact {
                 fact: id("missing"),
                 value: Fact::Integer(3),
@@ -437,6 +510,7 @@ fn invalid_commands_preserve_snapshot_and_schedule() {
             DomainError::UnknownFact(id("missing")),
         ),
         (
+            "fact type mismatch",
             Command::SetFact {
                 fact: id("delivered"),
                 value: Fact::Integer(3),
@@ -444,6 +518,7 @@ fn invalid_commands_preserve_snapshot_and_schedule() {
             DomainError::FactTypeMismatch(id("delivered")),
         ),
         (
+            "unknown fact value",
             Command::SetFact {
                 fact: id("route"),
                 value: Fact::Id(id("missing")),
@@ -451,6 +526,7 @@ fn invalid_commands_preserve_snapshot_and_schedule() {
             DomainError::UnknownFactValue(id("missing")),
         ),
         (
+            "unknown person",
             Command::AdjustRelationship {
                 person: id("missing"),
                 delta: 1,
@@ -458,6 +534,7 @@ fn invalid_commands_preserve_snapshot_and_schedule() {
             DomainError::UnknownPerson(id("missing")),
         ),
         (
+            "relationship overflow",
             Command::AdjustRelationship {
                 person: id("neighbor"),
                 delta: 1,
@@ -465,6 +542,7 @@ fn invalid_commands_preserve_snapshot_and_schedule() {
             DomainError::RelationshipOverflow(id("neighbor")),
         ),
         (
+            "past scheduled minute",
             schedule("chained", 0),
             DomainError::PastMinute {
                 current: Minute(1),
@@ -472,51 +550,75 @@ fn invalid_commands_preserve_snapshot_and_schedule() {
             },
         ),
         (
+            "unknown pool",
             Command::DrawEvent {
                 pool: id("missing"),
             },
             DomainError::UnknownPool(id("missing")),
         ),
         (
+            "unknown choice",
             Command::OfferChoice {
                 choice: id("missing"),
             },
             DomainError::UnknownChoice(id("missing")),
         ),
         (
+            "unknown timeline message",
             Command::RecordMoment {
                 key: "timeline.missing".to_owned(),
             },
             DomainError::UnknownMessage("timeline.missing".to_owned()),
         ),
         (
+            "unknown ending message",
             Command::EndSession {
                 key: "ending.missing".to_owned(),
             },
             DomainError::UnknownMessage("ending.missing".to_owned()),
         ),
     ];
-    for (command, expected) in cases {
-        assert!(matches!(
-            session.apply(Intent::AdvanceTo(Minute(1)), &mut rule(|_, _| Ok(vec![command.clone()]))),
-            Err(ApplyError::InvalidCommand { error, .. }) if error == expected
-        ));
-        assert_eq!(session.snapshot(), &before);
-        assert_eq!(session.next_event_minute(), Some(Minute(1)));
+    for (case, command, expected) in cases {
+        assert_invalid_command(
+            session.apply(
+                Intent::AdvanceTo(Minute(1)),
+                &mut rule(|_, _| Ok(vec![command.clone()])),
+            ),
+            "open",
+            1,
+            expected,
+            case,
+        );
+        assert_eq!(session.snapshot(), &before, "snapshot changed for {case}");
+        assert_eq!(
+            session.next_event_minute(),
+            Some(Minute(1)),
+            "schedule changed for {case}"
+        );
     }
+}
 
-    assert!(matches!(
+#[test]
+fn second_phase_transition_in_same_event_is_rejected() {
+    let mut session = start(&[("open", 1)]);
+    let before = session.snapshot().clone();
+    assert_invalid_command(
         session.apply(
             Intent::AdvanceTo(Minute(1)),
-            &mut rule(|_, _| Ok(vec![offer(), offer()]))
+            &mut rule(|_, _| Ok(vec![offer(), offer()])),
         ),
-        Err(ApplyError::InvalidCommand {
-            position: 2,
-            error: DomainError::TransitionUnavailable,
-            ..
-        })
-    ));
+        "open",
+        2,
+        DomainError::TransitionUnavailable,
+        "second offer in same event",
+    );
     assert_eq!(session.snapshot(), &before);
+    assert_eq!(session.next_event_minute(), Some(Minute(1)));
+}
+
+#[test]
+fn choice_option_is_valid_fact_id_after_offering_choice() {
+    let mut session = start(&[("open", 1)]);
     session
         .apply(
             Intent::AdvanceTo(Minute(1)),

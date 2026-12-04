@@ -1,7 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::mem::discriminant;
 
-use crate::model::validate_fact_value;
+use crate::model::DeclarationView;
 use crate::{DomainError, Fact, Id, Minute, Snapshot, World};
 
 pub(super) const RANDOM_VERSION: u32 = 1;
@@ -44,13 +43,15 @@ impl TriggerRules {
     ///
     /// 存在重复规则 ID、未知引用、类型冲突、零权重或池总权重溢出时返回错误。
     pub fn validate(&self, world: &World) -> Result<(), DomainError> {
+        let declarations = world.declarations();
         let mut trigger_ids = BTreeSet::new();
         for trigger in &self.conditional {
             if !trigger_ids.insert(&trigger.id) {
                 return Err(DomainError::DuplicateTrigger(trigger.id.clone()));
             }
-            validate_event(&trigger.event, world)
-                .and_then(|()| validate_conditions(&trigger.conditions, world))
+            declarations
+                .validate_event(&trigger.event)
+                .and_then(|()| validate_conditions(&trigger.conditions, declarations))
                 .map_err(|error| DomainError::InvalidConditionalTrigger {
                     trigger: trigger.id.clone(),
                     error: Box::new(error),
@@ -59,13 +60,13 @@ impl TriggerRules {
         for (pool, candidates) in &self.pools {
             let mut total: u64 = 0;
             for (index, candidate) in candidates.iter().enumerate() {
-                candidate
-                    .validate(world)
-                    .map_err(|error| DomainError::InvalidWeightedEvent {
+                candidate.validate(declarations).map_err(|error| {
+                    DomainError::InvalidWeightedEvent {
                         pool: pool.clone(),
                         position: index + 1,
                         error: Box::new(error),
-                    })?;
+                    }
+                })?;
                 total = add_weight(total, candidate.weight, pool)?;
             }
         }
@@ -106,41 +107,30 @@ impl TriggerRules {
 }
 
 impl WeightedEvent {
-    fn validate(&self, world: &World) -> Result<(), DomainError> {
+    fn validate(&self, declarations: DeclarationView<'_>) -> Result<(), DomainError> {
         if self.weight == 0 {
             return Err(DomainError::ZeroEventWeight);
         }
         if let Some(event) = &self.event {
-            validate_event(event, world)?;
+            declarations.validate_event(event)?;
         }
-        validate_conditions(&self.conditions, world)
+        validate_conditions(&self.conditions, declarations)
     }
 }
 
-fn validate_event(event: &Id, world: &World) -> Result<(), DomainError> {
-    if !world.events.contains(event) {
-        return Err(DomainError::UnknownEvent(event.clone()));
-    }
-    Ok(())
-}
-
-fn validate_conditions(conditions: &[Condition], world: &World) -> Result<(), DomainError> {
+fn validate_conditions(
+    conditions: &[Condition],
+    declarations: DeclarationView<'_>,
+) -> Result<(), DomainError> {
     for condition in conditions {
         match condition {
             Condition::FactIs { fact, value } => {
-                let current = world
-                    .facts
-                    .get(fact)
-                    .ok_or_else(|| DomainError::UnknownFact(fact.clone()))?;
-                if discriminant(current) != discriminant(value) {
-                    return Err(DomainError::FactTypeMismatch(fact.clone()));
-                }
-                validate_fact_value(value, &world.people, &world.events, &world.choices)?;
+                declarations.validate_fact_assignment(fact, value)?;
             }
-            Condition::RelationshipAtLeast { person, .. } if !world.people.contains(person) => {
-                return Err(DomainError::UnknownPerson(person.clone()));
+            Condition::RelationshipAtLeast { person, .. } => {
+                declarations.validate_person(person)?;
             }
-            Condition::RelationshipAtLeast { .. } | Condition::MinuteAtLeast(_) => {}
+            Condition::MinuteAtLeast(_) => {}
         }
     }
     Ok(())
