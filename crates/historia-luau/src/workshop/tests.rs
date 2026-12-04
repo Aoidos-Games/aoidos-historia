@@ -165,7 +165,8 @@ fn source_validation_tracks_nested_entries_and_layers_only_edited_fields() {
     )
     .expect("edit manifest");
     fs::create_dir(path.join("rules")).expect("create nested rules");
-    let entry = path.join("rules/main.luau");
+    let relative_entry = Path::new("rules").join("main.luau");
+    let entry = path.join(&relative_entry);
     fs::rename(path.join("main.luau"), &entry).expect("move entry");
     let SourceCheck::Complete {
         fingerprint,
@@ -182,13 +183,16 @@ fn source_validation_tracks_nested_entries_and_layers_only_edited_fields() {
     let replacement = path.join("rules/next.luau");
     fs::write(&replacement, "return function(").expect("write invalid script");
     fs::rename(&replacement, &entry).expect("replace entry");
-    assert!(matches!(
-        check_source(&path, Some(&fingerprint), false),
-        SourceCheck::Complete {
-            result: Err(error),
-            ..
-        } if error.contains("rules/main.luau")
-    ));
+    let SourceCheck::Complete {
+        result: Err(error), ..
+    } = check_source(&path, Some(&fingerprint), false)
+    else {
+        panic!("invalid source should report a diagnostic");
+    };
+    assert!(
+        error.contains(relative_entry.to_string_lossy().as_ref()),
+        "{error}"
+    );
     let source = format!("{}\n-- 从外部保存\n", generated_script());
     fs::write(&entry, &source).expect("fix script");
     let locale = path.join("locales/zh-Hans.toml");
@@ -214,7 +218,7 @@ fn source_validation_tracks_nested_entries_and_layers_only_edited_fields() {
         .expect("prepare edited layout");
     assert_eq!(preview.source, source);
     assert_eq!(preview.api_version, 2);
-    assert_eq!(preview.entry_path, Path::new("rules/main.luau"));
+    assert_eq!(preview.entry_path, relative_entry);
     assert_eq!(
         preview.text("zh-Hans", "scene.title"),
         Some("外部编辑的标题")
