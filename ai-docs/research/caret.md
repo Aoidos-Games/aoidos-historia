@@ -4,12 +4,12 @@
 
 | Caret 通用来源 | 往事录的落点 |
 | --- | --- |
-| `standards/documentation.md`、`commits.md`、`task-index.md` | [文档维护](../standards/documentation.md)、[提交规范](../standards/commits.md)、[任务状态约定](../task-index.md#状态约定) |
+| `standards/documentation.md`、`commits.md`、`task-index.md` | [文档维护](../standards/repository.md#文档维护)、[提交规范](../standards/commits.md)、[任务状态约定](../task-index.md#状态约定) |
 | `standards/baseline.md`、`dependency-acquisition.md`、`cargo.md` | [依赖管理](../standards/dependencies.md)、[Cargo 工具链](../standards/toolchain.md) |
-| `standards/rust.md`、`comments.md`、`numeric-values.md` | [Rust](../standards/rust.md)、[注释](../standards/comments.md)、[数值](../standards/numeric-values.md) |
-| `standards/code-lifecycle.md`、`source-attribution.md`、`repository-hygiene.md` | [生命周期](../standards/code-lifecycle.md)、[署名](../standards/source-attribution.md)、[仓库文件](../standards/repository-hygiene.md) |
+| `standards/rust.md`、`comments.md`、`numeric-values.md` | [Rust](../standards/rust.md)、[注释](../standards/comments.md)、[数值](../standards/rust.md#数值单位与边界) |
+| `standards/code-lifecycle.md`、`source-attribution.md`、`repository-hygiene.md` | [生命周期](../standards/rust.md#生命周期与兼容清理)、[署名](../standards/comments.md#源码署名与移植来源)、[仓库文件](../standards/repository.md#仓库文件与产物) |
 | `standards/layering.md`、`layering/rust.md`、`layering/dependency-graphs.md`、`ffi.md` | [分级依赖](../standards/layering.md)、[模块分层](../architecture/foundation/layering.md)、[Luau 宿主](../standards/luau.md) |
-| `standards/event-driven.md` | [事件驱动](../standards/event-driven.md)、[Bevy 调度](../standards/bevy.md) |
+| `standards/event-driven.md` | [异步与 Bevy 调度](../standards/bevy.md#系统顺序消息与异步调度) |
 | `standards/testing.md`、`validation-and-review.md`、`ci.md` | [测试](../standards/testing.md)、[验证与评审](../standards/validation-and-review.md)、[持续集成](../standards/ci.md) |
 
 ## Rust 工具代码迁移清单
@@ -22,4 +22,4 @@
 | `tests/src/toolchain.rs`、工具供给相关的 `crates/caret-build` | 工具定位、固定版本、缓存、超时和锁，缩为 Rust 入口与 `.toolchain/`。 |
 | `tests/src/coverage.rs`、`miri.rs`、`sanitize.rs`、`performance.rs`、`package.rs` 及 CI | 复用通用命令和验证思路，替换目标列表和产物格式，按本项目的可测构件逐步接入。 |
 
-桌面编辑器、`.pa`、Qt/QML、C++/CXX、CMake/Ninja、GoogleTest SDK、Python/native 专用检查和图标资产属于来源项目。移植时以 Rust、Bevy 和 Luau 工作流为边界。适用的署名约定见[源码署名与移植来源](../standards/source-attribution.md)。
+桌面编辑器、`.pa`、Qt/QML、C++/CXX、CMake/Ninja、GoogleTest SDK、Python/native 专用检查和图标资产属于来源项目。移植时以 Rust、Bevy 和 Luau 工作流为边界。适用的署名约定见[源码署名与移植来源](../standards/comments.md#源码署名与移植来源)。
