@@ -16,9 +16,6 @@ use crate::navigation::{EditorRequest, Page};
 mod console;
 mod source;
 mod ui;
-mod visuals;
-
-pub(super) use ui::spawn_scene;
 
 use source::{SourceCandidate, SourceStatus, SourceWatch, WorkResult};
 #[cfg(test)]

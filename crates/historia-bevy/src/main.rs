@@ -3,6 +3,7 @@
 mod desktop_smoke;
 mod navigation;
 mod scenario_source;
+mod scene_view;
 mod session_clock;
 mod session_host;
 mod storage;

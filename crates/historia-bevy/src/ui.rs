@@ -8,9 +8,9 @@ use bevy::ui_widgets::{Activate, Button, TextInput, observe};
 use historia_core::Minute;
 
 use crate::navigation::{EditorRequest, Page};
+use crate::scene_view;
 use crate::session_host::{Action, Host};
 use crate::theme::text_style;
-use crate::workshop;
 
 #[derive(Component)]
 pub(super) struct ViewRoot;
@@ -154,7 +154,7 @@ pub(super) fn render(
                 spawn_fast_forward(panel, label, submit, target);
             }
             if let Some(scene) = &view.scene {
-                workshop::spawn_scene(panel, scene);
+                scene_view::spawn_scene(panel, scene);
             }
             spawn_body_and_actions(panel, view.lines, view.error, view.actions);
         });

@@ -405,31 +405,281 @@ where
     Ok(String::from_utf8(output.stdout)?)
 }
 
+/// 路径分类过程中的只读工作区上下文与可变影响累加器。
+struct ScopeCollector<'a> {
+    root: &'a Path,
+    packages: &'a Packages,
+    plan: Plan,
+    changed_packages: BTreeSet<String>,
+    rust_source_packages: BTreeSet<String>,
+}
+
+impl<'a> ScopeCollector<'a> {
+    fn new(root: &'a Path, packages: &'a Packages) -> Self {
+        Self {
+            root,
+            packages,
+            plan: Plan::default(),
+            changed_packages: BTreeSet::new(),
+            rust_source_packages: BTreeSet::new(),
+        }
+    }
+
+    fn mark_changed(&mut self, package: &str) {
+        self.changed_packages.insert(package.to_owned());
+    }
+
+    fn mark_rust_source(&mut self, package: impl Into<String>) {
+        let package = package.into();
+        self.changed_packages.insert(package.clone());
+        self.rust_source_packages.insert(package);
+    }
+
+    fn classify_path(&mut self, path: &str) {
+        if is_document_path(path) {
+            return;
+        }
+        if is_root_config(path) {
+            self.plan.full = true;
+            return;
+        }
+        if self.classify_ci_and_tooling(path)
+            || self.classify_luau_assets(path)
+            || self.classify_crate_path(path)
+            || self.classify_scenario_and_fixtures(path)
+        {
+            return;
+        }
+        // 未登记路径保守回退全量，避免选择器滞后时漏检。
+        self.plan.full = true;
+    }
+
+    /// 分类 CI 配置、依赖策略、Git hooks 与桌面资源路径。
+    fn classify_ci_and_tooling(&mut self, path: &str) -> bool {
+        if path == "deny.toml" {
+            self.plan.cargo_deps = true;
+            return true;
+        }
+        if matches!(
+            path,
+            ".github/dependabot.yml"
+                | ".github/workflows/ci.yml"
+                | ".github/workflows/nightly.yml"
+                | ".github/workflows/cold-start.yml"
+        ) || path.starts_with(".github/actions/changed-paths/")
+        {
+            self.plan.runner_tests = true;
+            return true;
+        }
+        if path.starts_with(".github/actions/linux-apt-install/")
+            || path.starts_with(".github/actions/linux-desktop-prereqs/")
+        {
+            self.plan.needs_desktop_prereqs = true;
+            self.plan.rust = true;
+            self.mark_changed("historia-bevy");
+            return true;
+        }
+        if path.starts_with(".github/actions/project-toolchain/")
+            || path.starts_with(".github/actions/cargo-tool-cache/")
+            || path.starts_with(".github/actions/rust-deps-cache/")
+        {
+            self.plan.runner_tests = true;
+            self.plan.cargo_deps = true;
+            self.plan.luau_format = true;
+            self.plan.luau_format_all = true;
+            self.plan.luau_lint = true;
+            self.plan.luau_lint_all = true;
+            self.plan.rust = true;
+            self.mark_rust_source("xtask");
+            return true;
+        }
+        if path.starts_with(".githooks/") {
+            self.plan.rust = true;
+            self.plan.hooks = true;
+            self.mark_rust_source("xtask");
+            return true;
+        }
+        if path.starts_with("assets/") {
+            self.plan.rust = true;
+            self.mark_rust_source("historia-bevy");
+            return true;
+        }
+        false
+    }
+
+    /// 分类位于工作区或 `historia-luau` 内部的 Luau 声明、模板与编辑器配置。
+    fn classify_luau_assets(&mut self, path: &str) -> bool {
+        if path == ".vscode/settings.json" {
+            self.plan.luau_lint = true;
+            self.plan.luau_lint_all = true;
+            return true;
+        }
+        if path == LUAU_DEFINITIONS {
+            self.plan.luau_lint = true;
+            self.plan.luau_lint_all = true;
+            self.plan.scenarios = true;
+            self.plan.negative_luau = true;
+            self.plan.rust = true;
+            self.mark_changed("historia-luau");
+            return true;
+        }
+        if path == WORKSHOP_TEMPLATE {
+            self.plan.luau_format = true;
+            self.plan.luau_lint = true;
+            self.plan.scenarios = true;
+            self.plan.rust = true;
+            self.mark_changed("historia-luau");
+            return true;
+        }
+        if path.starts_with(WORKSHOP_LUAU_DIR) && path.ends_with(".luau") {
+            self.plan.luau_format = true;
+            self.plan.luau_lint = true;
+            self.plan.rust = true;
+            self.mark_changed("historia-luau");
+            return true;
+        }
+        false
+    }
+
+    /// 分类 crate 清单、`xtask` 与其他 Rust 源码及集成测试路径。
+    fn classify_crate_path(&mut self, path: &str) -> bool {
+        if is_crate_manifest(path) {
+            self.plan.cargo_deps = true;
+            self.plan.layering = true;
+            self.plan.rust = true;
+            if let Some(package) = package_for_path(path, self.packages, self.root) {
+                if package == "xtask" {
+                    self.plan.runner_tests = true;
+                }
+                self.mark_rust_source(package);
+            } else {
+                self.plan.full = true;
+            }
+            return true;
+        }
+        if self.classify_xtask_path(path) {
+            return true;
+        }
+        if path.starts_with("crates/") || path.starts_with("tests/rust/") {
+            self.plan.rust = true;
+            if let Some(package) = package_for_path(path, self.packages, self.root) {
+                self.mark_rust_source(package);
+            } else {
+                self.plan.full = true;
+            }
+            return true;
+        }
+        false
+    }
+
+    /// 分类 `crates/xtask/` 下各子模块对应的检查域。
+    fn classify_xtask_path(&mut self, path: &str) -> bool {
+        if !path.starts_with("crates/xtask/") {
+            return false;
+        }
+        self.plan.rust = true;
+        self.plan.runner_tests = true;
+        self.mark_rust_source("xtask");
+        if is_xtask_submodule(path, "layering") {
+            self.plan.layering = true;
+        } else if is_xtask_submodule(path, "checks") {
+            self.plan.luau_lint = true;
+            self.plan.luau_lint_all = true;
+            self.plan.luau_format = true;
+            self.plan.luau_format_all = true;
+            self.plan.scenarios = true;
+            self.plan.negative_luau = true;
+        } else if is_xtask_submodule(path, "diagnostics") {
+            self.plan.cargo_deps = true;
+            self.plan.miri = true;
+            self.plan.sanitize_asan = true;
+        } else if is_xtask_submodule(path, "tools") {
+            self.plan.cargo_deps = true;
+            self.plan.luau_lint = true;
+            self.plan.luau_lint_all = true;
+            self.plan.luau_format = true;
+            self.plan.luau_format_all = true;
+            self.plan.negative_luau = true;
+            self.plan.hooks = true;
+        } else if is_xtask_submodule(path, "hooks") {
+            self.plan.hooks = true;
+        } else if !is_xtask_submodule(path, "test_scope")
+            && !is_xtask_submodule(path, "luau_coverage")
+        {
+            // main.rs、command.rs、paths.rs 等公共调度边界改动需复验全部检查域。
+            enable_all_check_domains(&mut self.plan);
+        }
+        true
+    }
+
+    /// 分类剧本包、正反例夹具与工具链定义路径。
+    fn classify_scenario_and_fixtures(&mut self, path: &str) -> bool {
+        if path.starts_with(concat!("scenarios", "/")) {
+            self.plan.scenarios = true;
+            self.plan.luau_lint |= path.ends_with(".luau");
+            self.plan.luau_format |= path.ends_with(".luau");
+            self.plan.rust = true;
+            self.mark_changed("historia-luau");
+            self.mark_changed("historia-bevy");
+            return true;
+        }
+        if path.starts_with(&format!("{NEGATIVE_FIXTURES}/")) {
+            self.plan.negative_luau = true;
+            if path.starts_with(NEGATIVE_PACKAGES_DIR) {
+                self.plan.rust = true;
+                self.mark_changed("historia-luau");
+            }
+            return true;
+        }
+        if path.starts_with(&format!("{}/", POSITIVE_PACKAGE_ROOTS[1])) {
+            self.plan.scenarios = true;
+            self.plan.luau_lint |= path.ends_with(".luau");
+            self.plan.luau_format |= path.ends_with(".luau");
+            self.plan.rust = true;
+            self.mark_changed("historia-luau");
+            return true;
+        }
+        if path == SCRIPT_API_FIXTURE {
+            self.plan.luau_lint = true;
+            self.plan.luau_format = true;
+            self.plan.rust = true;
+            self.mark_changed("historia-luau");
+            return true;
+        }
+        if path.starts_with(TOOLCHAIN_DEFINITIONS_DIR) || path.starts_with(TOOLCHAIN_POSITIVE_DIR) {
+            self.plan.luau_lint = true;
+            self.plan.luau_lint_all = true;
+            self.plan.luau_format |= path.ends_with(".luau") && !path.ends_with(".d.luau");
+            self.plan.negative_luau = true;
+            return true;
+        }
+        false
+    }
+}
+
 fn make_plan_with_packages(paths: &[String], root: &Path, packages: &Packages) -> Plan {
-    let mut plan = Plan::default();
     if !paths.is_empty() && paths.iter().all(|path| is_document_path(path)) {
-        return plan;
+        return Plan::default();
     }
 
     let all_packages = packages.keys().cloned().collect::<BTreeSet<_>>();
     let reverse = reverse_dependencies(packages);
-    let mut changed_packages = BTreeSet::new();
-    let mut rust_source_packages = BTreeSet::new();
+    let mut collector = ScopeCollector::new(root, packages);
 
     if paths.is_empty() {
-        plan.full = true;
+        collector.plan.full = true;
     } else {
         for path in paths {
-            classify_path(
-                path,
-                root,
-                packages,
-                &mut plan,
-                &mut changed_packages,
-                &mut rust_source_packages,
-            );
+            collector.classify_path(path);
         }
     }
+
+    let ScopeCollector {
+        mut plan,
+        changed_packages,
+        rust_source_packages,
+        ..
+    } = collector;
 
     expand_dependency_impacts(&mut plan, &changed_packages, &all_packages, &reverse);
     derive_ci_flags(&mut plan, all_packages, rust_source_packages);
@@ -448,205 +698,6 @@ fn enable_all_check_domains(plan: &mut Plan) {
     plan.negative_luau = true;
     plan.hooks = true;
     plan.runner_tests = true;
-}
-
-fn classify_path(
-    path: &str,
-    root: &Path,
-    packages: &Packages,
-    plan: &mut Plan,
-    changed_packages: &mut BTreeSet<String>,
-    rust_source_packages: &mut BTreeSet<String>,
-) {
-    if is_document_path(path) {
-        return;
-    }
-    if is_root_config(path) {
-        plan.full = true;
-        return;
-    }
-    if path == "deny.toml" {
-        plan.cargo_deps = true;
-        return;
-    }
-    if matches!(
-        path,
-        ".github/dependabot.yml"
-            | ".github/workflows/ci.yml"
-            | ".github/workflows/nightly.yml"
-            | ".github/workflows/cold-start.yml"
-    ) || path.starts_with(".github/actions/changed-paths/")
-    {
-        plan.runner_tests = true;
-        return;
-    }
-    if path.starts_with(".github/actions/linux-apt-install/")
-        || path.starts_with(".github/actions/linux-desktop-prereqs/")
-    {
-        plan.needs_desktop_prereqs = true;
-        plan.rust = true;
-        changed_packages.insert("historia-bevy".to_owned());
-        return;
-    }
-    if path.starts_with(".github/actions/project-toolchain/")
-        || path.starts_with(".github/actions/cargo-tool-cache/")
-        || path.starts_with(".github/actions/rust-deps-cache/")
-    {
-        plan.runner_tests = true;
-        plan.cargo_deps = true;
-        plan.luau_format = true;
-        plan.luau_format_all = true;
-        plan.luau_lint = true;
-        plan.luau_lint_all = true;
-        plan.rust = true;
-        changed_packages.insert("xtask".to_owned());
-        rust_source_packages.insert("xtask".to_owned());
-        return;
-    }
-    if path.starts_with(".githooks/") {
-        plan.rust = true;
-        plan.hooks = true;
-        changed_packages.insert("xtask".to_owned());
-        rust_source_packages.insert("xtask".to_owned());
-        return;
-    }
-    if path.starts_with("assets/") {
-        plan.rust = true;
-        changed_packages.insert("historia-bevy".to_owned());
-        rust_source_packages.insert("historia-bevy".to_owned());
-        return;
-    }
-    if path == ".vscode/settings.json" {
-        plan.luau_lint = true;
-        plan.luau_lint_all = true;
-        return;
-    }
-    if path == LUAU_DEFINITIONS {
-        plan.luau_lint = true;
-        plan.luau_lint_all = true;
-        plan.scenarios = true;
-        plan.negative_luau = true;
-        plan.rust = true;
-        changed_packages.insert("historia-luau".to_owned());
-        return;
-    }
-    if path == WORKSHOP_TEMPLATE {
-        plan.luau_format = true;
-        plan.luau_lint = true;
-        plan.scenarios = true;
-        plan.rust = true;
-        changed_packages.insert("historia-luau".to_owned());
-        return;
-    }
-    if path.starts_with(WORKSHOP_LUAU_DIR) && path.ends_with(".luau") {
-        plan.luau_format = true;
-        plan.luau_lint = true;
-        plan.rust = true;
-        changed_packages.insert("historia-luau".to_owned());
-        return;
-    }
-    if is_crate_manifest(path) {
-        plan.cargo_deps = true;
-        plan.layering = true;
-        plan.rust = true;
-        if let Some(package) = package_for_path(path, packages, root) {
-            if package == "xtask" {
-                plan.runner_tests = true;
-            }
-            changed_packages.insert(package.clone());
-            rust_source_packages.insert(package);
-        } else {
-            plan.full = true;
-        }
-        return;
-    }
-    if path.starts_with("crates/xtask/") {
-        plan.rust = true;
-        plan.runner_tests = true;
-        changed_packages.insert("xtask".to_owned());
-        rust_source_packages.insert("xtask".to_owned());
-        if is_xtask_submodule(path, "layering") {
-            plan.layering = true;
-        } else if is_xtask_submodule(path, "checks") {
-            plan.luau_lint = true;
-            plan.luau_lint_all = true;
-            plan.luau_format = true;
-            plan.luau_format_all = true;
-            plan.scenarios = true;
-            plan.negative_luau = true;
-        } else if is_xtask_submodule(path, "diagnostics") {
-            plan.cargo_deps = true;
-            plan.miri = true;
-            plan.sanitize_asan = true;
-        } else if is_xtask_submodule(path, "tools") {
-            plan.cargo_deps = true;
-            plan.luau_lint = true;
-            plan.luau_lint_all = true;
-            plan.luau_format = true;
-            plan.luau_format_all = true;
-            plan.negative_luau = true;
-            plan.hooks = true;
-        } else if is_xtask_submodule(path, "hooks") {
-            plan.hooks = true;
-        } else if !is_xtask_submodule(path, "test_scope")
-            && !is_xtask_submodule(path, "luau_coverage")
-        {
-            // main.rs、command.rs、paths.rs 等公共调度边界改动需复验全部检查域。
-            enable_all_check_domains(plan);
-        }
-        return;
-    }
-    if path.starts_with("crates/") || path.starts_with("tests/rust/") {
-        plan.rust = true;
-        if let Some(package) = package_for_path(path, packages, root) {
-            changed_packages.insert(package.clone());
-            rust_source_packages.insert(package);
-        } else {
-            plan.full = true;
-        }
-        return;
-    }
-    if path.starts_with(concat!("scenarios", "/")) {
-        plan.scenarios = true;
-        plan.luau_lint |= path.ends_with(".luau");
-        plan.luau_format |= path.ends_with(".luau");
-        plan.rust = true;
-        changed_packages.insert("historia-luau".to_owned());
-        changed_packages.insert("historia-bevy".to_owned());
-        return;
-    }
-    if path.starts_with(&format!("{NEGATIVE_FIXTURES}/")) {
-        plan.negative_luau = true;
-        if path.starts_with(NEGATIVE_PACKAGES_DIR) {
-            plan.rust = true;
-            changed_packages.insert("historia-luau".to_owned());
-        }
-        return;
-    }
-    if path.starts_with(&format!("{}/", POSITIVE_PACKAGE_ROOTS[1])) {
-        plan.scenarios = true;
-        plan.luau_lint |= path.ends_with(".luau");
-        plan.luau_format |= path.ends_with(".luau");
-        plan.rust = true;
-        changed_packages.insert("historia-luau".to_owned());
-        return;
-    }
-    if path == SCRIPT_API_FIXTURE {
-        plan.luau_lint = true;
-        plan.luau_format = true;
-        plan.rust = true;
-        changed_packages.insert("historia-luau".to_owned());
-        return;
-    }
-    if path.starts_with(TOOLCHAIN_DEFINITIONS_DIR) || path.starts_with(TOOLCHAIN_POSITIVE_DIR) {
-        plan.luau_lint = true;
-        plan.luau_lint_all = true;
-        plan.luau_format |= path.ends_with(".luau") && !path.ends_with(".d.luau");
-        plan.negative_luau = true;
-        return;
-    }
-    // 未登记路径保守回退全量，避免选择器滞后时漏检。
-    plan.full = true;
 }
 
 fn expand_dependency_impacts(
