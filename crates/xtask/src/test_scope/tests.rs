@@ -62,13 +62,19 @@ fn reverse_dependency_closure_is_transitive() {
 }
 
 #[test]
-fn documents_are_recognized_only_outside_code_and_test_roots() {
+fn markdown_is_recognized_at_any_depth_and_other_document_paths_are_exact() {
     for path in [
         "ai-docs/task/006-ci-checks-and-nightly.md",
         "ai-docs/architecture/README.md",
         "README.md",
         "AGENTS.md",
         "SECURITY.md",
+        "crates/historia-core/README.md",
+        "tests/luau/README.md",
+        "scenarios/tea-at-the-ferry/README.md",
+        ".githooks/README.md",
+        ".github/README.md",
+        ".cargo/README.md",
         "LICENSE",
         ".gitignore",
         ".brooks-lint-history.json",
@@ -79,48 +85,53 @@ fn documents_are_recognized_only_outside_code_and_test_roots() {
     for path in [
         "ai-docs/unregistered-input.js",
         "ai-docs/data.toml",
-        "crates/historia-core/README.md",
-        "tests/luau/README.md",
-        "scenarios/tea-at-the-ferry/README.md",
-        ".githooks/README.md",
-        ".github/README.md",
-        ".cargo/README.md",
+        "ai-docs/LICENSE",
+        "ai-docs/.gitignore",
+        "ai-docs/.brooks-lint-history.json",
     ] {
         assert!(!is_document_path(path), "{path} 不应被当作纯文档跳过");
     }
 }
 
 #[test]
-fn pure_docs_stay_empty_while_non_md_in_ai_docs_falls_back_to_full() {
+fn document_paths_leave_the_plan_for_other_paths_unchanged() {
     let root = Path::new("/repo");
     let packages = sample_packages(root);
 
-    let docs = make_plan_with_packages(
-        &[
-            "ai-docs/task/006-ci-checks-and-nightly.md".to_owned(),
-            "README.md".to_owned(),
-            ".brooks-lint-history.json".to_owned(),
-        ],
-        root,
-        &packages,
-    );
-    assert_eq!(docs, Plan::default());
-
-    let non_md = make_plan_with_packages(&["ai-docs/diagram.svg".to_owned()], root, &packages);
-    assert!(non_md.full);
-    assert!(non_md.code && non_md.format && non_md.full_tests);
-
-    let code_readme = make_plan_with_packages(
-        &["crates/historia-core/README.md".to_owned()],
-        root,
-        &packages,
-    );
-    assert!(!code_readme.full);
-    assert!(code_readme.rust);
+    let license = "LICENSE".to_owned();
+    let code_readme = "crates/historia-core/README.md".to_owned();
+    let mut docs = vec![
+        "ai-docs/task/006-ci-checks-and-nightly.md".to_owned(),
+        code_readme.clone(),
+        ".github/actions/changed-paths/README.md".to_owned(),
+    ];
     assert_eq!(
-        code_readme.packages_l1,
-        BTreeSet::from(["historia-core".to_owned()])
+        make_plan_with_packages(std::slice::from_ref(&license), root, &packages),
+        Plan::default()
     );
+    assert_eq!(
+        make_plan_with_packages(&docs, root, &packages),
+        Plan::default()
+    );
+    docs.push(license.clone());
+    assert_eq!(
+        make_plan_with_packages(&docs, root, &packages),
+        Plan::default()
+    );
+
+    let code_path = "crates/historia-bevy/src/ui.rs".to_owned();
+    let code = make_plan_with_packages(std::slice::from_ref(&code_path), root, &packages);
+    assert!(code.code && code.rust && !code.full);
+    let mixed =
+        make_plan_with_packages(&[license.clone(), code_readme, code_path], root, &packages);
+    assert_eq!(mixed, code);
+
+    let unknown = make_plan_with_packages(
+        &[license, "ai-docs/diagram.svg".to_owned()],
+        root,
+        &packages,
+    );
+    assert!(unknown.full && unknown.code && unknown.format && unknown.full_tests);
 }
 
 #[test]
@@ -795,19 +806,49 @@ fn changed_paths_action_and_ci_workflow_expose_all_selector_outputs() -> Result 
         "cargo lint negative-luau --check",
         "cargo run --quiet --locked --package xtask -- test-rust \"$TEST_PACKAGES\"",
         "cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
-        "- \"!**/*.md\"",
-        "- \"crates/**/*.md\"",
-        "- \"tests/**/*.md\"",
-        "- \"scenarios/**/*.md\"",
-        "- \".githooks/**/*.md\"",
-        "- \".github/**/*.md\"",
-        "- \".cargo/**/*.md\"",
     ] {
         assert!(
             workflow.contains(expected),
             "ci.yml 缺少路由片段：{expected}"
         );
     }
+
+    let (_, triggers) = workflow
+        .split_once("\non:\n")
+        .ok_or("ci.yml 缺少触发规则")?;
+    let (triggers, _) = triggers
+        .split_once("\n\n")
+        .ok_or("ci.yml 缺少触发规则边界")?;
+    assert_eq!(
+        triggers,
+        concat!(
+            "  push:\n",
+            "    branches: [main]\n",
+            "    paths-ignore:\n",
+            "      - \"**/*.md\"\n",
+            "      - \"LICENSE\"\n",
+            "  pull_request:\n",
+            "    paths-ignore:\n",
+            "      - \"**/*.md\"\n",
+            "      - \"LICENSE\"",
+        ),
+    );
+
+    let (_, main_tests) = workflow
+        .split_once("\n  main-full-tests:\n")
+        .ok_or("ci.yml 缺少 main-full-tests job")?;
+    let (_, condition) = main_tests
+        .split_once("\n    if: >-\n")
+        .ok_or("main-full-tests 缺少条件")?;
+    let (condition, _) = condition
+        .split_once("\n    runs-on:")
+        .ok_or("main-full-tests 缺少条件边界")?;
+    let condition = condition.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(condition.contains(concat!(
+        "&& (needs.changes.outputs.code == 'true' ",
+        "|| needs.changes.outputs.cargo_deps == 'true' ",
+        "|| needs.changes.outputs.runner_tests == 'true')",
+    )));
     Ok(())
 }
 
