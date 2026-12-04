@@ -1,31 +1,16 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use super::*;
+use crate::test_support::Scratch;
 use historia_core::{Intent, Phase, Session};
-use std::sync::atomic::{AtomicU64, Ordering};
 
-struct Scratch(PathBuf);
-impl Scratch {
-    fn new() -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "historia workshop {} {}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(&path).expect("create scratch");
-        Self(path)
-    }
-}
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+fn new_scratch() -> Scratch {
+    Scratch::new("historia-workshop").expect("create scratch")
 }
 
 #[test]
 fn publish_reopen_and_keep_revisions() {
-    let scratch = Scratch::new();
+    let scratch = new_scratch();
     let catalog = scratch.0.join("catalog");
     let draft = Draft::default();
     let path = draft.publish(&catalog).expect("publish");
@@ -54,7 +39,7 @@ fn publish_reopen_and_keep_revisions() {
 
 #[test]
 fn checked_in_schema_one_template_remains_editable_and_republishes_current_template() {
-    let scratch = Scratch::new();
+    let scratch = new_scratch();
     let fixture = Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/src/workshop/fixtures/schema-1-package"
@@ -76,7 +61,7 @@ fn checked_in_schema_one_template_remains_editable_and_republishes_current_templ
 
 #[test]
 fn publish_lock_protects_active_stages_and_cleanup_only_removes_owned_directories() {
-    let scratch = Scratch::new();
+    let scratch = new_scratch();
     let staging = staging_directory(&scratch.0).expect("create staging directory");
     let lock = PublishLock::acquire(&staging).expect("acquire publishing lock");
     let active = staging.join("123-4");
@@ -124,7 +109,7 @@ fn publish_lock_protects_active_stages_and_cleanup_only_removes_owned_directorie
 
 #[test]
 fn updating_layout_preserves_a_multiline_handwritten_title() {
-    let scratch = Scratch::new();
+    let scratch = new_scratch();
     let catalog = scratch.0.join("catalog");
     let first = Draft::default()
         .publish(&catalog)
@@ -151,7 +136,7 @@ fn updating_layout_preserves_a_multiline_handwritten_title() {
 
 #[test]
 fn source_validation_tracks_nested_entries_and_layers_only_edited_fields() {
-    let scratch = Scratch::new();
+    let scratch = new_scratch();
     let path = Draft::default()
         .publish(&scratch.0)
         .expect("publish source");
@@ -228,7 +213,7 @@ fn source_validation_tracks_nested_entries_and_layers_only_edited_fields() {
 
 #[test]
 fn preserves_other_locales_and_existing_choice_prompt() {
-    let scratch = Scratch::new();
+    let scratch = new_scratch();
     let catalog = scratch.0.join("catalog");
     let first = Draft::default().publish(&catalog).expect("publish");
     fs::write(
@@ -262,7 +247,7 @@ fn preserves_other_locales_and_existing_choice_prompt() {
 
 #[test]
 fn generated_script_produces_both_endings() {
-    let scratch = Scratch::new();
+    let scratch = new_scratch();
     let scenario_path = Draft::default().publish(&scratch.0).expect("publish");
     let scenario = package::load(&scenario_path).expect("load");
     for (choice, ending) in [("left", "ending.left"), ("right", "ending.right")] {
@@ -298,7 +283,7 @@ fn generated_script_produces_both_endings() {
 
 #[test]
 fn reject_invalid_scene_and_version_components() {
-    let scratch = Scratch::new();
+    let scratch = new_scratch();
     let mut draft = Draft::default();
     draft.scene.objects.push(Placement {
         kind: Prefab::Tree,
@@ -324,7 +309,7 @@ fn reject_invalid_scene_and_version_components() {
 
 #[test]
 fn refuses_reopening_hand_edited_script() {
-    let scratch = Scratch::new();
+    let scratch = new_scratch();
     let published = Draft::default().publish(&scratch.0).expect("publish");
     fs::write(
         published.join("main.luau"),
@@ -337,7 +322,7 @@ fn refuses_reopening_hand_edited_script() {
 
 #[test]
 fn package_mode_edits_title_and_scene_without_changing_lua_or_world() {
-    let scratch = Scratch::new();
+    let scratch = new_scratch();
     let official = Draft::default()
         .publish(&scratch.0.join("official"))
         .expect("publish official");
@@ -395,7 +380,7 @@ fn package_mode_edits_title_and_scene_without_changing_lua_or_world() {
 
 #[test]
 fn package_mode_preserves_locale_filename_aliases_when_republishing() {
-    let scratch = Scratch::new();
+    let scratch = new_scratch();
     let published = Draft::default()
         .publish(&scratch.0.join("official"))
         .expect("publish package");
@@ -434,7 +419,7 @@ fn package_mode_preserves_locale_filename_aliases_when_republishing() {
 #[cfg(unix)]
 #[test]
 fn package_scene_rejects_paths_outside_package() {
-    let scratch = Scratch::new();
+    let scratch = new_scratch();
     let published = Draft::default().publish(&scratch.0).expect("publish");
     fs::remove_file(published.join("scene.toml")).expect("remove scene");
     let outside = scratch.0.join("outside.toml");

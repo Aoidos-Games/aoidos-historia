@@ -650,7 +650,7 @@ fn add_button(parent: &mut ChildSpawnerCommands, label: String, action: Action, 
         ))
         .with_child((
             Text::new(label),
-            crate::ui::text_style(15.0),
+            crate::theme::text_style(15.0),
             TextColor(Color::WHITE),
         ));
 }

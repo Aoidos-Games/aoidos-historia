@@ -9,9 +9,8 @@ use historia_core::Minute;
 
 use crate::navigation::{EditorRequest, Page};
 use crate::session_host::{Action, Host};
+use crate::theme::text_style;
 use crate::workshop;
-
-const UI_FONT: Handle<Font> = bevy::asset::uuid_handle!("f10948e8-3275-49ae-a39b-fc5e31e262b2");
 
 #[derive(Component)]
 pub(super) struct ViewRoot;
@@ -42,13 +41,6 @@ pub(super) fn update_clock_label(
     {
         cached.0 = minute;
         label.0 = clock;
-    }
-}
-
-pub(super) fn load_font(mut fonts: ResMut<Assets<Font>>) {
-    let bytes = include_bytes!("../../../assets/fonts/NotoSansSC-Regular.otf");
-    if let Err(error) = fonts.insert(UI_FONT.id(), Font::from_bytes(bytes.to_vec())) {
-        error!("无法注册内置字体：{error}");
     }
 }
 
@@ -316,13 +308,6 @@ fn button_node() -> Node {
 
 fn button_color() -> BackgroundColor {
     BackgroundColor(Color::srgb(0.36, 0.26, 0.18))
-}
-
-pub(super) fn text_style(size: f32) -> TextFont {
-    TextFont {
-        font: FontSource::list([FontSource::Handle(UI_FONT), FontSource::sans_serif()]),
-        ..TextFont::from_font_size(size)
-    }
 }
 
 #[cfg(test)]

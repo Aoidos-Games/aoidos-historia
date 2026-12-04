@@ -8,6 +8,7 @@ mod session_host;
 mod storage;
 #[cfg(test)]
 mod test_support;
+mod theme;
 mod ui;
 mod workshop;
 
@@ -120,7 +121,7 @@ fn run(launch: Launch) -> AppExit {
         .insert_non_send(host)
         .insert_resource(session_host::StartupScenario(scenario))
         .add_plugins(workshop::WorkshopPlugin)
-        .add_systems(PreStartup, ui::load_font)
+        .add_systems(PreStartup, theme::load_font)
         .add_systems(Startup, (ui::camera, session_host::begin))
         .add_systems(
             Update,

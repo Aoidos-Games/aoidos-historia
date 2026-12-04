@@ -68,7 +68,7 @@ pub(super) fn render(
         .with_children(|panel| {
             panel.spawn((
                 Text::new("模组工坊  ·  Mod Workshop"),
-                crate::ui::text_style(28.0),
+                crate::theme::text_style(28.0),
                 TextColor(Color::srgb(0.95, 0.86, 0.68)),
             ));
             panel
@@ -86,13 +86,13 @@ pub(super) fn render(
             {
                 panel.spawn((
                     Text::new(message.clone()),
-                    crate::ui::text_style(14.0),
+                    crate::theme::text_style(14.0),
                     TextColor(Color::srgb(1.0, 0.57, 0.45)),
                 ));
             } else if let Some(path) = &editor.published_path {
                 panel.spawn((
                     Text::new(format!("已保存 · {}", path.display())),
-                    crate::ui::text_style(14.0),
+                    crate::theme::text_style(14.0),
                     TextColor(Color::srgb(0.70, 0.88, 0.73)),
                 ));
             }
@@ -124,7 +124,7 @@ fn spawn_toolbar(toolbar: &mut ChildSpawnerCommands, editor: &Editor, console_op
             } else {
                 "正在准备试玩… / Preparing preview…"
             }),
-            crate::ui::text_style(15.0),
+            crate::theme::text_style(15.0),
             TextColor(Color::srgb(0.84, 0.77, 0.60)),
         ));
     } else if !editor.open_failed {
@@ -173,13 +173,13 @@ fn spawn_content(panel: &mut ChildSpawnerCommands, editor: &Editor) {
 fn spawn_story_section(panel: &mut ChildSpawnerCommands, editor: &Editor) {
     panel.spawn((
         Text::new("故事 / Story"),
-        crate::ui::text_style(19.0),
+        crate::theme::text_style(19.0),
         TextColor(Color::WHITE),
     ));
     if !editor.draft.can_edit_story() {
         panel.spawn((
             Text::new("原有 Luau 规则随新版本保留。可在这里编辑模组信息和场景。"),
-            crate::ui::text_style(14.0),
+            crate::theme::text_style(14.0),
             TextColor(Color::srgb(0.84, 0.77, 0.60)),
         ));
     }
@@ -187,7 +187,7 @@ fn spawn_story_section(panel: &mut ChildSpawnerCommands, editor: &Editor) {
         if editor.busy() {
             panel.spawn((
                 Text::new(format!("{label}: {value}")),
-                crate::ui::text_style(15.0),
+                crate::theme::text_style(15.0),
                 TextColor(Color::WHITE),
             ));
             continue;
@@ -208,7 +208,7 @@ fn spawn_story_section(panel: &mut ChildSpawnerCommands, editor: &Editor) {
                         width: Val::Px(180.0),
                         ..default()
                     },
-                    crate::ui::text_style(15.0),
+                    crate::theme::text_style(15.0),
                     TextColor(Color::WHITE),
                 ));
                 let mut input = EditableText::new(value);
@@ -228,7 +228,7 @@ fn spawn_story_section(panel: &mut ChildSpawnerCommands, editor: &Editor) {
                         ..default()
                     },
                     BackgroundColor(Color::srgb(0.23, 0.29, 0.27)),
-                    crate::ui::text_style(15.0),
+                    crate::theme::text_style(15.0),
                     TextColor(Color::WHITE),
                 ));
             });
@@ -238,7 +238,7 @@ fn spawn_story_section(panel: &mut ChildSpawnerCommands, editor: &Editor) {
 fn spawn_scene_editor(panel: &mut ChildSpawnerCommands, editor: &Editor) {
     panel.spawn((
         Text::new("场景 / Scene"),
-        crate::ui::text_style(19.0),
+        crate::theme::text_style(19.0),
         TextColor(Color::WHITE),
     ));
     for prefab in [Prefab::Building, Prefab::Tree, Prefab::Wall, Prefab::Boat] {
@@ -274,53 +274,93 @@ fn spawn_scene_editor(panel: &mut ChildSpawnerCommands, editor: &Editor) {
         Color::srgb(0.36, 0.30, 0.22),
     );
     // 网格按固定坐标映射到场景；图标、底色与运行时预览共用 visuals 模块。
+    spawn_scene_grid(panel, &editor.draft.scene, SceneGridStyle::EDITOR);
+}
+
+#[derive(Clone, Copy)]
+struct SceneGridStyle {
+    column_gap: f32,
+    tile_width: f32,
+    tile_height: f32,
+    placeholder_size: f32,
+    interactive: bool,
+}
+
+impl SceneGridStyle {
+    const EDITOR: Self = Self {
+        column_gap: 3.0,
+        tile_width: 48.0,
+        tile_height: 40.0,
+        placeholder_size: 16.0,
+        interactive: true,
+    };
+
+    const PREVIEW: Self = Self {
+        column_gap: 2.0,
+        tile_width: 32.0,
+        tile_height: 28.0,
+        placeholder_size: 13.0,
+        interactive: false,
+    };
+}
+
+fn spawn_scene_grid(parent: &mut ChildSpawnerCommands, scene: &Scene, style: SceneGridStyle) {
     for y in 0..6 {
-        panel
+        parent
             .spawn(Node {
                 flex_direction: FlexDirection::Row,
-                column_gap: Val::Px(3.0),
+                column_gap: Val::Px(style.column_gap),
                 ..default()
             })
             .with_children(|cells| {
                 for x in 0..8 {
-                    let placement = editor
-                        .draft
-                        .scene
-                        .objects
-                        .iter()
-                        .find(|item| item.x == x && item.y == y);
-                    let (background, prefab) = placement
-                        .map(|item| (visuals::prefab_color(item.kind), Some(item.kind)))
-                        .unwrap_or((Color::srgb(0.20, 0.27, 0.26), None));
-                    cells
-                        .spawn((
-                            Button,
-                            EditorAction(Action::Cell(x, y)),
-                            observe(enqueue_action),
-                            Node {
-                                width: Val::Px(48.0),
-                                height: Val::Px(40.0),
-                                justify_content: JustifyContent::Center,
-                                align_items: AlignItems::Center,
-                                flex_shrink: 0.0,
-                                ..default()
-                            },
-                            BackgroundColor(background),
-                        ))
-                        .with_children(|tile| {
-                            if let Some(prefab) = prefab {
-                                visuals::spawn_prefab(tile, prefab);
-                            } else {
-                                tile.spawn((
-                                    Text::new("·"),
-                                    crate::ui::text_style(16.0),
-                                    TextColor(Color::WHITE),
-                                ));
-                            }
-                        });
+                    spawn_scene_tile(cells, scene, x, y, style);
                 }
             });
     }
+}
+
+fn spawn_scene_tile(
+    cells: &mut ChildSpawnerCommands,
+    scene: &Scene,
+    x: u8,
+    y: u8,
+    style: SceneGridStyle,
+) {
+    let placement = scene.objects.iter().find(|item| item.x == x && item.y == y);
+    let (background, prefab) = placement
+        .map(|item| (visuals::prefab_color(item.kind), Some(item.kind)))
+        .unwrap_or((Color::srgb(0.20, 0.27, 0.26), None));
+    let node = Node {
+        width: Val::Px(style.tile_width),
+        height: Val::Px(style.tile_height),
+        justify_content: JustifyContent::Center,
+        align_items: AlignItems::Center,
+        flex_shrink: if style.interactive { 0.0 } else { 1.0 },
+        ..default()
+    };
+    let mut tile = if style.interactive {
+        cells.spawn((
+            Button,
+            EditorAction(Action::Cell(x, y)),
+            observe(enqueue_action),
+            node,
+            BackgroundColor(background),
+        ))
+    } else {
+        cells.spawn((node, BackgroundColor(background)))
+    };
+    tile.with_children(|tile| {
+        if let Some(prefab) = prefab {
+            visuals::spawn_prefab(tile, prefab);
+        } else {
+            tile.spawn((
+                Text::new("·"),
+                crate::theme::text_style(style.placeholder_size),
+                TextColor(Color::WHITE),
+            ));
+        }
+    });
 }
 
 pub(super) fn fields(draft: &Draft) -> impl Iterator<Item = (Field, &'static str, &str)> {
@@ -382,49 +422,12 @@ fn add_prefab_button(parent: &mut ChildSpawnerCommands, prefab: Prefab, selected
             visuals::spawn_prefab(palette, prefab);
             palette.spawn((
                 Text::new(visuals::prefab_name(prefab)),
-                crate::ui::text_style(15.0),
+                crate::theme::text_style(15.0),
                 TextColor(Color::WHITE),
             ));
         });
 }
 
 pub(crate) fn spawn_scene(parent: &mut ChildSpawnerCommands, scene: &Scene) {
-    for y in 0..6 {
-        parent
-            .spawn(Node {
-                flex_direction: FlexDirection::Row,
-                column_gap: Val::Px(2.0),
-                ..default()
-            })
-            .with_children(|cells| {
-                for x in 0..8 {
-                    let placement = scene.objects.iter().find(|item| item.x == x && item.y == y);
-                    let (background, prefab) = placement
-                        .map(|item| (visuals::prefab_color(item.kind), Some(item.kind)))
-                        .unwrap_or((Color::srgb(0.20, 0.27, 0.26), None));
-                    cells
-                        .spawn((
-                            Node {
-                                width: Val::Px(32.0),
-                                height: Val::Px(28.0),
-                                justify_content: JustifyContent::Center,
-                                align_items: AlignItems::Center,
-                                ..default()
-                            },
-                            BackgroundColor(background),
-                        ))
-                        .with_children(|tile| {
-                            if let Some(prefab) = prefab {
-                                visuals::spawn_prefab(tile, prefab);
-                            } else {
-                                tile.spawn((
-                                    Text::new("·"),
-                                    crate::ui::text_style(13.0),
-                                    TextColor(Color::WHITE),
-                                ));
-                            }
-                        });
-                }
-            });
-    }
+    spawn_scene_grid(parent, scene, SceneGridStyle::PREVIEW);
 }
