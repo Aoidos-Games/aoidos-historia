@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use historia_core::World;
 use serde::Deserialize;
 
+use crate::locale::normalize_locale;
+
 use super::{PackageError, choice_key, contained_path, invalid, io_error, option_key, read_toml};
 
 const LOCALES: &str = "locales";
@@ -17,11 +19,23 @@ struct CatalogData {
     messages: Catalog,
 }
 
-pub(super) fn load(
-    root: &Path,
-    default: &str,
-    title_key: &str,
-) -> Result<BTreeMap<String, Catalog>, PackageError> {
+pub(super) struct LocaleFile {
+    pub locale: String,
+    pub relative: PathBuf,
+}
+
+pub(super) struct LocaleFiles {
+    pub files: Vec<LocaleFile>,
+    pub collisions: BTreeSet<String>,
+    pub diagnostics: Vec<PackageError>,
+}
+
+pub(super) struct LoadedCatalogs {
+    pub messages: BTreeMap<String, Catalog>,
+    pub paths: BTreeMap<String, PathBuf>,
+}
+
+pub(super) fn locale_files(root: &Path) -> Result<LocaleFiles, PackageError> {
     let directory = root.join(LOCALES);
     let target = contained_path(root, &directory)?;
     let entries = fs::read_dir(target).map_err(|source| io_error(&directory, source))?;
@@ -34,7 +48,10 @@ pub(super) fn load(
         .collect::<Result<Vec<_>, _>>()?;
     paths.sort();
 
-    let mut catalogs = BTreeMap::new();
+    let mut files = Vec::new();
+    let mut seen = BTreeMap::<String, PathBuf>::new();
+    let mut collisions = BTreeSet::new();
+    let mut diagnostics = Vec::new();
     for relative in paths {
         if relative
             .extension()
@@ -43,32 +60,65 @@ pub(super) fn load(
             continue;
         }
         let path = root.join(&relative);
-        let language = relative
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .ok_or_else(|| invalid(&path, "locale filename must be UTF-8"))?;
-        validate_language(&path, language)?;
+        let Some(filename) = relative.file_stem().and_then(|stem| stem.to_str()) else {
+            diagnostics.push(invalid(&path, "locale filename must be UTF-8"));
+            continue;
+        };
+        if let Err(error) = validate_language(&path, filename) {
+            diagnostics.push(error);
+            continue;
+        }
+        let Some(locale) = normalize_locale(filename) else {
+            diagnostics.push(invalid(&path, format_args!("invalid locale {filename:?}")));
+            continue;
+        };
+        if let Some(other) = seen.insert(locale.clone(), relative.clone()) {
+            collisions.insert(locale.clone());
+            diagnostics.push(invalid(
+                &path,
+                format_args!(
+                    "multiple locale files resolve to {locale}, also at {}",
+                    root.join(other).display()
+                ),
+            ));
+        }
+        files.push(LocaleFile { locale, relative });
+    }
+    Ok(LocaleFiles {
+        files,
+        collisions,
+        diagnostics,
+    })
+}
+
+pub(super) fn load(
+    root: &Path,
+    default: &str,
+    title_key: &str,
+) -> Result<LoadedCatalogs, PackageError> {
+    let locale_files = locale_files(root)?;
+    if let Some(error) = locale_files.diagnostics.into_iter().next() {
+        return Err(error);
+    }
+    let mut catalogs = BTreeMap::new();
+    let mut catalog_paths = BTreeMap::new();
+    for LocaleFile { locale, relative } in locale_files.files {
         let catalog: CatalogData = read_toml(root, &relative)?;
-        catalogs.insert(language.to_owned(), catalog.messages);
+        catalog_paths.insert(locale.clone(), relative);
+        catalogs.insert(locale, catalog.messages);
     }
 
-    validate_messages(root, &catalogs, default, title_key)?;
-    Ok(catalogs)
+    validate_messages(root, &catalogs, &catalog_paths, default, title_key)?;
+    Ok(LoadedCatalogs {
+        messages: catalogs,
+        paths: catalog_paths,
+    })
 }
 
 pub(super) fn validate_language(path: &Path, language: &str) -> Result<(), PackageError> {
-    let mut subtags = language.split('-');
-    let first = subtags.next().unwrap_or_default();
-    if first.is_empty()
-        || first.len() > 8
-        || !first.bytes().all(|byte| byte.is_ascii_alphabetic())
-        || subtags.any(|tag| {
-            tag.is_empty() || tag.len() > 8 || !tag.bytes().all(|byte| byte.is_ascii_alphanumeric())
-        })
-    {
-        return Err(invalid(path, format_args!("invalid locale {language:?}")));
-    }
-    Ok(())
+    normalize_locale(language)
+        .map(|_| ())
+        .ok_or_else(|| invalid(path, format_args!("invalid locale {language:?}")))
 }
 
 pub(super) fn validate_key(path: &Path, key: &str) -> Result<(), PackageError> {
@@ -80,6 +130,7 @@ pub(super) fn validate_key(path: &Path, key: &str) -> Result<(), PackageError> {
 
 pub(super) fn validate_choice_keys(
     root: &Path,
+    catalog_paths: &BTreeMap<String, PathBuf>,
     default: &str,
     world: &World,
 ) -> Result<(), PackageError> {
@@ -87,7 +138,7 @@ pub(super) fn validate_choice_keys(
         for key in std::iter::once(choice_key(choice)).chain(options.iter().map(option_key)) {
             if !world.messages.contains(&key) {
                 return Err(invalid(
-                    &catalog_path(root, default),
+                    &catalog_path(root, catalog_paths, default),
                     format_args!("missing required choice message key {key:?}"),
                 ));
             }
@@ -99,10 +150,11 @@ pub(super) fn validate_choice_keys(
 fn validate_messages(
     root: &Path,
     catalogs: &BTreeMap<String, Catalog>,
+    catalog_paths: &BTreeMap<String, PathBuf>,
     default: &str,
     title_key: &str,
 ) -> Result<(), PackageError> {
-    let default_path = catalog_path(root, default);
+    let default_path = catalog_path(root, catalog_paths, default);
     let default_catalog = catalogs
         .get(default)
         .ok_or_else(|| invalid(&default_path, "missing default locale"))?;
@@ -123,7 +175,7 @@ fn validate_messages(
         if language == default {
             continue;
         }
-        let path = catalog_path(root, language);
+        let path = catalog_path(root, catalog_paths, language);
         for (key, message) in catalog {
             let expected = default_parameters.get(key).ok_or_else(|| {
                 invalid(
@@ -145,8 +197,11 @@ fn validate_messages(
     Ok(())
 }
 
-fn catalog_path(root: &Path, language: &str) -> PathBuf {
-    root.join(LOCALES).join(format!("{language}.toml"))
+fn catalog_path(root: &Path, paths: &BTreeMap<String, PathBuf>, language: &str) -> PathBuf {
+    paths
+        .get(language)
+        .map(|relative| root.join(relative))
+        .unwrap_or_else(|| root.join(LOCALES).join(format!("{language}.toml")))
 }
 
 fn message_parameters<'a>(

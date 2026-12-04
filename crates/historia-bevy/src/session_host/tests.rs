@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
 use std::path::Path;
@@ -47,6 +48,104 @@ fn workshop_preview_uses_the_runtime_and_returns_to_the_draft() -> Result<(), Bo
     assert!(matches!(state, NextState::Pending(Page::Workshop)));
     assert!(host.active.is_none());
     assert!(!host.previewing);
+    Ok(())
+}
+
+#[test]
+fn startup_scan_shows_both_bundled_titles_without_loading_lua() -> Result<(), Box<dyn Error>> {
+    let catalog = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenarios"));
+    for (language, titles) in [
+        ("zh-Hans", ["渡口茶棚", "晨市来客"]),
+        ("en", ["Tea at the Ferry", "Market at Dawn"]),
+    ] {
+        let source = LocalScenarios::new(Some(catalog.clone()));
+        let mut host = Host::new(source.clone(), language.to_owned(), false);
+        assert_eq!(host.publish(scan_catalog(&source, false, &[]))?, Page::Menu);
+        assert_eq!(host.entries.len(), 2);
+        assert!(host.entries.iter().all(|entry| entry.verified.is_none()));
+        let view = host.view(Page::Menu);
+        for title in titles {
+            assert!(view.actions.iter().any(|(label, _)| label.contains(title)));
+        }
+        let mut next = NextState::default();
+        open_and_wait(&mut host, &mut next, &catalog.join("tea-at-the-ferry"))?;
+        host.handle(&Action::Exit, Page::InSession, &mut next);
+        let returned = host.view(Page::Menu);
+        for title in titles {
+            assert!(
+                returned
+                    .actions
+                    .iter()
+                    .any(|(label, _)| label.contains(title))
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn hong_kong_chinese_uses_traditional_ui_and_scenario_text() -> Result<(), Box<dyn Error>> {
+    let catalog = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenarios"));
+    let source = LocalScenarios::new(Some(catalog.clone()));
+    let mut host = Host::new(source.clone(), "zh-hongkong".to_owned(), false);
+    assert_eq!(host.publish(scan_catalog(&source, false, &[]))?, Page::Menu);
+
+    let menu = host.view(Page::Menu);
+    assert_eq!(menu.title, "往事錄");
+    assert!(menu.lines.iter().any(|line| line == "選擇官方劇本或模組。"));
+    assert!(menu.actions.iter().any(|(label, _)| label == "模組工坊"));
+    assert!(
+        menu.actions
+            .iter()
+            .any(|(label, _)| label.contains("晨市來客"))
+    );
+    assert!(
+        menu.actions
+            .iter()
+            .any(|(label, _)| label.contains("渡口茶棚"))
+    );
+
+    let loading = host.view(Page::Loading);
+    assert_eq!(loading.lines, ["正在載入內容…"]);
+
+    let mut next = NextState::default();
+    open_and_wait(&mut host, &mut next, &catalog.join("tea-at-the-ferry"))?;
+    let session = host.view(Page::InSession);
+    assert_eq!(session.title, "渡口茶棚");
+    assert!(
+        session
+            .lines
+            .iter()
+            .any(|line| line.starts_with("模擬分鐘 "))
+    );
+    Ok(())
+}
+
+#[test]
+fn regional_english_preferences_share_the_english_ui() -> Result<(), Box<dyn Error>> {
+    let catalog = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenarios"));
+    for language in ["en-US", "en-GB", "fr-CA"] {
+        let source = LocalScenarios::new(Some(catalog.clone()));
+        let mut host = Host::new(source.clone(), language.to_owned(), false);
+        assert_eq!(host.publish(scan_catalog(&source, false, &[]))?, Page::Menu);
+        let menu = host.view(Page::Menu);
+        assert_eq!(menu.title, "Aoidos Historia");
+        assert!(
+            menu.lines
+                .iter()
+                .any(|line| line == "Choose an official scenario or a mod.")
+        );
+        assert!(
+            menu.actions
+                .iter()
+                .any(|(label, _)| label == "Mod workshop")
+        );
+        assert!(
+            menu.actions
+                .iter()
+                .any(|(label, _)| label.contains("Tea at the Ferry"))
+        );
+    }
     Ok(())
 }
 
@@ -152,6 +251,9 @@ fn refresh_retains_only_previous_packages_still_available_without_a_conflict()
                 id: identity.0.clone(),
                 version: identity.1.clone(),
                 title_key: scenario.title_key.clone(),
+                default_locale: scenario.default_locale.clone(),
+                titles: BTreeMap::new(),
+                title_diagnostics: Vec::new(),
             },
             verified: Some(scenario.clone()),
         }];

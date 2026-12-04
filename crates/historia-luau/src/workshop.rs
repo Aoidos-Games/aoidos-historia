@@ -16,6 +16,7 @@ use crate::{Script, ScriptError};
 /// 当前内置编辑模板的兼容标记。
 pub const EDITOR_SCHEMA: u32 = 1;
 pub(super) const STAGING_DIR: &str = ".workshop";
+const STAGE_MARKER: &str = ".aoidos-workshop-stage";
 const MAX_OBJECTS: usize = 48;
 const COLUMNS: u8 = 8;
 const ROWS: u8 = 6;
@@ -146,6 +147,7 @@ pub struct Draft {
     pub right_ending: String,
     pub scene: Scene,
     preserved_catalogs: BTreeMap<String, BTreeMap<String, String>>,
+    catalog_paths: BTreeMap<String, PathBuf>,
     mode: DraftMode,
 }
 
@@ -176,6 +178,7 @@ impl Default for Draft {
             right_ending: "你选择离开，故事在前方继续。".to_owned(),
             scene: Scene::ferry(),
             preserved_catalogs: BTreeMap::new(),
+            catalog_paths: BTreeMap::new(),
             mode: DraftMode::Template,
         }
     }
@@ -258,6 +261,7 @@ impl Draft {
             right_ending: text("ending.right"),
             scene: scenario.scene.clone(),
             preserved_catalogs: scenario.catalogs.clone(),
+            catalog_paths: scenario.catalog_paths.clone(),
             mode: if template_compatible {
                 DraftMode::Template
             } else {
@@ -265,9 +269,8 @@ impl Draft {
                     .canonicalize()
                     .map_err(|source| io_error(path, source))?;
                 let mut locales = BTreeMap::new();
-                for locale in scenario.catalogs.keys() {
-                    let relative = PathBuf::from("locales").join(format!("{locale}.toml"));
-                    locales.insert(locale.clone(), package::read_text(&root, &relative)?);
+                for (locale, relative) in &scenario.catalog_paths {
+                    locales.insert(locale.clone(), package::read_text(&root, relative)?);
                 }
                 DraftMode::Package {
                     source: scenario.source.clone(),
@@ -320,8 +323,8 @@ impl Draft {
         if destination.exists() {
             return Err(WorkshopError::Exists(destination));
         }
-        let stage = unique_stage(&staging)?;
-        let cleanup = StageCleanup::new(stage.clone());
+        let cleanup = unique_stage(&staging)?;
+        let stage = cleanup.0.join("package");
         write_package(self, &stage)?;
         let candidate = package::load(&stage)?;
         Script::new(&candidate)?;
@@ -335,7 +338,6 @@ impl Draft {
                 io_error(&destination, source)
             }
         })?;
-        cleanup.disarm();
         Ok(destination)
     }
 }
@@ -404,7 +406,7 @@ fn ensure_template(scenario: &Scenario) -> Result<(), WorkshopError> {
     if scenario.title_key != "scene.title" || scenario.default_locale != "zh-Hans" {
         return Err(fail("清单不符合工作坊模板"));
     }
-    if scenario.source != generated_script() {
+    if !known_template_script(&scenario.source) {
         return Err(fail("入口已被手工修改，不能作为模板草稿重新打开"));
     }
     let world = &scenario.world;
@@ -448,6 +450,11 @@ fn ensure_template(scenario: &Scenario) -> Result<(), WorkshopError> {
         return Err(fail("默认语言缺少工作坊模板词条"));
     }
     Ok(())
+}
+
+fn known_template_script(source: &str) -> bool {
+    source == generated_script()
+        || source == include_str!("workshop/fixtures/schema-1-package/main.luau")
 }
 
 fn validate_draft(draft: &Draft) -> Result<(), WorkshopError> {
@@ -517,7 +524,11 @@ fn write_package(draft: &Draft, root: &Path) -> Result<(), WorkshopError> {
         write_file(root, "world.toml", world)?;
         write_file(root, entry_path, source)?;
         for (locale, contents) in locales {
-            let relative = format!("locales/{locale}.toml");
+            let relative = draft
+                .catalog_paths
+                .get(locale)
+                .cloned()
+                .unwrap_or_else(|| PathBuf::from("locales").join(format!("{locale}.toml")));
             if locale == default_locale {
                 let mut messages = draft.preserved_catalogs[locale].clone();
                 messages.insert(title_key.clone(), draft.title.clone());
@@ -557,11 +568,12 @@ fn write_package(draft: &Draft, root: &Path) -> Result<(), WorkshopError> {
         .entry("choice.reply".to_owned())
         .or_insert_with(|| "你会怎么做？".to_owned());
     for (locale, messages) in catalogs {
-        write_file(
-            root,
-            format!("locales/{locale}.toml"),
-            &catalog_toml(&messages),
-        )?;
+        let relative = draft
+            .catalog_paths
+            .get(&locale)
+            .cloned()
+            .unwrap_or_else(|| PathBuf::from("locales").join(format!("{locale}.toml")));
+        write_file(root, relative, &catalog_toml(&messages))?;
     }
     write_scene(draft, root)
 }
@@ -664,13 +676,20 @@ fn staging_directory(catalog: &Path) -> Result<PathBuf, WorkshopError> {
     Ok(path)
 }
 
-fn unique_stage(staging: &Path) -> Result<PathBuf, WorkshopError> {
+fn unique_stage(staging: &Path) -> Result<StageCleanup, WorkshopError> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     for _ in 0..100 {
         let nonce = NEXT.fetch_add(1, Ordering::Relaxed);
         let stage = staging.join(format!("{}-{nonce}", std::process::id()));
         match fs::create_dir(&stage) {
-            Ok(()) => return Ok(stage),
+            Ok(()) => {
+                let cleanup = StageCleanup(stage);
+                let marker = cleanup.0.join(STAGE_MARKER);
+                fs::File::create_new(&marker).map_err(|source| io_error(&marker, source))?;
+                let package = cleanup.0.join("package");
+                fs::create_dir(&package).map_err(|source| io_error(&package, source))?;
+                return Ok(cleanup);
+            }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(source) => return Err(io_error(&stage, source)),
         }
@@ -691,7 +710,10 @@ impl PublishLock {
             .open(&path)
             .map_err(|source| io_error(&path, source))?;
         match file.try_lock() {
-            Ok(()) => Ok(Self { _file: file }),
+            Ok(()) => {
+                cleanup_abandoned_stages(staging)?;
+                Ok(Self { _file: file })
+            }
             Err(fs::TryLockError::WouldBlock) => {
                 Err(invalid(&path, "another editor publish is in progress"))
             }
@@ -700,20 +722,92 @@ impl PublishLock {
     }
 }
 
-struct StageCleanup(Option<PathBuf>);
-impl StageCleanup {
-    fn new(path: PathBuf) -> Self {
-        Self(Some(path))
+fn cleanup_abandoned_stages(staging: &Path) -> Result<(), WorkshopError> {
+    for entry in fs::read_dir(staging).map_err(|source| io_error(staging, source))? {
+        let entry = entry.map_err(|source| io_error(staging, source))?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let Some((pid, nonce)) = name.split_once('-') else {
+            continue;
+        };
+        if pid.is_empty()
+            || nonce.is_empty()
+            || !pid.bytes().all(|byte| byte.is_ascii_digit())
+            || !nonce.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            continue;
+        }
+        let path = entry.path();
+        let kind = entry
+            .file_type()
+            .map_err(|source| io_error(&path, source))?;
+        if kind.is_dir() && is_abandoned_stage(&path)? {
+            fs::remove_dir_all(&path).map_err(|source| io_error(&path, source))?;
+        }
     }
-    fn disarm(mut self) {
-        self.0 = None;
-    }
+    Ok(())
 }
+
+fn is_abandoned_stage(path: &Path) -> Result<bool, WorkshopError> {
+    let marker = path.join(STAGE_MARKER);
+    match fs::symlink_metadata(&marker) {
+        Ok(metadata) => return Ok(metadata.is_file() && metadata.len() == 0),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(source) => return Err(io_error(&marker, source)),
+    }
+    // 旧版直接在数字目录里写包。回收能验证的旧包及尚未写入内容的目录。
+    let mut entries = fs::read_dir(path).map_err(|source| io_error(path, source))?;
+    if entries
+        .next()
+        .transpose()
+        .map_err(|source| io_error(path, source))?
+        .is_none()
+    {
+        return Ok(true);
+    }
+    let Ok(scenario) = package::load(path) else {
+        return Ok(false);
+    };
+    let expected = [
+        Path::new("scenario.toml"),
+        Path::new("world.toml"),
+        Path::new("scene.toml"),
+        &scenario.entry_path,
+    ]
+    .into_iter()
+    .chain(scenario.catalog_paths.values().map(PathBuf::as_path))
+    .map(|relative| path.join(relative))
+    .collect::<BTreeSet<_>>();
+    let mut directories = vec![path.to_path_buf()];
+    while let Some(directory) = directories.pop() {
+        for entry in fs::read_dir(&directory).map_err(|source| io_error(&directory, source))? {
+            let entry = entry.map_err(|source| io_error(&directory, source))?;
+            let child = entry.path();
+            let kind = entry
+                .file_type()
+                .map_err(|source| io_error(&child, source))?;
+            if kind.is_file() && expected.contains(&child) {
+                continue;
+            }
+            if kind.is_dir()
+                && expected
+                    .iter()
+                    .any(|file| file != &child && file.starts_with(&child))
+            {
+                directories.push(child);
+            } else {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+struct StageCleanup(PathBuf);
+
 impl Drop for StageCleanup {
     fn drop(&mut self) {
-        if let Some(path) = &self.0 {
-            let _ = fs::remove_dir_all(path);
-        }
+        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

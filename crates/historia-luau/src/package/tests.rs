@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use historia_core::{Fact, Minute};
 
 use super::*;
+use crate::locale::locale_preferences;
 
 const WORLD: &str = r#"
 protagonist = "main"
@@ -124,8 +125,219 @@ fn loads_nested_entry_and_resolves_catalogs() {
     assert!(loaded.world.messages.contains("event.arrive"));
     assert_eq!(loaded.text("en", &loaded.title_key), Some("Scenario"));
     assert_eq!(loaded.text("en", "option.stay"), Some("留下"));
-    assert_eq!(loaded.text("fr", &loaded.title_key), Some("剧本"));
+    assert_eq!(loaded.text("fr", &loaded.title_key), Some("Scenario"));
     assert_eq!(loaded.text("en", "missing"), None);
+}
+
+#[test]
+fn normalizes_locale_aliases_for_manifest_catalogs_and_lookup() {
+    for (input, expected) in [
+        ("zh-CN", "zh-CN"),
+        ("zh-Hans-CN", "zh-Hans-CN"),
+        ("en-US", "en-US"),
+        ("en_US", "en-US"),
+        ("en-GB", "en-GB"),
+        ("EN", "en"),
+    ] {
+        assert_eq!(normalize_locale(input).as_deref(), Some(expected));
+    }
+
+    let scratch = Scratch::new();
+    let root = package(&scratch.0);
+    let manifest = fs::read_to_string(root.join(MANIFEST)).expect("read manifest");
+    fs::write(
+        root.join(MANIFEST),
+        manifest.replace(
+            "default_locale = \"zh-Hans\"",
+            "default_locale = \"ZH_hans\"",
+        ),
+    )
+    .expect("write aliased locale");
+    fs::write(
+        root.join("locales/EN_us.toml"),
+        "[messages]\n\"scene.title\" = \"Scenario\"\n",
+    )
+    .expect("write aliased catalog");
+    fs::write(
+        root.join("locales/en.toml"),
+        "[messages]\n\"scene.title\" = \"English\"\n",
+    )
+    .expect("write base English catalog");
+    fs::write(
+        root.join("locales/en-GB.toml"),
+        "[messages]\n\"scene.title\" = \"British English\"\n",
+    )
+    .expect("write British English catalog");
+    let scenario = load(&root).expect("load aliased package");
+    assert_eq!(scenario.default_locale, "zh-Hans");
+    assert_eq!(scenario.text("en-US", "scene.title"), Some("Scenario"));
+    assert_eq!(scenario.text("EN", "scene.title"), Some("English"));
+    assert_eq!(scenario.text("en-AU", "scene.title"), Some("English"));
+    assert_eq!(
+        scenario.text("en-GB", "scene.title"),
+        Some("British English")
+    );
+    assert_eq!(scenario.text("zh-CN", "scene.title"), Some("剧本"));
+    assert_eq!(scenario.text("zh-Hans-CN", "scene.title"), Some("剧本"));
+    assert_eq!(scenario.text("fr-CA", "scene.title"), Some("English"));
+    assert_eq!(
+        locale_preferences("ZH").expect("valid Chinese locale"),
+        vec!["zh", "zh-Hans", "en"]
+    );
+    assert_eq!(
+        locale_preferences("zh-CN").expect("valid Chinese locale"),
+        vec!["zh-CN", "zh-Hans", "zh", "en"]
+    );
+    assert_eq!(
+        locale_preferences("zh-Hans-CN").expect("valid Chinese locale"),
+        vec!["zh-Hans-CN", "zh-Hans", "zh", "en"]
+    );
+    assert_eq!(
+        locale_preferences("en-US").expect("valid English locale"),
+        vec!["en-US", "en"]
+    );
+}
+
+#[test]
+fn locale_hierarchy_routes_chinese_regions_without_english_sibling_fallback() {
+    let scratch = Scratch::new();
+    let root = package(&scratch.0);
+    for (locale, title) in [
+        ("zh.toml", "通用中文"),
+        ("zh-Hans.toml", "简体中文"),
+        ("zh-Hant.toml", "繁體中文"),
+        ("zh-HK.toml", "香港中文"),
+        ("zh-TW.toml", "台灣中文"),
+        ("zh-MO.toml", "澳門中文"),
+        ("zh-SG.toml", "新加坡中文"),
+        ("en.toml", "English"),
+        ("en-US.toml", "American English"),
+        ("en-GB.toml", "British English"),
+    ] {
+        let mut catalog = format!("[messages]\n\"scene.title\" = \"{title}\"\n");
+        catalog.push_str(
+            "\"event.arrive\" = \"{person} 在 {place} 说 {{到了}}。\"\n\
+             \"choice.reply\" = \"怎么回复？\"\n\
+             \"option.stay\" = \"留下\"\n\
+             \"option.leave\" = \"离开\"\n",
+        );
+        fs::write(root.join("locales").join(locale), catalog).expect("write locale catalog");
+    }
+
+    let scenario = load(&root).expect("load package with locale hierarchy");
+    let discovered = discover(&scratch.0).expect("discover package");
+    let [Ok(summary)] = discovered.as_slice() else {
+        panic!("unexpected discovery results: {discovered:?}");
+    };
+    for (locale, expected) in [
+        ("zh", "通用中文"),
+        ("zh-CN", "简体中文"),
+        ("zh-MY", "简体中文"),
+        ("zh-HK", "香港中文"),
+        ("zh-hongkong", "香港中文"),
+        ("zh-TW", "台灣中文"),
+        ("zh-taiwan", "台灣中文"),
+        ("zh-MO", "澳門中文"),
+        ("zh-macao", "澳門中文"),
+        ("zh-SG", "新加坡中文"),
+        ("zh-singapore", "新加坡中文"),
+        ("zh-china", "简体中文"),
+        ("zh-malaysia", "简体中文"),
+        ("zh-Hans-HK", "简体中文"),
+        ("zh-Hant-CN", "繁體中文"),
+        ("zh-Hant", "繁體中文"),
+    ] {
+        assert_eq!(
+            scenario.text(locale, "scene.title"),
+            Some(expected),
+            "{locale}"
+        );
+        assert_eq!(summary.title(locale), Some(expected), "{locale}");
+    }
+    assert_eq!(
+        scenario.text("en-US", "scene.title"),
+        Some("American English")
+    );
+    assert_eq!(
+        scenario.text("en-GB", "scene.title"),
+        Some("British English")
+    );
+    assert_eq!(scenario.text("fr-CA", "scene.title"), Some("English"));
+    assert_eq!(summary.title("fr-CA"), Some("English"));
+    assert_eq!(scenario.text("invalid!", "scene.title"), Some("English"));
+    assert_eq!(summary.title("invalid!"), Some("English"));
+    assert_eq!(scenario.text("en-AU", "scene.title"), Some("English"));
+    assert_eq!(summary.title("en-AU"), Some("English"));
+    assert_eq!(
+        locale_preferences("zh-HongKong").expect("valid alias locale"),
+        vec!["zh-hongkong", "zh-HK", "zh-Hant", "zh", "en"]
+    );
+    assert_eq!(
+        locale_preferences("zh").expect("valid generic locale"),
+        vec!["zh", "zh-Hans", "en"]
+    );
+}
+
+#[test]
+fn falls_back_to_declared_package_locale_when_shared_english_key_is_missing() {
+    let scratch = Scratch::new();
+    let root = package(&scratch.0);
+    let loaded = load(&root).expect("load package without English catalog");
+    let found = discover(&scratch.0).expect("discover package without English catalog");
+    let [Ok(summary)] = found.as_slice() else {
+        panic!("unexpected discovery results: {found:?}");
+    };
+
+    assert_eq!(loaded.text("fr-CA", "scene.title"), Some("剧本"));
+    assert_eq!(summary.title("fr-CA"), Some("剧本"));
+}
+
+#[test]
+fn rejects_locale_files_that_collide_after_normalization() {
+    let scratch = Scratch::new();
+    let root = package(&scratch.0);
+    fs::write(
+        root.join("locales/en-US.toml"),
+        "[messages]\n\"scene.title\" = \"Scenario\"\n",
+    )
+    .expect("write first English catalog");
+    fs::write(
+        root.join("locales/EN_us.toml"),
+        "[messages]\n\"scene.title\" = \"Scenario\"\n",
+    )
+    .expect("write colliding English catalog");
+    assert!(load(&root).is_err_and(|error| error.to_string().contains("multiple locale files")));
+}
+
+#[test]
+fn discovery_reports_locale_collisions_and_malformed_files_without_title_keys() {
+    let scratch = Scratch::new();
+    let root = package(&scratch.0);
+    fs::write(
+        root.join("locales/EN_us.toml"),
+        "[messages]\n\"another.key\" = \"English\"\n",
+    )
+    .expect("write catalog without title");
+    fs::write(root.join("locales/en-US.toml"), "[messages\n")
+        .expect("write malformed colliding catalog");
+
+    let found = discover(&scratch.0).expect("discover package");
+    let [Ok(summary)] = found.as_slice() else {
+        panic!("unexpected discovery results: {found:?}");
+    };
+    assert_eq!(summary.title("en-US"), Some("剧本"));
+    assert!(
+        summary
+            .title_diagnostics
+            .iter()
+            .any(|detail| { detail.contains("multiple locale files resolve to en-US") })
+    );
+    assert!(
+        summary
+            .title_diagnostics
+            .iter()
+            .any(|detail| detail.contains("en-US.toml") && detail.contains("TOML"))
+    );
 }
 
 #[test]

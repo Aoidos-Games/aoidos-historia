@@ -18,3 +18,5 @@
 | `RecordMoment`、`EndSession` | `key`，引用包的默认词表 |
 
 持久叙事状态通过事实和领域命令显式表达。宿主实现约束和 VM 的生命周期见[Luau 规范](../../standards/luau.md)。
+
+`Command` 契约测试对每个 Rust 变体穷尽匹配，并将其标签与字段名和 `historia.d.luau` 逐项比较。`tests/luau/fixtures/positive/script-api.luau` 同时由 Luau 分析器检查，并由实际 VM 执行和解码，以覆盖共享的 API 示例。校验入口要求存在权威声明，不回退到工具链占位定义。

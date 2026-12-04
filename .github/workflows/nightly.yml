@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_HOME: ${{ github.workspace }}/.toolchain/cargo
+  RUSTUP_HOME: ${{ github.workspace }}/.toolchain/rustup
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
@@ -31,6 +35,52 @@ jobs:
       cold-start: false
       tests-only: ${{ matrix.tests-only }}
 
+  dependency-audit:
+    uses: ./.github/workflows/dependency-audit.yml
+
+  desktop-smoke:
+    name: Desktop smoke (Linux x64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      WGPU_BACKEND: vulkan
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/project-toolchain
+
+      - name: Provide X11, Fontconfig and software Vulkan
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libfontconfig-dev libxkbcommon-x11-0 xvfb xauth libvulkan1 mesa-vulkan-drivers
+
+      - name: Build the desktop binary
+        run: cargo build --locked --bin aoidos-historia
+
+      - name: Verify the sample opens and advances
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Ubuntu 镜像中的 Mesa 版本可能使用不同的 ICD 文件名。
+          icd="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)"
+          test -n "$icd"
+          VK_DRIVER_FILES="$icd" xvfb-run -a timeout 60s target/debug/aoidos-historia --smoke | tee "$RUNNER_TEMP/desktop-smoke.log"
+          grep -Fx 'Desktop smoke: tea-at-the-ferry minute 5, 2 moments' "$RUNNER_TEMP/desktop-smoke.log"
+
+      - name: Verify the missing adapter diagnostic
+        shell: bash
+        run: |
+          set -euo pipefail
+          status=0
+          VK_DRIVER_FILES=/dev/null xvfb-run -a timeout 60s target/debug/aoidos-historia --smoke >"$RUNNER_TEMP/no-adapter.log" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/no-adapter.log"
+          test "$status" -eq 1
+          grep -F 'Desktop smoke: no compatible graphics adapter' "$RUNNER_TEMP/no-adapter.log"
+          ! grep -F 'panicked at' "$RUNNER_TEMP/no-adapter.log"
+
   diagnostics:
     name: ${{ matrix.name }} (Linux x64)
     runs-on: ubuntu-24.04
@@ -51,9 +101,6 @@ jobs:
             command: luau-coverage
             report: luau-coverage
             tool-path: .toolchain/tools/luau/[0-9]*
-    env:
-      CARGO_HOME: ${{ github.workspace }}/.toolchain/cargo
-      RUSTUP_HOME: ${{ github.workspace }}/.toolchain/rustup
     defaults:
       run:
         shell: bash
@@ -62,16 +109,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Restore shared Cargo downloads
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          # 此步骤只恢复 quality.yml 在 main 发布的下载缓存。
-          path: |
-            .toolchain/cargo/registry/index
-            .toolchain/cargo/registry/cache
-          key: cargo-downloads-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            cargo-downloads-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
+      - uses: ./.github/actions/project-toolchain
 
       - name: Restore verified coverage tool
         id: coverage-cache
@@ -80,11 +118,6 @@ jobs:
         with:
           path: ${{ matrix.tool-path }}
           key: ${{ matrix.report }}-tool-v1-ubuntu-24.04-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'crates/xtask/src/tools/lock.rs') }}
-
-      - name: Install pinned Rust and record the host triple
-        run: |
-          rustup toolchain install --no-self-update
-          rustc --version --verbose
 
       - name: Provide Fontconfig development files
         if: matrix.command == 'coverage'

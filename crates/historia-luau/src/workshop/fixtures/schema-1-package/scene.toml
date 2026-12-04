@@ -1,0 +1,19 @@
+[[objects]]
+kind = "Building"
+x = 3
+y = 2
+
+[[objects]]
+kind = "Boat"
+x = 6
+y = 4
+
+[[objects]]
+kind = "Tree"
+x = 1
+y = 1
+
+[[objects]]
+kind = "Tree"
+x = 6
+y = 1

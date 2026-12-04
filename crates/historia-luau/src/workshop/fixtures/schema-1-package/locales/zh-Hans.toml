@@ -1,0 +1,8 @@
+[messages]
+"choice.reply" = "你会怎么做？"
+"ending.left" = "你选择留下，这段相遇有了新的结局。"
+"ending.right" = "你选择离开，故事在前方继续。"
+"event.opening" = "你来到一处陌生的地方。接下来要怎么做？"
+"option.left" = "留下来看看"
+"option.right" = "继续向前走"
+"scene.title" = "一个新的故事"

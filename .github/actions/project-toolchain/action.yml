@@ -1,0 +1,36 @@
+name: Restore project Cargo downloads and install Rust
+description: Restore the trusted Cargo download cache and install the pinned Rust toolchain
+inputs:
+  restore-downloads:
+    description: Restore the shared Cargo registry download cache
+    required: false
+    default: "true"
+outputs:
+  download-cache-hit:
+    description: Whether the Cargo download cache had an exact key match
+    value: ${{ steps.cargo-downloads.outputs.cache-hit }}
+  download-cache-primary-key:
+    description: Primary key used for the Cargo download cache
+    value: ${{ steps.cargo-downloads.outputs.cache-primary-key }}
+runs:
+  using: composite
+  steps:
+    - name: Restore trusted Cargo downloads
+      id: cargo-downloads
+      if: ${{ inputs.restore-downloads == 'true' }}
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          .toolchain/cargo/registry/index
+          .toolchain/cargo/registry/cache
+        key: cargo-downloads-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
+        restore-keys: |
+          cargo-downloads-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
+
+    - name: Install pinned Rust
+      shell: bash
+      run: rustup toolchain install --no-self-update
+
+    - name: Record the Rust host triple
+      shell: bash
+      run: rustc --version --verbose

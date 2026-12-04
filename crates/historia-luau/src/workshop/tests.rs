@@ -46,10 +46,80 @@ fn publish_reopen_and_keep_revisions() {
     next.publish(&catalog).expect("publish next revision");
     assert!(catalog.join("my-story-0.1.0").exists());
     let abandoned = unique_stage(&catalog.join(STAGING_DIR)).expect("simulate abandoned stage");
-    write_package(&draft, &abandoned).expect("write unpublished duplicate");
+    write_package(&draft, &abandoned.0.join("package")).expect("write unpublished duplicate");
     let entries = package::discover(&catalog).expect("discover only published versions");
     assert_eq!(entries.len(), 2);
     assert!(entries.iter().all(Result::is_ok));
+}
+
+#[test]
+fn checked_in_schema_one_template_remains_editable_and_republishes_current_template() {
+    let scratch = Scratch::new();
+    let fixture = Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/workshop/fixtures/schema-1-package"
+    ));
+    let previous_script = fs::read_to_string(fixture.join("main.luau")).expect("read old script");
+    assert_ne!(previous_script, generated_script());
+    let mut reopened = Draft::open(fixture).expect("open schema-one package fixture");
+    assert!(reopened.can_edit_story());
+    reopened.title = "兼容旧模板".to_owned();
+    reopened.version = "0.2.0".to_owned();
+    let next = reopened
+        .publish(&scratch.0)
+        .expect("publish migrated template");
+    let loaded = package::load(&next).expect("load migrated package");
+    assert_eq!(loaded.editor_schema, Some(EDITOR_SCHEMA));
+    assert_eq!(loaded.text("zh-Hans", "scene.title"), Some("兼容旧模板"));
+    assert_eq!(loaded.source, generated_script());
+}
+
+#[test]
+fn publish_lock_protects_active_stages_and_cleanup_only_removes_owned_directories() {
+    let scratch = Scratch::new();
+    let staging = staging_directory(&scratch.0).expect("create staging directory");
+    let lock = PublishLock::acquire(&staging).expect("acquire publishing lock");
+    let active = staging.join("123-4");
+    fs::create_dir(&active).expect("create active stage");
+    fs::File::create(active.join(STAGE_MARKER)).expect("mark stage as owned");
+    fs::write(active.join("in-progress"), "active").expect("mark active stage");
+    let unrelated = staging.join("321-0");
+    fs::create_dir(&unrelated).expect("create unrelated numeric directory");
+    fs::write(unrelated.join("notes"), "keep").expect("write unrelated data");
+    let legacy = staging.join("123-5");
+    fs::create_dir(&legacy).expect("create unmarked legacy stage");
+    write_package(&Draft::default(), &legacy).expect("write legacy unpublished package");
+    let package_with_notes = staging.join("123-6");
+    fs::create_dir(&package_with_notes).expect("create numeric directory with authored package");
+    write_package(&Draft::default(), &package_with_notes).expect("write package");
+    fs::write(package_with_notes.join("author-notes.md"), "keep").expect("write author notes");
+    let outside = scratch.0.join("outside");
+    fs::create_dir(&outside).expect("create outside directory");
+    fs::write(outside.join("keep"), "keep").expect("write outside marker");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, staging.join("456-7"))
+        .expect("create stage-shaped symlink");
+
+    assert!(matches!(
+        Draft::default().publish(&scratch.0),
+        Err(WorkshopError::Invalid { .. })
+    ));
+    assert!(active.join("in-progress").exists());
+    assert!(legacy.exists());
+    assert!(unrelated.exists());
+    assert!(outside.join("keep").exists());
+
+    drop(lock);
+    let _published = Draft::default()
+        .publish(&scratch.0)
+        .expect("publish after active lock releases");
+    assert!(!active.exists());
+    assert!(!legacy.exists());
+    assert!(unrelated.join("notes").exists());
+    assert!(package_with_notes.join("author-notes.md").exists());
+    assert!(outside.join("keep").exists());
+    #[cfg(unix)]
+    assert!(staging.join("456-7").symlink_metadata().is_ok());
 }
 
 #[test]
@@ -92,7 +162,7 @@ fn preserves_other_locales_and_existing_choice_prompt() {
     )
     .expect("edit prompt");
     fs::write(
-        first.join("locales/en.toml"),
+        first.join("locales/en_US.toml"),
         "[messages]\n\"scene.title\" = \"A new story\"\n",
     )
     .expect("add translation");
@@ -103,12 +173,14 @@ fn preserves_other_locales_and_existing_choice_prompt() {
     );
     reopened.version = "0.2.0".to_owned();
     let second = reopened.publish(&catalog).expect("publish fork");
+    assert!(second.join("locales/en_US.toml").is_file());
+    assert!(!second.join("locales/en-US.toml").exists());
     let loaded = package::load(&second).expect("load fork");
     assert_eq!(
         loaded.text("zh-Hans", "choice.reply"),
         Some("你愿意如何选择？")
     );
-    assert_eq!(loaded.text("en", "scene.title"), Some("A new story"));
+    assert_eq!(loaded.text("en-US", "scene.title"), Some("A new story"));
 }
 
 #[test]
@@ -242,6 +314,44 @@ fn package_mode_edits_title_and_scene_without_changing_lua_or_world() {
         ),
         Err(WorkshopError::Exists(_))
     ));
+}
+
+#[test]
+fn package_mode_preserves_locale_filename_aliases_when_republishing() {
+    let scratch = Scratch::new();
+    let published = Draft::default()
+        .publish(&scratch.0.join("official"))
+        .expect("publish package");
+    let source = fs::read_to_string(published.join("main.luau")).expect("read source");
+    fs::write(
+        published.join("main.luau"),
+        format!("{source}\n-- authored package script\n"),
+    )
+    .expect("make package mode necessary");
+    let default_catalog =
+        fs::read_to_string(published.join("locales/zh-Hans.toml")).expect("read default catalog");
+    fs::write(published.join("locales/en.toml"), default_catalog).expect("add English catalog");
+    fs::rename(
+        published.join("locales/en.toml"),
+        published.join("locales/en_US.toml"),
+    )
+    .expect("rename English catalog");
+
+    let loaded = package::load(&published).expect("load aliased locale filename");
+    assert_eq!(loaded.text("en-US", "scene.title"), Some("一个新的故事"));
+    let mut draft = Draft::open(&published).expect("open package mode");
+    draft.version = "0.2.0".to_owned();
+    let fork = draft
+        .publish(&scratch.0.join("mods"))
+        .expect("publish package mode fork");
+    assert!(fork.join("locales/en_US.toml").is_file());
+    assert!(!fork.join("locales/en-US.toml").exists());
+    assert_eq!(
+        package::load(&fork)
+            .expect("load fork")
+            .text("en-US", "scene.title"),
+        Some("一个新的故事")
+    );
 }
 
 #[cfg(unix)]

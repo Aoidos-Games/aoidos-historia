@@ -110,3 +110,101 @@ fn unchanged_layout_and_erasing_empty_cell_do_not_mark_draft_dirty() {
     assert_eq!(editor.draft_revision, 0);
     assert!(editor.undo.is_empty());
 }
+
+#[test]
+fn preview_publish_result_routes_only_after_matching_revision_succeeds() {
+    let (sender, receiver) = mpsc::channel();
+    let path = PathBuf::from("published-story");
+    assert!(sender.send(Ok(path.clone())).is_ok());
+    let mut app = App::new();
+    app.insert_resource(Editor {
+        pending_publish: Some(PendingPublish {
+            revision: 0,
+            preview: true,
+            receiver: Mutex::new(receiver),
+        }),
+        ..default()
+    })
+    .init_resource::<EditorRequest>()
+    .add_systems(Update, poll_publish);
+
+    app.update();
+
+    let editor = app.world().resource::<Editor>();
+    assert_eq!(editor.published_revision, Some(0));
+    assert_eq!(editor.published_path.as_ref(), Some(&path));
+    assert!(editor.pending_publish.is_none());
+    let request = app.world().resource::<EditorRequest>();
+    assert!(request.rescan);
+    assert_eq!(request.launched_preview.as_ref(), Some(&path));
+    assert!(request.diagnostic.is_none());
+}
+
+#[test]
+fn stale_and_failed_publish_results_keep_the_draft_unpublished() {
+    for (revision, result) in [
+        (1, Ok(PathBuf::from("stale"))),
+        (0, Err("disk full".to_owned())),
+    ] {
+        let original = Draft::default();
+        let (sender, receiver) = mpsc::channel();
+        assert!(sender.send(result).is_ok());
+        let mut app = App::new();
+        app.insert_resource(Editor {
+            draft: original.clone(),
+            draft_revision: 0,
+            pending_publish: Some(PendingPublish {
+                revision,
+                preview: true,
+                receiver: Mutex::new(receiver),
+            }),
+            ..default()
+        })
+        .init_resource::<EditorRequest>()
+        .add_systems(Update, poll_publish);
+
+        app.update();
+
+        let editor = app.world().resource::<Editor>();
+        assert!(editor.published_revision.is_none());
+        assert!(editor.published_path.is_none());
+        assert!(editor.pending_publish.is_none());
+        assert_eq!(editor.draft.title, original.title);
+        let request = app.world().resource::<EditorRequest>();
+        assert!(request.launched_preview.is_none());
+        assert!(!request.rescan);
+        assert!(request.diagnostic.is_some());
+    }
+}
+
+#[test]
+fn duplicate_save_and_preview_reuse_the_published_path_without_starting_a_job() {
+    for (action, expected_preview) in [(Action::Save, false), (Action::Preview, true)] {
+        let path = PathBuf::from("already-published");
+        let mut app = App::new();
+        app.insert_resource(Editor {
+            published_revision: Some(0),
+            published_path: Some(path.clone()),
+            ..default()
+        })
+        .insert_resource(EditorInput(Some(action)))
+        .insert_resource(EditorRequest {
+            catalog: Some(PathBuf::from("mods")),
+            ..default()
+        })
+        .insert_resource(NextState::<Page>::Unchanged)
+        .add_systems(Update, apply_action);
+
+        app.update();
+
+        let editor = app.world().resource::<Editor>();
+        assert!(editor.pending_publish.is_none());
+        assert_eq!(editor.published_revision, Some(0));
+        let request = app.world().resource::<EditorRequest>();
+        assert_eq!(
+            request.launched_preview.as_ref(),
+            expected_preview.then_some(&path)
+        );
+        assert_eq!(request.diagnostic.is_none(), expected_preview);
+    }
+}

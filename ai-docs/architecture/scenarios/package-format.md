@@ -23,7 +23,7 @@ town-letter/
 
 `scenario.toml` 使用 `id`、`version`、`schema_version`、`api_version`、`default_locale`、`title_key` 和 `entry`。`world.toml` 使用 `protagonist` 与 `people` 声明人物，`events` 声明事件 ID，`[facts]` 记录初始值，`[relationships]` 记录主角对人物的初始关系，`[choices]` 把选择 ID 映射到可用选项，`[[schedule]]` 按 `event` 和 `minute` 描述初始排程。词表文件使用 `[messages]` 表。默认词表必须包含标题的 `title_key`、每个选择的 `choice.<ID>` 和每个选项的 `option.<ID>`。
 
-`schema_version` 版本化数据格式，`api_version` 版本化宿主与脚本的交互，内容版本识别作者发布。包 ID 和局部 ID 使用稳定 ASCII 标识。包路径相对包根，由宿主规范化并确认仍在包内，报告重复 ID、无效引用、不兼容版本和路径错误。安装集合中同一包 ID 可以有多个已发布版本，同一 ID 和版本出现多份时报告冲突并停止加载该版本。存档按[兼容性规则](../storage/lifecycle.md)恢复。
+`schema_version` 版本化数据格式，`api_version` 版本化宿主与脚本的交互，内容版本识别作者发布。包 ID 和局部 ID 使用稳定 ASCII 标识。语言文件名与 `default_locale` 按[语言选择与回退](../i18n/language-resolution.md)规范化，并保留所有子标签。多个文件解析到同一语言时拒绝完整包加载。工坊重新发布包时保留现有词表文件路径。包路径相对包根，由宿主规范化并确认仍在包内，报告重复 ID、无效引用、不兼容版本和路径错误。安装集合中同一包 ID 可以有多个已发布版本，同一 ID 和版本出现多份时报告冲突并停止加载该版本。存档按[兼容性规则](../storage/lifecycle.md)恢复。
 
 清单、世界数据、入口源码、布局和每份词表都必须是 UTF-8 文件，单个文件上限为 1 MiB。超出上限的诊断携带文件路径。
 

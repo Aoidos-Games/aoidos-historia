@@ -1,6 +1,6 @@
 # 005 — 模组工坊与内置素材
 
-- 状态：本机已验证，待 Linux 和 Windows 实编译
+- 状态：macOS、Linux 和 Windows 的编译与自动化测试已通过，工坊窗口交互已验证 macOS
 - 依赖：[002 — game-TBD 选择性移植与优化](002-game-tbd-migration.md)
 
 ## 目标与范围
@@ -27,9 +27,10 @@
 | `cargo ub-check` | Miri 通过 24 项核心与工具层测试。 |
 | `cargo sanitize` | AddressSanitizer 通过核心、Luau 适配层与工具层的 56 项测试。 |
 | macOS 桌面 | 默认窗口显示工坊表单、素材和固定操作栏。通过窗口发布 `my-story`，用 `cargo scenario check` 校验后以原生窗口运行到开场。官方《晨市来客》也通过原生冒烟。预览返回、布局撤销与已保存草稿失效由宿主和编辑器测试覆盖。 |
+| Linux x64 与 Windows x64 | Ubuntu [全量质量检查](https://github.com/Aoidos-Games/aoidos-historia/actions/runs/47133106678)和 Windows [每日检查的工作区测试](https://github.com/Aoidos-Games/aoidos-historia/actions/runs/47133187872)通过，覆盖桌面和工坊的自动化测试。 |
 
 ## 评审与剩余项
 
 独立分领域检查验证了发布身份冲突、缓存失效和平台路径，独立 `brooks-review` 复核了窗口滚动、手写包标题、菜单重开与预览返回、已有多行标题和同卷暂存。发现均已修复并复查。工坊的文件锁串行化编辑器发布。外部工具若在检查和重命名之间专门建立同名空目录，POSIX 上该空目录仍可能被替换，已有内容的包不会被覆盖。
 
-素材首版为 2D 程序生成物件。后续扩充场景能力遵循 [工坊与素材库](../architecture/scenarios/workshop.md)的稳定素材 ID。Linux 和 Windows 原生桌面构建和交互尚未执行。
+素材首版为 2D 程序生成物件。后续扩充场景能力遵循 [工坊与素材库](../architecture/scenarios/workshop.md)的稳定素材 ID。Linux 和 Windows 的工坊窗口交互待验证。

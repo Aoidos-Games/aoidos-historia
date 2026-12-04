@@ -12,6 +12,7 @@
 | 存档与工具供给 | `rusqlite 0.43.0`、`serde_json 1.0.154`、`sha2 0.11.3` | SQLite 用 `bundled` 保持三平台来源一致，版本化 DTO 和 Cargo 元数据复用 JSON，包内容与下载产物共用 SHA-256。按消费者出现的顺序引入。[rusqlite](https://docs.rs/crate/rusqlite/0.43.0)、[serde_json](https://docs.rs/crate/serde_json/1.0.154)、[sha2](https://docs.rs/crate/sha2/0.11.3) |
 | 开发工具 | rustfmt、Clippy、StyLua `2.6.0`、Luau LSP CLI `1.70.1`、`cargo-llvm-cov 0.9.1`、`nightly-2026-11-19` | 前两项随日常 Rust。StyLua 启用 `luau` feature。Luau LSP 使用发布 ZIP。覆盖率使用稳定版 LLVM 工具，Miri 和 AddressSanitizer 使用固定 nightly。[StyLua](https://github.com/JohnnyMorganz/StyLua/releases/tag/v2.6.0)、[Luau LSP](https://github.com/JohnnyMorganz/luau-lsp/releases/tag/1.70.1)、[cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) |
 | Luau 夹具运行覆盖率 | Luau CLI `0.740` | `cargo luau-coverage` 按需获取相应平台的官方 ZIP，以 `--coverage` 收集解释执行的行覆盖率。[Luau 0.740](https://github.com/luau-lang/luau/releases/tag/0.740) |
+| Rust 依赖审计 | cargo-deny `0.22.3` | `cargo dependency-audit` 按需使用锁文件安装。此独立工具可按 MIT 或 Apache-2.0 使用，要求 Rust 1.95.0。仓库的 `deny.toml` 覆盖三平台依赖的公告、许可证和来源。[cargo-deny](https://github.com/EmbarkStudios/cargo-deny/tree/0.22.3) |
 
 `xtask` 当前使用 `serde_json` 读取 Cargo 和 LLVM 元数据，只用默认的 `std` 支持。`sha2` 关闭默认 feature，用于验证下载归档和已安装二进制。两项依赖均可按 MIT 或 Apache-2.0 使用。
 

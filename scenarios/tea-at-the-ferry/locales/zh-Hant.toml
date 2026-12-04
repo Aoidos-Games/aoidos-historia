@@ -1,0 +1,10 @@
+[messages]
+"scene.title" = "渡口茶棚"
+"event.arrival" = "你趕到渡口時，江面已經起霧。"
+"event.conversation" = "看渡人邀你到茶棚等霧散。"
+"choice.reply" = "你打算怎麼做？"
+"option.stay" = "留在茶棚等一會兒"
+"option.leave" = "繞行上游的石橋"
+"event.closing" = "對岸的燈亮起來了。"
+"ending.stay" = "你等到了歸渡，也聽完了看渡人的故事。"
+"ending.leave" = "你沿河走向石橋，身後只剩一盞燈。"
