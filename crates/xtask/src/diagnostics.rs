@@ -301,12 +301,16 @@ fn coverage_summary(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(not(miri))]
     use std::collections::BTreeMap;
+    #[cfg(not(miri))]
     use std::path::{Path, PathBuf};
 
     use serde_json::json;
 
-    use super::{Lines, coverage_summary};
+    use super::Lines;
+    #[cfg(not(miri))]
+    use super::coverage_summary;
     use crate::Result;
 
     #[test]
@@ -352,6 +356,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(miri))]
     fn coverage_summary_aggregates_workspace_crates_and_ignores_third_party() -> Result {
         let root = Path::new("/repo");
         let packages = BTreeMap::from([
@@ -398,6 +403,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(miri))]
     fn coverage_summary_rejects_invalid_format_and_empty_first_party_lines() -> Result {
         let root = Path::new("/repo");
         let packages = BTreeMap::from([(PathBuf::from("/repo/crates/xtask"), "xtask".to_owned())]);
