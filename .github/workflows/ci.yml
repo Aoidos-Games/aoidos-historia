@@ -1,90 +1,451 @@
+# 按变更路径拆分门禁与测试闭包。公共步骤封装在 .github/actions/*：
+# changed-paths（路径分类与测试闭包）、project-toolchain（Rust 工具链与 Cargo 下载恢复）、
+# rust-deps-cache（target/debug 依赖层与 downloads 仅在 main 保存）、
+# cargo-tool-cache（外部质量工具按版本独立缓存）、linux-desktop-prereqs（Fontconfig 开发包）。
+# 顶层路径过滤跳过纯根目录/文档 Markdown，代码和配置目录内 Markdown 夹具仍触发检查。
 name: CI
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened]
   push:
     branches: [main]
+    paths:
+      - "**"
+      - "!**/*.md"
+      - "crates/**/*.md"
+      - "tests/**/*.md"
+      - "scenarios/**/*.md"
+      - ".githooks/**/*.md"
+      - ".github/**/*.md"
+      - ".cargo/**/*.md"
+  pull_request:
+    paths:
+      - "**"
+      - "!**/*.md"
+      - "crates/**/*.md"
+      - "tests/**/*.md"
+      - "scenarios/**/*.md"
+      - ".githooks/**/*.md"
+      - ".github/**/*.md"
+      - ".cargo/**/*.md"
 
 permissions:
   contents: read
+
+env:
+  CARGO_HOME: ${{ github.workspace }}/.toolchain/cargo
+  RUSTUP_HOME: ${{ github.workspace }}/.toolchain/rustup
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  classify:
-    name: Classify pull request changes
-    if: github.event_name == 'pull_request'
+  changes:
+    name: Detect changed paths (ubuntu-24.04)
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     outputs:
-      run_quality: ${{ steps.changes.outputs.run_quality }}
-      run_audit: ${{ steps.changes.outputs.run_audit }}
+      code: ${{ steps.filter.outputs.code }}
+      format: ${{ steps.filter.outputs.format }}
+      luau_format: ${{ steps.filter.outputs.luau_format }}
+      luau_format_all: ${{ steps.filter.outputs.luau_format_all }}
+      cargo_deps: ${{ steps.filter.outputs.cargo_deps }}
+      rust: ${{ steps.filter.outputs.rust }}
+      rust_lint_packages: ${{ steps.filter.outputs.rust_lint_packages }}
+      rust_format_packages: ${{ steps.filter.outputs.rust_format_packages }}
+      luau_lint: ${{ steps.filter.outputs.luau_lint }}
+      luau_lint_all: ${{ steps.filter.outputs.luau_lint_all }}
+      layering: ${{ steps.filter.outputs.layering }}
+      scenarios: ${{ steps.filter.outputs.scenarios }}
+      negative_luau: ${{ steps.filter.outputs.negative_luau }}
+      hooks: ${{ steps.filter.outputs.hooks }}
+      runner_tests: ${{ steps.filter.outputs.runner_tests }}
+      test_packages: ${{ steps.filter.outputs.test_packages }}
+      test_packages_l1: ${{ steps.filter.outputs.test_packages_l1 }}
+      test_packages_l2: ${{ steps.filter.outputs.test_packages_l2 }}
+      needs_desktop_prereqs: ${{ steps.filter.outputs.needs_desktop_prereqs }}
+      miri: ${{ steps.filter.outputs.miri }}
+      sanitize_asan: ${{ steps.filter.outputs.sanitize_asan }}
+      full_tests: ${{ steps.filter.outputs.full_tests }}
+      changed_paths: ${{ steps.filter.outputs.changed_paths }}
+      full_scope: ${{ steps.filter.outputs.full_scope }}
+    steps:
+      # 需要完整历史计算 PR merge-base 与 push before 差异；本地 composite action 也依赖先行检出。
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: ./.github/actions/project-toolchain
+
+      - uses: ./.github/actions/rust-deps-cache
+        with:
+          profile: ci-check
+
+      - id: filter
+        uses: ./.github/actions/changed-paths
+
+  format:
+    name: Format check (ubuntu-24.04)
+    needs: [changes]
+    if: needs.changes.outputs.format == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 2
           persist-credentials: false
 
-      - name: Check changed paths
-        id: changes
-        uses: ./.github/actions/changed-paths
+      - uses: ./.github/actions/project-toolchain
+        with:
+          components: "rustfmt"
 
-  quality:
-    needs: classify
-    if: >-
-      !cancelled() &&
-      (github.event_name == 'push' ||
-      (needs.classify.result == 'success' && needs.classify.outputs.run_quality != 'false'))
-    uses: ./.github/workflows/quality.yml
-    with:
-      runner: ubuntu-24.04
+      - uses: ./.github/actions/rust-deps-cache
+        with:
+          profile: ci-check
 
-  dependency-audit:
-    needs: classify
-    if: >-
-      !cancelled() && github.event_name == 'pull_request' &&
-      needs.classify.result == 'success' && needs.classify.outputs.run_audit != 'false'
-    uses: ./.github/workflows/dependency-audit.yml
+      - if: needs.changes.outputs.luau_format == 'true' || needs.changes.outputs.luau_format_all == 'true' || needs.changes.outputs.full_scope == 'true'
+        uses: ./.github/actions/cargo-tool-cache
+        with:
+          tool: stylua
 
-  merge-gate:
-    name: Merge gate
-    if: always()
-    needs: [classify, quality, dependency-audit]
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Require quality or a confirmed documentation-only skip
+      - name: Bootstrap StyLua
+        if: needs.changes.outputs.luau_format == 'true' || needs.changes.outputs.luau_format_all == 'true' || needs.changes.outputs.full_scope == 'true'
+        shell: bash
+        run: cargo bootstrap stylua
+
+      - name: Check changed Rust and Luau formatting
         shell: bash
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          CLASSIFY_RESULT: ${{ needs.classify.result }}
-          RUN_QUALITY: ${{ needs.classify.outputs.run_quality }}
-          QUALITY_RESULT: ${{ needs.quality.result }}
-          RUN_AUDIT: ${{ needs.classify.outputs.run_audit }}
-          AUDIT_RESULT: ${{ needs.dependency-audit.result }}
+          HISTORIA_CHANGED_PATHS_JSON: ${{ needs.changes.outputs.changed_paths }}
+          HISTORIA_FORCE_FULL: ${{ needs.changes.outputs.full_scope }}
+        run: cargo format --changed --check
+
+      - if: ${{ !cancelled() && (needs.changes.outputs.luau_format == 'true' || needs.changes.outputs.luau_format_all == 'true' || needs.changes.outputs.full_scope == 'true') }}
+        uses: ./.github/actions/cargo-tool-cache
+        with:
+          tool: stylua
+          mode: save
+
+  lint-clippy:
+    name: Clippy lint (ubuntu-24.04)
+    needs: [changes]
+    if: needs.changes.outputs.rust_lint_packages != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/project-toolchain
+        with:
+          components: "clippy"
+
+      - if: needs.changes.outputs.needs_desktop_prereqs == 'true'
+        uses: ./.github/actions/linux-desktop-prereqs
+
+      - uses: ./.github/actions/rust-deps-cache
+        with:
+          profile: ci-clippy
+
+      - name: Run changed Clippy lints
+        shell: bash
+        env:
+          HISTORIA_CHANGED_PATHS_JSON: ${{ needs.changes.outputs.changed_paths }}
+          HISTORIA_FORCE_FULL: ${{ needs.changes.outputs.full_scope }}
+        run: cargo lint clippy --changed --check
+
+      - if: success() && needs.changes.outputs.needs_desktop_prereqs == 'true'
+        uses: ./.github/actions/rust-deps-cache
+        with:
+          profile: ci-clippy
+          mode: save
+
+  lint-luau:
+    name: Luau and layering lint (ubuntu-24.04)
+    needs: [changes]
+    if: >-
+      needs.changes.outputs.layering == 'true'
+      || needs.changes.outputs.luau_lint == 'true'
+      || needs.changes.outputs.scenarios == 'true'
+      || needs.changes.outputs.negative_luau == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/project-toolchain
+
+      - uses: ./.github/actions/rust-deps-cache
+        with:
+          profile: ci-check
+
+      - if: needs.changes.outputs.luau_lint == 'true' || needs.changes.outputs.negative_luau == 'true'
+        uses: ./.github/actions/cargo-tool-cache
+        with:
+          tool: luau-lsp
+
+      - if: needs.changes.outputs.negative_luau == 'true'
+        uses: ./.github/actions/cargo-tool-cache
+        with:
+          tool: stylua
+
+      - id: bootstrap-luau-lsp
+        name: Bootstrap Luau LSP
+        if: needs.changes.outputs.luau_lint == 'true' || needs.changes.outputs.negative_luau == 'true'
+        shell: bash
+        run: cargo bootstrap luau-lsp
+
+      - id: bootstrap-stylua
+        name: Bootstrap StyLua
+        if: needs.changes.outputs.negative_luau == 'true'
+        shell: bash
+        run: cargo bootstrap stylua
+
+      - name: Check Cargo workspace layering
+        if: ${{ !cancelled() && needs.changes.outputs.layering == 'true' }}
+        shell: bash
+        run: cargo lint layering --check
+
+      - name: Check changed Luau types and lint
+        if: ${{ !cancelled() && needs.changes.outputs.luau_lint == 'true' && steps.bootstrap-luau-lsp.outcome == 'success' }}
+        shell: bash
+        env:
+          HISTORIA_CHANGED_PATHS_JSON: ${{ needs.changes.outputs.changed_paths }}
+          HISTORIA_FORCE_FULL: ${{ needs.changes.outputs.full_scope }}
+        run: cargo lint luau --changed --check
+
+      - name: Check scenario packages
+        if: ${{ !cancelled() && needs.changes.outputs.scenarios == 'true' }}
+        shell: bash
+        run: cargo lint scenarios --check
+
+      - name: Check negative Luau fixtures
+        if: ${{ !cancelled() && needs.changes.outputs.negative_luau == 'true' && steps.bootstrap-luau-lsp.outcome == 'success' && steps.bootstrap-stylua.outcome == 'success' }}
+        shell: bash
+        run: cargo lint negative-luau --check
+
+      - if: ${{ !cancelled() && (needs.changes.outputs.luau_lint == 'true' || needs.changes.outputs.negative_luau == 'true') }}
+        uses: ./.github/actions/cargo-tool-cache
+        with:
+          tool: luau-lsp
+          mode: save
+
+      - if: ${{ !cancelled() && needs.changes.outputs.negative_luau == 'true' }}
+        uses: ./.github/actions/cargo-tool-cache
+        with:
+          tool: stylua
+          mode: save
+
+  dependency-audit:
+    name: Cargo dependency audit (ubuntu-24.04)
+    needs: [changes]
+    if: needs.changes.outputs.cargo_deps == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/project-toolchain
+
+      - uses: ./.github/actions/cargo-tool-cache
+        with:
+          tool: cargo-deny
+
+      - name: Check RustSec advisories, licenses and dependency policy
+        shell: bash
+        run: cargo dependency-audit
+
+      - if: ${{ !cancelled() }}
+        uses: ./.github/actions/cargo-tool-cache
+        with:
+          tool: cargo-deny
+          mode: save
+
+  runner-tests:
+    name: xtask selector self-test (ubuntu-24.04)
+    needs: [changes]
+    if: needs.changes.outputs.runner_tests == 'true' && !contains(fromJSON(needs.changes.outputs.test_packages), 'xtask')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/project-toolchain
+
+      - uses: ./.github/actions/rust-deps-cache
+        with:
+          profile: ci-check
+
+      - name: Test xtask selector and routing
+        shell: bash
+        run: cargo test --locked --package xtask
+
+  check:
+    name: Affected Rust tests and hooks (ubuntu-24.04)
+    needs: [changes]
+    if: needs.changes.outputs.test_packages != '[]' || needs.changes.outputs.hooks == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # 仅在验证 Git hooks 时附加 rustfmt，供 pre-push 钩子执行 cargo format --check。
+      - uses: ./.github/actions/project-toolchain
+        with:
+          components: ${{ needs.changes.outputs.hooks == 'true' && 'rustfmt' || '' }}
+
+      - if: needs.changes.outputs.needs_desktop_prereqs == 'true'
+        uses: ./.github/actions/linux-desktop-prereqs
+
+      - uses: ./.github/actions/rust-deps-cache
+        with:
+          profile: ci-check
+
+      - name: Test affected Rust packages
+        if: needs.changes.outputs.test_packages != '[]'
+        shell: bash
+        env:
+          TEST_PACKAGES: ${{ needs.changes.outputs.test_packages }}
+        run: cargo run --quiet --locked --package xtask -- test-rust "$TEST_PACKAGES"
+
+      - if: needs.changes.outputs.hooks == 'true'
+        uses: ./.github/actions/cargo-tool-cache
+        with:
+          tool: stylua
+
+      - name: Bootstrap StyLua for Git hook check
+        if: needs.changes.outputs.hooks == 'true'
+        shell: bash
+        run: cargo bootstrap stylua
+
+      - name: Install the native Git hooks
+        if: needs.changes.outputs.hooks == 'true'
+        shell: bash
+        run: cargo hooks install
+
+      - name: Verify the native Git hooks
+        if: needs.changes.outputs.hooks == 'true'
+        shell: bash
         run: |
-          if [[ "$EVENT_NAME" == pull_request && "$RUN_AUDIT" != false ]]; then
-            EXPECTED_AUDIT=success
-          else
-            EXPECTED_AUDIT=skipped
-          fi
-          if [[ "$AUDIT_RESULT" != "$EXPECTED_AUDIT" ]]; then
-            echo "Merge gate rejected: run_audit=$RUN_AUDIT audit=$AUDIT_RESULT expected=$EXPECTED_AUDIT" >&2
+          set -euo pipefail
+          git switch --create hook-check
+          git hook run pre-commit
+          git switch --force-create main
+          if git hook run pre-commit; then
             exit 1
           fi
+          git hook run pre-push
 
-          if [[ "$QUALITY_RESULT" == success ]]; then
-            if [[ "$EVENT_NAME" == pull_request && "$CLASSIFY_RESULT" == success ]] || \
-               [[ "$EVENT_NAME" == push && "$CLASSIFY_RESULT" == skipped ]]; then
-              exit 0
+      - if: ${{ !cancelled() && needs.changes.outputs.hooks == 'true' }}
+        uses: ./.github/actions/cargo-tool-cache
+        with:
+          tool: stylua
+          mode: save
+
+      - if: success() && needs.changes.outputs.full_tests == 'true'
+        uses: ./.github/actions/rust-deps-cache
+        with:
+          profile: ci-check
+          mode: save
+          save-downloads: "true"
+
+  miri:
+    name: Miri UB checks (ubuntu-24.04)
+    needs: [changes]
+    if: needs.changes.outputs.miri == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Report latest Nightly diagnostics on main
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! latest=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow nightly.yml --branch main --limit 1 \
+            --json conclusion,status,url --jq '.[] | [(.conclusion | select(length > 0)) // .status, .url] | @tsv'); then
+            echo '::warning title=Nightly diagnostics::Could not look up the latest main run.'
+            echo 'Latest main Nightly status is unavailable. This CI job runs Miri.' >> "$GITHUB_STEP_SUMMARY"
+          elif [[ -z "$latest" ]]; then
+            echo '::warning title=Nightly diagnostics::No Nightly run found on main.'
+            echo 'No Nightly run found on main. This CI job runs Miri.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            IFS=$'\t' read -r result run_url <<< "$latest"
+            printf 'Latest main Nightly is [%s](%s). This CI job runs Miri.\n' "$result" "$run_url" >> "$GITHUB_STEP_SUMMARY"
+            if [[ "$result" != success ]]; then
+              printf '::warning title=Nightly diagnostics::Latest main Nightly is %s. See %s\n' "$result" "$run_url"
             fi
           fi
-          if [[ "$EVENT_NAME" == pull_request && \
-                "$CLASSIFY_RESULT" == success && \
-                "$RUN_QUALITY" == false && \
-                "$QUALITY_RESULT" == skipped ]]; then
-            exit 0
-          fi
-          echo "Merge gate rejected: classify=$CLASSIFY_RESULT run_quality=$RUN_QUALITY quality=$QUALITY_RESULT" >&2
-          exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/project-toolchain
+
+      - name: Run Miri UB checks
+        shell: bash
+        run: cargo ub-check
+
+  sanitize-asan:
+    name: AddressSanitizer (ubuntu-24.04)
+    needs: [changes]
+    if: needs.changes.outputs.sanitize_asan == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/project-toolchain
+
+      - name: Run AddressSanitizer test suite
+        shell: bash
+        run: cargo sanitize
+
+  main-full-tests:
+    name: Full workspace tests (main, ubuntu-24.04)
+    needs: [changes, check]
+    if: >-
+      !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+      && needs.changes.result == 'success'
+      && needs.changes.outputs.full_tests != 'true'
+      && (needs.check.result == 'success' || needs.check.result == 'skipped')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/project-toolchain
+
+      - uses: ./.github/actions/linux-desktop-prereqs
+
+      - uses: ./.github/actions/rust-deps-cache
+        with:
+          profile: ci-check
+
+      - name: Run full workspace Rust tests on main push
+        shell: bash
+        run: cargo test --locked --workspace
+
+      - if: success()
+        uses: ./.github/actions/rust-deps-cache
+        with:
+          profile: ci-check
+          mode: save
+          save-downloads: "true"

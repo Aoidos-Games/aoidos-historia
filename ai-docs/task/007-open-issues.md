@@ -1,6 +1,6 @@
 # 007 — 开放议题修复与验证
 
-- 状态：本地实现和验证完成，待托管验收
+- 状态：已完成并合入主分支（[PR #11](https://github.com/Aoidos-Games/aoidos-historia/pull/11)）
 - 依赖：002、005、006
 
 ## 目标与范围
@@ -29,4 +29,4 @@ macOS ARM64 上 `cargo quality` 通过 85 项 Rust 测试及格式、分层、Cl
 
 独立分领域检查发现并修复了原始词表文件名、扫描与完整加载判定、发布暂存归属和审计路径覆盖问题。独立 `brooks-review` 复核了完整差异和补充修正，确认旧版暂存目录中额外文件得到保留，脚本夹具继续检查事件形状。
 
-托管验收需要新版工作流进入 GitHub。连续每日检查、冷启动、Dependabot 首次更新以及新提交的 Linux 桌面冒烟按实际运行补记。
+托管验收证据：PR #11 已合入 `main`（`e8eb907`）；[Nightly 47241382599](https://github.com/Aoidos-Games/aoidos-historia/actions/runs/47241382599) 全部 9 个作业通过（含 Ubuntu/Windows/macOS-26、依赖审计、Linux Xvfb + lavapipe 桌面冒烟、Miri、AddressSanitizer 与 Rust/Luau 覆盖率）；[PR CI 47242291737](https://github.com/Aoidos-Games/aoidos-historia/actions/runs/47242291737) 与 [main CI 47242917007](https://github.com/Aoidos-Games/aoidos-historia/actions/runs/47242917007) 均通过。CI 的进一步拆分优化与 `main` 推送依赖审计接入见[任务 009](009-ci-split-and-selectors.md)。

@@ -7,6 +7,7 @@ mod hooks;
 mod layering;
 mod luau_coverage;
 mod paths;
+mod test_scope;
 mod tools;
 
 use std::env;
@@ -15,10 +16,12 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use paths::Project;
+use tools::Tool;
 
 pub(crate) type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-const USAGE: &str = "cargo bootstrap | cargo format [--check] | cargo lint --check | cargo scenario check <路径> | cargo quality | cargo ub-check | cargo sanitize | cargo coverage | cargo luau-coverage | cargo dependency-audit | cargo hooks install";
+const DEFAULT_BASE_REF: &str = "origin/main";
+const USAGE: &str = "cargo bootstrap [all|stylua|luau-lsp] | cargo format [--check] [--changed] | cargo lint [clippy|luau|layering|scenarios|negative-luau] --check [--changed] | cargo scenario check <路径> | cargo quality | cargo test-plan [--ci|--base <ref>] | cargo test-scope [l1|l2|all] [--base <ref>] | cargo verify-changed [--base <ref>] | cargo run --locked -p xtask -- test-rust <JSON|--workspace> | cargo ub-check | cargo sanitize | cargo coverage | cargo luau-coverage | cargo dependency-audit | cargo hooks install";
 
 fn main() -> ExitCode {
     let arguments = env::args_os().skip(1).collect::<Vec<_>>();
@@ -42,33 +45,211 @@ fn dispatch(arguments: &[OsString]) -> Result {
     {
         return checks::scenario(Path::new(path));
     }
-    let args = arguments.iter().map(|arg| arg.to_str()).collect::<Vec<_>>();
-    let operation: fn(&Project) -> Result = match args.as_slice() {
-        [] | [Some("--help" | "-h")] => {
-            println!("{USAGE}");
-            return Ok(());
-        }
-        [Some("bootstrap")] => tools::bootstrap,
-        [Some("format")] => |project| checks::format(project, false),
-        [Some("format"), Some("--check")] => |project| checks::format(project, true),
-        [Some("lint"), Some("--check")] => checks::lint,
-        [Some("quality")] => |project| {
-            checks::format(project, true)?;
-            checks::lint(project)?;
-            checks::scenarios(project)?;
-            checks::test(project)
-        },
-        [Some("ub-check")] => diagnostics::miri,
-        [Some("sanitize")] => diagnostics::sanitize,
-        [Some("coverage")] => diagnostics::coverage,
-        [Some("luau-coverage")] => luau_coverage::run,
-        [Some("dependency-audit")] => diagnostics::dependency_audit,
-        [Some("hooks"), Some("install")] => hooks::install,
-        _ => {
-            return Err(
-                format!("Unknown command or arguments {arguments:?}\nUsage: {USAGE}").into(),
-            );
-        }
+    let Some(args) = arguments
+        .iter()
+        .map(|arg| arg.to_str())
+        .collect::<Option<Vec<_>>>()
+    else {
+        return Err(format!("命令行参数包含非 UTF-8 内容：{arguments:?}").into());
     };
-    operation(&Project::load()?)
+    if matches!(args.as_slice(), [] | ["--help" | "-h"]) {
+        println!("{USAGE}");
+        return Ok(());
+    }
+
+    let project = Project::load()?;
+    match args.as_slice() {
+        [command, rest @ ..] => match *command {
+            "bootstrap" => dispatch_bootstrap(&project, rest),
+            "format" => dispatch_format(&project, rest),
+            "lint" => dispatch_lint(&project, rest),
+            "quality" if rest.is_empty() => {
+                checks::format_all(&project, true)?;
+                checks::lint(&project)?;
+                checks::scenarios(&project)?;
+                checks::test(&project)
+            }
+            "ub-check" if rest.is_empty() => diagnostics::miri(&project),
+            "sanitize" if rest.is_empty() => diagnostics::sanitize(&project),
+            "coverage" if rest.is_empty() => diagnostics::coverage(&project),
+            "luau-coverage" if rest.is_empty() => luau_coverage::run(&project),
+            "dependency-audit" if rest.is_empty() => diagnostics::dependency_audit(&project),
+            "hooks" if rest == ["install"] => hooks::install(&project),
+            "test-plan" => test_scope::print_plan(&project, rest),
+            "test-rust" => test_scope::run_rust_packages(&project, rest),
+            "test-scope" => checks::run_scope(&project, rest),
+            "verify-changed" => checks::verify_changed(&project, rest),
+            _ => Err(format!("Unknown command or arguments {arguments:?}\nUsage: {USAGE}").into()),
+        },
+        [] => Ok(()),
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum BootstrapTarget {
+    All,
+    Tool(Tool),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum LintTarget {
+    All { changed: bool },
+    Clippy { changed: bool },
+    Luau { changed: bool },
+    Layering,
+    Scenarios,
+    NegativeLuau,
+}
+
+fn parse_bootstrap_args(rest: &[&str]) -> Result<BootstrapTarget> {
+    match rest {
+        [] | ["all"] => Ok(BootstrapTarget::All),
+        ["stylua"] => Ok(BootstrapTarget::Tool(Tool::StyLua)),
+        ["luau-lsp"] => Ok(BootstrapTarget::Tool(Tool::LuauLsp)),
+        _ => Err(format!("用法：cargo bootstrap [all|stylua|luau-lsp]，收到：{rest:?}").into()),
+    }
+}
+
+fn parse_format_args(rest: &[&str]) -> Result<(bool, bool)> {
+    let mut remaining = rest.to_vec();
+    let check = take_flag(&mut remaining, "--check");
+    let changed = take_flag(&mut remaining, "--changed");
+    if let Some(unexpected) = remaining.first() {
+        return Err(format!(
+            "format 不接受参数 '{unexpected}'；用法：cargo format [--check] [--changed]"
+        )
+        .into());
+    }
+    Ok((check, changed))
+}
+
+fn parse_lint_args(rest: &[&str]) -> Result<LintTarget> {
+    let mut remaining = rest.to_vec();
+    let check = take_flag(&mut remaining, "--check");
+    let changed = take_flag(&mut remaining, "--changed");
+    if !check {
+        return Err("lint 必须传入 --check（只读检查）；用法：cargo lint [clippy|luau|layering|scenarios|negative-luau] --check [--changed]".into());
+    }
+    match remaining.as_slice() {
+        [] => Ok(LintTarget::All { changed }),
+        ["clippy"] => Ok(LintTarget::Clippy { changed }),
+        ["luau"] => Ok(LintTarget::Luau { changed }),
+        ["layering"] if !changed => Ok(LintTarget::Layering),
+        ["scenarios"] if !changed => Ok(LintTarget::Scenarios),
+        ["negative-luau"] if !changed => Ok(LintTarget::NegativeLuau),
+        ["layering" | "scenarios" | "negative-luau"] => {
+            Err("--changed 仅用于 lint、lint clippy 或 lint luau".into())
+        }
+        _ => Err(format!(
+            "未知 lint 参数：{remaining:?}；可用工具：clippy、luau、layering、scenarios、negative-luau"
+        )
+        .into()),
+    }
+}
+
+fn dispatch_bootstrap(project: &Project, rest: &[&str]) -> Result {
+    match parse_bootstrap_args(rest)? {
+        BootstrapTarget::All => tools::bootstrap(project),
+        BootstrapTarget::Tool(tool) => tools::bootstrap_tool(project, tool),
+    }
+}
+
+fn dispatch_format(project: &Project, rest: &[&str]) -> Result {
+    let (check, changed) = parse_format_args(rest)?;
+    if changed {
+        checks::format_changed(project, check, DEFAULT_BASE_REF)
+    } else {
+        checks::format_all(project, check)
+    }
+}
+
+fn dispatch_lint(project: &Project, rest: &[&str]) -> Result {
+    match parse_lint_args(rest)? {
+        LintTarget::All { changed: true } => checks::lint_changed(project, DEFAULT_BASE_REF),
+        LintTarget::All { changed: false } => checks::lint(project),
+        LintTarget::Clippy { changed } => checks::lint_clippy(project, changed, DEFAULT_BASE_REF),
+        LintTarget::Luau { changed } => checks::lint_luau(project, changed, DEFAULT_BASE_REF),
+        LintTarget::Layering => layering::check(project),
+        LintTarget::Scenarios => checks::scenarios(project),
+        LintTarget::NegativeLuau => checks::check_negative_luau_fixtures(project),
+    }
+}
+
+fn take_flag(arguments: &mut Vec<&str>, flag: &str) -> bool {
+    let present = arguments.contains(&flag);
+    arguments.retain(|argument| *argument != flag);
+    present
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        BootstrapTarget, LintTarget, parse_bootstrap_args, parse_format_args, parse_lint_args,
+        take_flag,
+    };
+    use crate::Result;
+    use crate::tools::Tool;
+
+    #[test]
+    fn flag_removal_preserves_positional_arguments() {
+        let mut arguments = vec!["--changed", "clippy", "--check", "--changed"];
+        assert!(take_flag(&mut arguments, "--check"));
+        assert!(take_flag(&mut arguments, "--changed"));
+        assert_eq!(arguments, ["clippy"]);
+        assert!(!take_flag(&mut arguments, "--check"));
+    }
+
+    #[test]
+    fn cli_parsers_accept_valid_combinations_and_reject_invalid_flags() -> Result {
+        assert_eq!(parse_bootstrap_args(&[])?, BootstrapTarget::All);
+        assert_eq!(parse_bootstrap_args(&["all"])?, BootstrapTarget::All);
+        assert_eq!(
+            parse_bootstrap_args(&["stylua"])?,
+            BootstrapTarget::Tool(Tool::StyLua)
+        );
+        assert_eq!(
+            parse_bootstrap_args(&["luau-lsp"])?,
+            BootstrapTarget::Tool(Tool::LuauLsp)
+        );
+        assert!(parse_bootstrap_args(&["cargo-deny"]).is_err());
+
+        assert_eq!(parse_format_args(&[])?, (false, false));
+        assert_eq!(parse_format_args(&["--changed", "--check"])?, (true, true));
+        assert!(parse_format_args(&["clippy"]).is_err());
+
+        assert_eq!(
+            parse_lint_args(&["--check"])?,
+            LintTarget::All { changed: false }
+        );
+        assert_eq!(
+            parse_lint_args(&["--changed", "--check"])?,
+            LintTarget::All { changed: true }
+        );
+        assert_eq!(
+            parse_lint_args(&["--changed", "clippy", "--check"])?,
+            LintTarget::Clippy { changed: true }
+        );
+        assert_eq!(
+            parse_lint_args(&["luau", "--check", "--changed"])?,
+            LintTarget::Luau { changed: true }
+        );
+        assert_eq!(
+            parse_lint_args(&["layering", "--check"])?,
+            LintTarget::Layering
+        );
+        assert_eq!(
+            parse_lint_args(&["scenarios", "--check"])?,
+            LintTarget::Scenarios
+        );
+        assert_eq!(
+            parse_lint_args(&["negative-luau", "--check"])?,
+            LintTarget::NegativeLuau
+        );
+        assert!(parse_lint_args(&["clippy"]).is_err());
+        assert!(parse_lint_args(&["layering", "--check", "--changed"]).is_err());
+        assert!(parse_lint_args(&["scenarios", "--check", "--changed"]).is_err());
+        assert!(parse_lint_args(&["negative-luau", "--check", "--changed"]).is_err());
+        assert!(parse_lint_args(&["unknown", "--check"]).is_err());
+        Ok(())
+    }
 }
