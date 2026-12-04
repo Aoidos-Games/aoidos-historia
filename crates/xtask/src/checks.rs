@@ -1,5 +1,6 @@
-//! 统一执行 Rust 与 Luau 的格式、静态检查和测试。
+//! 统一执行 Rust 与 Luau 的格式、静态检查、局部范围测试与全量质量校验。
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -7,21 +8,17 @@ use std::process::{Command, Output};
 
 use crate::Result;
 use crate::command::run;
-use crate::paths::Project;
+use crate::paths::{
+    self, LUAU_DEFINITIONS, LUAU_SOURCE_ROOTS, NEGATIVE_FIXTURES, POSITIVE_PACKAGE_ROOTS, Project,
+};
+use crate::test_scope::{self, ChangedLintPlan, FormatPlan};
 use crate::tools::Tool;
 
-const LUAU_SOURCE_ROOTS: [&str; 3] = [
-    "scenarios",
-    "tests/luau/fixtures",
-    "crates/historia-luau/src/workshop",
-];
-const LUAU_DEFINITIONS: &str = "crates/historia-luau/types/historia.d.luau";
-const NEGATIVE_FIXTURES: &str = "tests/luau/fixtures/negative";
 const BAD_FORMAT: &str = "tests/luau/fixtures/negative/toolchain/formatting.luau";
 const BAD_TYPE: &str = "tests/luau/fixtures/negative/toolchain/type-mismatch.luau";
 const UNUSED_LOCAL: &str = "tests/luau/fixtures/negative/toolchain/unused-local.luau";
 
-pub(super) fn format(project: &Project, check: bool) -> Result {
+pub(super) fn format_all(project: &Project, check: bool) -> Result {
     let mut rustfmt = project.cargo();
     rustfmt.args(["fmt", "--all"]);
     if check {
@@ -38,9 +35,189 @@ pub(super) fn format(project: &Project, check: bool) -> Result {
     run(stylua.args(files))
 }
 
+pub(super) fn format_changed(project: &Project, check: bool, base: &str) -> Result {
+    let Some((paths, plan)) = test_scope::resolve_changed_plan(project, base)? else {
+        println!("变更格式检查：没有待检查的文件");
+        return Ok(());
+    };
+    let format_plan = test_scope::format_plan_from(&plan, &paths, project.root());
+    execute_format_plan(project, check, &format_plan)
+}
+
+fn execute_format_plan(project: &Project, check: bool, plan: &FormatPlan) -> Result {
+    if plan.full {
+        return format_all(project, check);
+    }
+    if !plan.rust_packages.is_empty() {
+        format_rust_packages(project, &plan.rust_packages, check)?;
+    }
+    let luau_files = if plan.luau_all {
+        luau_sources(project.root())?
+    } else {
+        plan.luau_files.clone()
+    };
+    if !luau_files.is_empty() {
+        run(stylua(project, check)?.args(luau_files))?;
+    }
+    Ok(())
+}
+
+fn format_rust_packages(project: &Project, packages: &BTreeSet<String>, check: bool) -> Result {
+    let mut rustfmt = project.cargo();
+    rustfmt.arg("fmt");
+    for package in packages {
+        rustfmt.args(["--package", package]);
+    }
+    if check {
+        rustfmt.args(["--", "--check"]);
+    }
+    run(&mut rustfmt)
+}
+
 pub(super) fn lint(project: &Project) -> Result {
     crate::layering::check(project)?;
     require_luau_definitions(project)?;
+    lint_clippy_workspace(project)?;
+    lint_luau_all(project)
+}
+
+pub(super) fn lint_changed(project: &Project, base: &str) -> Result {
+    let Some((paths, plan)) = test_scope::resolve_changed_plan(project, base)? else {
+        println!("变更 lint：没有变更路径");
+        return Ok(());
+    };
+    let lint_plan = test_scope::lint_plan_from(&plan, &paths, project.root());
+    execute_lint_plan(project, &lint_plan, true)
+}
+
+fn execute_lint_plan(
+    project: &Project,
+    plan: &ChangedLintPlan,
+    include_package_checks: bool,
+) -> Result {
+    if plan.layering {
+        crate::layering::check(project)?;
+    }
+    if plan.full {
+        lint_clippy_workspace(project)?;
+    } else if !plan.rust_packages.is_empty() {
+        lint_clippy_packages(project, &plan.rust_packages)?;
+    }
+    if plan.luau {
+        require_luau_definitions(project)?;
+        let files = if plan.luau_all {
+            luau_sources(project.root())?
+        } else {
+            plan.luau_files.clone()
+        };
+        if !files.is_empty() {
+            run_luau_analyze(project, &files)?;
+        }
+    }
+    if include_package_checks {
+        if plan.scenarios {
+            scenarios(project)?;
+        }
+        if plan.negative_luau {
+            check_negative_luau_fixtures(project)?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn lint_clippy(project: &Project, changed: bool, base: &str) -> Result {
+    if !changed {
+        return lint_clippy_workspace(project);
+    }
+    let Some((paths, plan)) = test_scope::resolve_changed_plan(project, base)? else {
+        println!("Clippy 变更检查：没有受影响的 Rust package");
+        return Ok(());
+    };
+    let lint_plan = test_scope::lint_plan_from(&plan, &paths, project.root());
+    if lint_plan.full {
+        lint_clippy_workspace(project)
+    } else {
+        lint_clippy_packages(project, &lint_plan.rust_packages)
+    }
+}
+
+pub(super) fn lint_luau(project: &Project, changed: bool, base: &str) -> Result {
+    require_luau_definitions(project)?;
+    if !changed {
+        return lint_luau_all(project);
+    }
+    let Some((paths, plan)) = test_scope::resolve_changed_plan(project, base)? else {
+        println!("Luau 变更检查：没有受影响的 Luau 文件");
+        return Ok(());
+    };
+    let lint_plan = test_scope::lint_plan_from(&plan, &paths, project.root());
+    if lint_plan.luau_all {
+        return lint_luau_all(project);
+    }
+    if lint_plan.luau && !lint_plan.luau_files.is_empty() {
+        return run_luau_analyze(project, &lint_plan.luau_files);
+    }
+    println!("Luau 变更检查：没有受影响的 Luau 文件");
+    Ok(())
+}
+
+/// 运行当前变更对应的受影响包测试，以及受影响的剧本与负向夹具验证。
+pub(super) fn run_scope(project: &Project, arguments: &[&str]) -> Result {
+    let (scope, base) = test_scope::parse_scope_args(arguments)?;
+    let Some((paths, plan)) = test_scope::resolve_changed_plan(project, base)? else {
+        println!("本地测试范围：{scope}\n工作树相对 {base} 没有变更，无需运行受影响测试。");
+        return Ok(());
+    };
+    println!("本地测试范围：{scope}\n变更路径：{}", paths.len());
+    plan.write_github_outputs(io::stdout().lock())?;
+
+    let selected = test_scope::selected_packages(scope, &plan)?;
+    if !selected.is_empty() {
+        test_scope::run_rust_packages_set(project, &selected)?;
+    }
+    // 剧本与负向夹具属于直接/全范围契约验证；l2 仅在全量回退时重复运行。
+    if plan.full || scope != "l2" {
+        if plan.scenarios {
+            scenarios(project)?;
+        }
+        if plan.negative_luau {
+            check_negative_luau_fixtures(project)?;
+        }
+    }
+    Ok(())
+}
+
+/// 共享单次规划执行工作树变更对应的增量格式、静态检查、受影响测试及钩子构建验证。
+pub(super) fn verify_changed(project: &Project, arguments: &[&str]) -> Result {
+    let base = test_scope::parse_base_args(arguments, "cargo verify-changed [--base <ref>]")?;
+    let Some((paths, plan)) = test_scope::resolve_changed_plan(project, base)? else {
+        println!("本地增量验证：工作树相对 {base} 没有变更。");
+        return Ok(());
+    };
+
+    let format_plan = test_scope::format_plan_from(&plan, &paths, project.root());
+    execute_format_plan(project, true, &format_plan)?;
+
+    let lint_plan = test_scope::lint_plan_from(&plan, &paths, project.root());
+    execute_lint_plan(project, &lint_plan, false)?;
+
+    let selected = plan.packages();
+    if !selected.is_empty() {
+        test_scope::run_rust_packages_set(project, &selected)?;
+    }
+    if plan.scenarios {
+        scenarios(project)?;
+    }
+    if plan.negative_luau {
+        check_negative_luau_fixtures(project)?;
+    }
+    if plan.hooks {
+        crate::hooks::check_build(project)?;
+    }
+    Ok(())
+}
+
+fn lint_clippy_workspace(project: &Project) -> Result {
     run(project.cargo().args([
         "clippy",
         "--locked",
@@ -49,17 +226,39 @@ pub(super) fn lint(project: &Project) -> Result {
         "--",
         "-D",
         "warnings",
-    ]))?;
-    let files = luau_sources(project.root())?;
-    if !files.is_empty() {
-        let output = crate::command::output(luau_analyze(project)?.args(files))?;
-        io::stdout().write_all(&output.stdout)?;
-        let diagnostics = String::from_utf8_lossy(&output.stderr);
-        if luau_diagnostics(&diagnostics).next().is_some() {
-            return Err(format!("Luau 检查产生诊断\n{diagnostics}").into());
-        }
-        io::stderr().write_all(&output.stderr)?;
+    ]))
+}
+
+fn lint_clippy_packages(project: &Project, packages: &BTreeSet<String>) -> Result {
+    if packages.is_empty() {
+        println!("Clippy 变更检查：没有受影响的 Rust package");
+        return Ok(());
     }
+    let mut command = project.cargo();
+    command.args(["clippy", "--locked", "--all-targets"]);
+    for package in packages {
+        command.args(["--package", package]);
+    }
+    command.args(["--", "-D", "warnings"]);
+    run(&mut command)
+}
+
+fn lint_luau_all(project: &Project) -> Result {
+    let files = luau_sources(project.root())?;
+    run_luau_analyze(project, &files)
+}
+
+fn run_luau_analyze(project: &Project, files: &[PathBuf]) -> Result {
+    if files.is_empty() {
+        return Ok(());
+    }
+    let output = crate::command::output(luau_analyze(project)?.args(files))?;
+    io::stdout().write_all(&output.stdout)?;
+    let diagnostics = String::from_utf8_lossy(&output.stderr);
+    if luau_diagnostics(&diagnostics).next().is_some() {
+        return Err(format!("Luau 检查产生诊断\n{diagnostics}").into());
+    }
+    io::stderr().write_all(&output.stderr)?;
     Ok(())
 }
 
@@ -76,7 +275,7 @@ pub(super) fn scenario(path: &Path) -> Result {
 }
 
 pub(super) fn scenarios(project: &Project) -> Result {
-    for root in ["scenarios", "tests/luau/fixtures/positive/packages"] {
+    for root in POSITIVE_PACKAGE_ROOTS {
         for package in historia_luau::discover(&project.root().join(root))? {
             scenario(&package?.root)?;
         }
@@ -142,19 +341,14 @@ fn collect_luau(root: &Path, relative: &Path, files: &mut Vec<PathBuf>) -> Resul
         let kind = entry.file_type()?;
         if kind.is_dir() {
             collect_luau(root, &path, files)?;
-        } else if kind.is_file()
-            && path
-                .extension()
-                .is_some_and(|extension| extension == "luau")
-            && !path.as_os_str().as_encoded_bytes().ends_with(b".d.luau")
-        {
+        } else if kind.is_file() && paths::is_luau_source_relative(&path) {
             files.push(path);
         }
     }
     Ok(())
 }
 
-fn check_negative_luau_fixtures(project: &Project) -> Result {
+pub(super) fn check_negative_luau_fixtures(project: &Project) -> Result {
     expect_fixture_failure(
         project,
         stylua(project, true)?.arg("--color=never"),

@@ -52,6 +52,11 @@ pub(crate) fn install(project: &Project) -> Result {
     Ok(())
 }
 
+/// 仅编译 Git hook 可执行文件，供本地增量验证复核构建边界。
+pub(crate) fn check_build(project: &Project) -> Result {
+    build_hook(project).map(|_| ())
+}
+
 fn build_hook(project: &Project) -> Result<PathBuf> {
     let output = command::output(project.cargo().args([
         "build",

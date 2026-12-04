@@ -20,7 +20,7 @@ const DOWNLOAD_TIME: Duration = Duration::from_secs(300);
 const INSTALL_TIME: Duration = Duration::from_secs(900);
 static NEXT_STAGING_ID: AtomicU64 = AtomicU64::new(0);
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Tool {
     StyLua,
     LuauLsp,
@@ -201,14 +201,25 @@ impl Tool {
     }
 }
 
-pub(crate) fn bootstrap(project: &Project) -> Result {
+fn check_rust_host(project: &Project) -> Result {
     command::run(project.command("rustc").arg("--version"))?;
-    command::run(project.cargo().arg("--version"))?;
+    command::run(project.cargo().arg("--version"))
+}
+
+pub(crate) fn bootstrap(project: &Project) -> Result {
+    check_rust_host(project)?;
     command::run(project.cargo().args(["fmt", "--version"]))?;
     command::run(project.cargo().args(["clippy", "--version"]))?;
     command::timed(project.cargo().args(["fetch", "--locked"]), DOWNLOAD_TIME)?;
     Tool::LuauLsp.install(project)?;
     Tool::StyLua.install(project)?;
+    Ok(())
+}
+
+/// 检查 `rustc` 与 `cargo` 可用性后，仅安装指定的单一项目工具。
+pub(crate) fn bootstrap_tool(project: &Project, tool: Tool) -> Result {
+    check_rust_host(project)?;
+    tool.install(project)?;
     Ok(())
 }
 

@@ -7,6 +7,50 @@ use std::process::Command;
 
 use crate::{Result, command};
 
+pub(crate) const LUAU_SOURCE_ROOTS: [&str; 3] = [
+    "scenarios",
+    "tests/luau/fixtures",
+    "crates/historia-luau/src/workshop",
+];
+pub(crate) const LUAU_DEFINITIONS: &str = "crates/historia-luau/types/historia.d.luau";
+pub(crate) const NEGATIVE_FIXTURES: &str = "tests/luau/fixtures/negative";
+pub(crate) const NEGATIVE_PACKAGES_DIR: &str = "tests/luau/fixtures/negative/packages/";
+pub(crate) const POSITIVE_PACKAGE_ROOTS: [&str; 2] =
+    ["scenarios", "tests/luau/fixtures/positive/packages"];
+pub(crate) const SCRIPT_API_FIXTURE: &str = "tests/luau/fixtures/positive/script-api.luau";
+pub(crate) const TOOLCHAIN_DEFINITIONS_DIR: &str = "tests/luau/definitions/";
+pub(crate) const TOOLCHAIN_POSITIVE_DIR: &str = "tests/luau/fixtures/positive/toolchain/";
+pub(crate) const WORKSHOP_LUAU_DIR: &str = "crates/historia-luau/src/workshop/";
+pub(crate) const WORKSHOP_TEMPLATE: &str = "crates/historia-luau/src/workshop/template.luau";
+
+/// 判断相对路径是否属于受检的正向 `.luau` 源码（排除负向夹具和 `.d.luau` 声明）。
+pub(crate) fn is_luau_source_relative(relative: &Path) -> bool {
+    LUAU_SOURCE_ROOTS
+        .iter()
+        .any(|root| relative.starts_with(root))
+        && !relative.starts_with(NEGATIVE_FIXTURES)
+        && relative
+            .extension()
+            .is_some_and(|extension| extension == "luau")
+        && !relative
+            .as_os_str()
+            .as_encoded_bytes()
+            .ends_with(b".d.luau")
+}
+
+/// 筛选变更列表中存在且受 Luau 检查与格式化覆盖的 `.luau` 相对路径。
+pub(crate) fn changed_luau_sources(root: &Path, paths: &[String]) -> Vec<PathBuf> {
+    let mut files = paths
+        .iter()
+        .map(Path::new)
+        .filter(|relative| is_luau_source_relative(relative) && root.join(relative).is_file())
+        .map(Path::to_path_buf)
+        .collect::<Vec<_>>();
+    files.sort();
+    files.dedup();
+    files
+}
+
 pub(crate) struct Project {
     root: PathBuf,
     cache: PathBuf,

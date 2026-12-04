@@ -1,16 +1,21 @@
+# 按 rust-toolchain.toml 恢复 Cargo 下载缓存并安装最小 Rust 工具链，按需追加 rustup 组件。
 name: Restore project Cargo downloads and install Rust
-description: Restore the trusted Cargo download cache and install the pinned Rust toolchain
+description: 恢复共享 Cargo 下载缓存并安装 rust-toolchain.toml 锁定的 Rust 工具链
 inputs:
+  components:
+    description: 逗号分隔的附加 rustup 组件（如 "rustfmt,clippy" 或 "llvm-tools"）
+    required: false
+    default: ""
   restore-downloads:
-    description: Restore the shared Cargo registry download cache
+    description: 是否恢复共享 Cargo 下载缓存
     required: false
     default: "true"
 outputs:
   download-cache-hit:
-    description: Whether the Cargo download cache had an exact key match
+    description: Cargo 下载缓存是否精确命中主键
     value: ${{ steps.cargo-downloads.outputs.cache-hit }}
   download-cache-primary-key:
-    description: Primary key used for the Cargo download cache
+    description: Cargo 下载缓存使用的主键
     value: ${{ steps.cargo-downloads.outputs.cache-primary-key }}
 runs:
   using: composite
@@ -23,13 +28,37 @@ runs:
         path: |
           .toolchain/cargo/registry/index
           .toolchain/cargo/registry/cache
+          .toolchain/cargo/git/db
+          .toolchain/cargo/git/checkouts
         key: cargo-downloads-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
         restore-keys: |
           cargo-downloads-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
 
+    # 显式指定 channel 与 --profile minimal，避免未请求时强制下载 rustfmt/clippy。
     - name: Install pinned Rust
       shell: bash
-      run: rustup toolchain install --no-self-update
+      env:
+        COMPONENTS: ${{ inputs.components }}
+      run: |
+        set -euo pipefail
+        channel="$(awk -F'"' '/^channel[[:space:]]*=/{print $2; exit}' rust-toolchain.toml)"
+        if [[ -z "$channel" ]]; then
+          echo "Failed to read toolchain channel from rust-toolchain.toml" >&2
+          exit 1
+        fi
+        if [[ "$COMPONENTS" == "all" ]]; then
+          rustup toolchain install --no-self-update
+          exit 0
+        fi
+        args=(--profile minimal --no-self-update)
+        if [[ -n "$COMPONENTS" ]]; then
+          IFS=',' read -ra items <<< "$COMPONENTS"
+          for item in "${items[@]}"; do
+            [[ -n "$item" ]] || continue
+            args+=(--component "$item")
+          done
+        fi
+        rustup toolchain install "$channel" "${args[@]}"
 
     - name: Record the Rust host triple
       shell: bash

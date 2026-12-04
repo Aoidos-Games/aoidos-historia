@@ -12,12 +12,15 @@
 
 | 入口 | 语义 |
 | --- | --- |
-| `cargo bootstrap` | 用 Rust runner 统一安装项目工具，复用[锁定供给约定](dependencies.md#工具供给与主机前置)。 |
-| `cargo format --check` | 只读运行 `cargo fmt --all -- --check` 及锁定的 StyLua。格式化工作树用显式的 `cargo format`。 |
-| `cargo lint --check` | 检查分层，再运行 `cargo clippy --locked --workspace --all-targets -- -D warnings` 与 Luau 类型检查。Workspace Rust 警告及 Luau 源码 lint 警告均使检查失败。 |
+| `cargo bootstrap [all\|stylua\|luau-lsp]` | 用 Rust runner 统一安装全部或指定脚本工具，复用[锁定供给约定](dependencies.md#工具供给与主机前置)。 |
+| `cargo format [--check] [--changed]` | 只读或就地运行 `cargo fmt` 与 StyLua；`--changed` 仅检查变更包与变更 `.luau` 源码。 |
+| `cargo lint [clippy\|luau\|layering\|scenarios\|negative-luau] --check [--changed]` | 分域或全量运行分层、`cargo clippy --locked --all-targets -- -D warnings`、Luau 类型检查、剧本包校验与负向夹具。 |
 | `cargo scenario check <path>` | 对指定目录执行与桌面应用同源的包校验与脚本入口装配。 |
 | `cargo test --locked --workspace` | 运行全量 Rust 测试，并通过嵌入 Luau 验证运行时行为。 |
 | `cargo quality` | 依次运行只读格式、lint、内置和正向夹具的包校验、全量 Rust 测试及预期失败的 Luau 夹具。 |
+| `cargo test-plan [--ci \| --base <ref>]` | 打印按改动文件和反向依赖计算的检查计划；`--ci` 从标准输入读取路径并输出 CI 变量。 |
+| `cargo test-scope [l1\|l2\|all] [--base <ref>]` | 执行直接受影响（`l1`）、反向消费者（`l2`）或合并范围（`all`）的测试与受影响剧本验证。 |
+| `cargo verify-changed [--base <ref>]` | 对当前工作树变更依次执行增量格式、增量静态检查、受影响测试及钩子构建验证。 |
 | `cargo ub-check` | 使用固定 nightly 的 Miri 检查 `historia-core` 与 `xtask` 的纯 Rust 单元测试。需要宿主进程或文件锁的测试仍由原生入口运行。 |
 | `cargo sanitize` | 使用固定 nightly 的 AddressSanitizer 运行 `historia-core`、`historia-luau` 和 `xtask` 的测试，包含实际 Luau 回调。Nightly 在 Linux x64 执行。 |
 | `cargo coverage` | 使用锁定的 `cargo-llvm-cov` 生成 Rust 覆盖率基线，报告写入 `target/rust-coverage/`。 |
@@ -33,8 +36,6 @@ Luau 检查读取 `scenarios/` 与 `tests/luau/fixtures/` 的 `.luau` 脚本。�
 
 | 入口 | 语义 |
 | --- | --- |
-| `cargo test-plan [--base <ref>]` | 打印按改动文件和反向依赖计算的检查计划。CI 消费同种机器可读结果。 |
-| `cargo test-scope [--base <ref>]`、`cargo verify-changed [--base <ref>]` | 分别执行受影响测试及相应质量检查。完整验证仍从 `cargo quality` 进入。 |
 | `cargo performance`、`cargo historia-package` | 单独进入基准或桌面打包。按[持续集成](ci.md)成熟度接入。 |
 
-增量计划默认以 `origin/main` 为基线，考虑提交差异、暂存、工作树与未跟踪文件。改 crate 时沿 Cargo 反向依赖扩展，改 Luau、词表和剧本时覆盖相应工具与集成用例，改根工具链与配置或无法判定范围时回退全量。只有明确识别的纯文档变更可以返回空测试计划。保留 `cargo fmt`、`cargo clippy`、`cargo miri` 等原生入口的含义；新增别名时检查是否覆盖外部 Cargo 子命令。
+增量计划默认以 `origin/main` 为基线，考虑提交差异、暂存、工作树与未跟踪文件。改 crate 时沿 Cargo 反向依赖扩展，改 Luau、词表和剧本时覆盖相应工具与集成用例，改根工具链与配置或无法判定范围时回退全量。`--ci` 模式下只有明确识别的纯文档变更可以返回空测试计划；本地工作树相对基线无改动时同样返回空计划。保留 `cargo fmt`、`cargo clippy`、`cargo miri` 等原生入口的含义；新增别名时检查是否覆盖外部 Cargo 子命令。

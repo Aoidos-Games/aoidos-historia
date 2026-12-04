@@ -1,18 +1,104 @@
-name: Classify changed paths
-description: Conservatively classify pull request paths for CI checks
+# 变更路径分类。调用方必须先以 fetch-depth: 0 检出仓库，以便计算 PR 与 push 差异；
+# 实际文件分类、lint 域与受影响测试闭包均由 crates/xtask 的 test-plan --ci 计算，
+# 无法计算或差异为空时保守回退到全量检查。
+name: Changed path categories
+description: 按变更路径输出代码域、测试范围和变更文件清单
 outputs:
-  run_quality:
-    description: Whether quality checks must run
-    value: ${{ steps.classify.outputs.run_quality }}
-  run_audit:
-    description: Whether the dependency audit must run
-    value: ${{ steps.classify.outputs.run_audit }}
+  code:
+    description: 代码、配置或脚本相关变更是否触发检查
+    value: ${{ steps.filter.outputs.code }}
+  format:
+    description: 是否需要格式检查
+    value: ${{ steps.filter.outputs.format }}
+  luau_format:
+    description: 是否需要变更文件的 StyLua 格式检查
+    value: ${{ steps.filter.outputs.luau_format }}
+  luau_format_all:
+    description: 是否需要全量 StyLua 格式检查
+    value: ${{ steps.filter.outputs.luau_format_all }}
+  cargo_deps:
+    description: Cargo 清单、锁文件或审计配置是否变更
+    value: ${{ steps.filter.outputs.cargo_deps }}
+  rust:
+    description: 是否存在 Rust 源码或配置变更
+    value: ${{ steps.filter.outputs.rust }}
+  rust_lint_packages:
+    description: 需要运行 Clippy 的 workspace 包 JSON 数组
+    value: ${{ steps.filter.outputs.rust_lint_packages }}
+  rust_format_packages:
+    description: 需要检查 rustfmt 的 workspace 包 JSON 数组
+    value: ${{ steps.filter.outputs.rust_format_packages }}
+  luau_lint:
+    description: 是否需要 Luau 静态检查
+    value: ${{ steps.filter.outputs.luau_lint }}
+  luau_lint_all:
+    description: 是否需要全量 Luau 静态检查
+    value: ${{ steps.filter.outputs.luau_lint_all }}
+  layering:
+    description: 是否需要验证 Cargo 分层依赖约束
+    value: ${{ steps.filter.outputs.layering }}
+  scenarios:
+    description: 是否需要校验剧本包与脚本入口
+    value: ${{ steps.filter.outputs.scenarios }}
+  negative_luau:
+    description: 是否需要验证负向 Luau 夹具
+    value: ${{ steps.filter.outputs.negative_luau }}
+  hooks:
+    description: Git hooks 或其安装入口是否变更
+    value: ${{ steps.filter.outputs.hooks }}
+  runner_tests:
+    description: xtask 选择器或 CI 路由自身变更时运行自测
+    value: ${{ steps.filter.outputs.runner_tests }}
+  test_packages:
+    description: 受影响测试的 workspace 包 JSON 数组
+    value: ${{ steps.filter.outputs.test_packages }}
+  test_packages_l1:
+    description: 第一层直接受影响的 workspace 包 JSON 数组
+    value: ${{ steps.filter.outputs.test_packages_l1 }}
+  test_packages_l2:
+    description: 第二层反向依赖受影响的 workspace 包 JSON 数组
+    value: ${{ steps.filter.outputs.test_packages_l2 }}
+  needs_desktop_prereqs:
+    description: 受影响包是否依赖桌面原生系统库（Fontconfig）
+    value: ${{ steps.filter.outputs.needs_desktop_prereqs }}
+  miri:
+    description: 是否需要触发 Miri 未定义行为检查
+    value: ${{ steps.filter.outputs.miri }}
+  sanitize_asan:
+    description: 是否需要触发 AddressSanitizer 检查
+    value: ${{ steps.filter.outputs.sanitize_asan }}
+  full_tests:
+    description: 是否已覆盖全量 workspace 测试
+    value: ${{ steps.filter.outputs.full_tests }}
+  changed_paths:
+    description: 供增量格式与 lint 复用的变更路径 JSON 数组
+    value: ${{ steps.filter.outputs.changed_paths }}
+  full_scope:
+    description: 无可用变更路径时要求增量命令回退全量检查
+    value: ${{ steps.filter.outputs.full_scope }}
 runs:
   using: composite
   steps:
-    - id: classify
+    - id: filter
       shell: bash
       env:
-        PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        MERGE_SHA: ${{ github.sha }}
-      run: bash "$GITHUB_ACTION_PATH/classify.sh"
+        EVENT_NAME: ${{ github.event_name }}
+        BASE_REF: ${{ github.base_ref }}
+        BEFORE: ${{ github.event.before }}
+      run: |
+        set -euo pipefail
+        files=""
+        if [[ "$EVENT_NAME" == "pull_request" ]]; then
+          if ! files="$(git -c core.quotePath=false diff --no-renames --name-only "origin/${BASE_REF}...HEAD")"; then
+            files=""
+          fi
+        elif [[ -n "$BEFORE" && "$BEFORE" != "0000000000000000000000000000000000000000" ]]; then
+          if ! files="$(git -c core.quotePath=false diff --no-renames --name-only "$BEFORE" HEAD)"; then
+            files=""
+          fi
+        fi
+
+        # 分类、lint 域和测试闭包均由 xtask 计算；入口不可用时直接失败，不回退 shell 分类。
+        if [[ -n "$files" ]]; then
+          printf '%s\n' "$files"
+        fi | cargo run --quiet --locked --package xtask -- test-plan --ci >> "$GITHUB_OUTPUT"

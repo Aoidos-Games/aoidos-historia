@@ -1,3 +1,4 @@
+# 每日三平台全量测试、全量 lint/审计、Linux 桌面冒烟与动态诊断。
 name: Nightly diagnostics
 
 on:
@@ -18,25 +19,142 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  quality:
+  full-tests:
+    name: Full workspace tests (${{ matrix.runner }})
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: ubuntu-24.04
-            tests-only: false
-          - runner: windows-2025
-            tests-only: true
-          - runner: macos-26
-            tests-only: true
-    uses: ./.github/workflows/quality.yml
-    with:
-      runner: ${{ matrix.runner }}
-      cold-start: false
-      tests-only: ${{ matrix.tests-only }}
+        runner: [ubuntu-24.04, windows-2025, macos-26]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-  dependency-audit:
-    uses: ./.github/workflows/dependency-audit.yml
+      - uses: ./.github/actions/project-toolchain
+
+      - if: runner.os == 'Linux'
+        uses: ./.github/actions/linux-desktop-prereqs
+
+      - uses: ./.github/actions/rust-deps-cache
+        with:
+          profile: nightly-tests
+
+      - name: Run locked workspace tests
+        shell: bash
+        run: cargo test --locked --workspace
+
+      - if: success()
+        uses: ./.github/actions/rust-deps-cache
+        with:
+          profile: nightly-tests
+          mode: save
+          save-downloads: "true"
+
+  full-lint:
+    name: Full lint, format and audit (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/project-toolchain
+        with:
+          components: "rustfmt,clippy"
+
+      - uses: ./.github/actions/linux-desktop-prereqs
+
+      - uses: ./.github/actions/rust-deps-cache
+        with:
+          profile: nightly-lint
+
+      - uses: ./.github/actions/cargo-tool-cache
+        with:
+          tool: stylua
+
+      - uses: ./.github/actions/cargo-tool-cache
+        with:
+          tool: luau-lsp
+
+      - uses: ./.github/actions/cargo-tool-cache
+        with:
+          tool: cargo-deny
+
+      - id: bootstrap
+        name: Bootstrap project tools
+        shell: bash
+        run: cargo bootstrap
+
+      - name: Check Rust and Luau formatting
+        if: ${{ !cancelled() && steps.bootstrap.outcome == 'success' }}
+        shell: bash
+        run: cargo format --check
+
+      - name: Check layering, Clippy and Luau lint
+        if: ${{ !cancelled() && steps.bootstrap.outcome == 'success' }}
+        shell: bash
+        run: cargo lint --check
+
+      - name: Check scenario packages
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo lint scenarios --check
+
+      - name: Check negative Luau fixtures
+        if: ${{ !cancelled() && steps.bootstrap.outcome == 'success' }}
+        shell: bash
+        run: cargo lint negative-luau --check
+
+      - name: Check RustSec advisories, licenses and dependency policy
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo dependency-audit
+
+      - id: hooks-install
+        name: Install the native Git hooks
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo hooks install
+
+      - name: Verify the native Git hooks
+        if: ${{ !cancelled() && steps.bootstrap.outcome == 'success' && steps.hooks-install.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git switch --create hook-check
+          git hook run pre-commit
+          git switch --force-create main
+          if git hook run pre-commit; then
+            exit 1
+          fi
+          git hook run pre-push
+
+      - if: ${{ !cancelled() }}
+        uses: ./.github/actions/cargo-tool-cache
+        with:
+          tool: stylua
+          mode: save
+
+      - if: ${{ !cancelled() }}
+        uses: ./.github/actions/cargo-tool-cache
+        with:
+          tool: luau-lsp
+          mode: save
+
+      - if: ${{ !cancelled() }}
+        uses: ./.github/actions/cargo-tool-cache
+        with:
+          tool: cargo-deny
+          mode: save
+
+      - if: success()
+        uses: ./.github/actions/rust-deps-cache
+        with:
+          profile: nightly-lint
+          mode: save
 
   desktop-smoke:
     name: Desktop smoke (Linux x64)
@@ -51,13 +169,16 @@ jobs:
 
       - uses: ./.github/actions/project-toolchain
 
-      - name: Provide X11, Fontconfig and software Vulkan
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config libfontconfig-dev libxkbcommon-x11-0 xvfb xauth libvulkan1 mesa-vulkan-drivers
+      - uses: ./.github/actions/linux-desktop-prereqs
+        with:
+          smoke: "true"
+
+      - uses: ./.github/actions/rust-deps-cache
+        with:
+          profile: ci-check
 
       - name: Build the desktop binary
+        shell: bash
         run: cargo build --locked --bin aoidos-historia
 
       - name: Verify the sample opens and advances
@@ -91,44 +212,40 @@ jobs:
         include:
           - name: Miri
             command: ub-check
+            tool: ""
+            report: ""
           - name: AddressSanitizer
             command: sanitize
+            tool: ""
+            report: ""
           - name: Rust coverage
             command: coverage
+            tool: cargo-llvm-cov
             report: rust-coverage
-            tool-path: .toolchain/tools/cargo-llvm-cov/[0-9]*
           - name: Luau coverage
             command: luau-coverage
+            tool: luau
             report: luau-coverage
-            tool-path: .toolchain/tools/luau/[0-9]*
-    defaults:
-      run:
-        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - uses: ./.github/actions/project-toolchain
-
-      - name: Restore verified coverage tool
-        id: coverage-cache
-        if: matrix.tool-path != ''
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ matrix.tool-path }}
-          key: ${{ matrix.report }}-tool-v1-ubuntu-24.04-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'crates/xtask/src/tools/lock.rs') }}
+          components: ${{ matrix.command == 'coverage' && 'llvm-tools' || '' }}
 
-      - name: Provide Fontconfig development files
-        if: matrix.command == 'coverage'
-        run: |
-          if ! pkg-config --exists fontconfig; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends pkg-config libfontconfig-dev
-          fi
+      - if: matrix.tool != ''
+        uses: ./.github/actions/cargo-tool-cache
+        with:
+          tool: ${{ matrix.tool }}
+
+      - if: matrix.command == 'coverage'
+        uses: ./.github/actions/linux-desktop-prereqs
 
       - name: Run ${{ matrix.name }}
         id: diagnostic
+        shell: bash
         env:
           CARGO_COMMAND: ${{ matrix.command }}
         run: cargo "$CARGO_COMMAND"
@@ -143,13 +260,8 @@ jobs:
           if-no-files-found: ${{ steps.diagnostic.outcome == 'success' && 'error' || 'ignore' }}
           retention-days: 30
 
-      - name: Save verified coverage tool on main
-        if: ${{
-          !cancelled() && matrix.tool-path != '' && github.ref == 'refs/heads/main'
-          && steps.coverage-cache.outputs.cache-hit != 'true'
-          && hashFiles(format('{0}/.complete', matrix.tool-path)) != ''
-          }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - if: ${{ !cancelled() && matrix.tool != '' }}
+        uses: ./.github/actions/cargo-tool-cache
         with:
-          path: ${{ matrix.tool-path }}
-          key: ${{ steps.coverage-cache.outputs.cache-primary-key }}
+          tool: ${{ matrix.tool }}
+          mode: save

@@ -1,0 +1,39 @@
+# 安装 Linux 桌面工作区所需的 Fontconfig 开发包，以及冒烟测试所需的 Xvfb 与 Vulkan 软件驱动。
+name: Install Linux desktop prerequisites
+description: 按需安装 Fontconfig 开发包及桌面冒烟 X11/Vulkan 运行前置
+inputs:
+  smoke:
+    description: 是否额外安装 Xvfb、xkbcommon-x11 与 Mesa Vulkan 软件驱动
+    required: false
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - id: check
+      shell: bash
+      env:
+        SMOKE: ${{ inputs.smoke }}
+      run: |
+        set -euo pipefail
+        case "$SMOKE" in
+          true)
+            packages="pkg-config libfontconfig-dev libxkbcommon-x11-0 xvfb xauth libvulkan1 mesa-vulkan-drivers"
+            ;;
+          false)
+            if ! command -v pkg-config >/dev/null 2>&1 || ! pkg-config --exists fontconfig; then
+              packages="pkg-config libfontconfig-dev"
+            else
+              packages=""
+            fi
+            ;;
+          *)
+            printf 'Invalid smoke input: %s\n' "$SMOKE" >&2
+            exit 1
+            ;;
+        esac
+        printf 'packages=%s\n' "$packages" >> "$GITHUB_OUTPUT"
+
+    - if: ${{ steps.check.outputs.packages != '' }}
+      uses: ./.github/actions/linux-apt-install
+      with:
+        packages: ${{ steps.check.outputs.packages }}

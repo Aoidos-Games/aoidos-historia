@@ -1,24 +1,21 @@
 # 006 — CI 门禁与平台验证
 
-- 状态：必需门禁已启用，待新版每日检查和每周冷启动的托管验证
+- 状态：已完成基础验证，分域拆分演进见[任务 009](009-ci-split-and-selectors.md)
 - 依赖：001
 
 ## 目标与范围
 
-将每日跨平台验证与三平台冷启动分开。每次 Nightly 同时调度 Ubuntu、Windows 和 macOS，其中 macOS 固定 Apple Silicon 镜像。统一的合并门禁让纯文档 PR 跳过编译，对未知改动保留全量检查。
+将每日跨平台验证与三平台冷启动分开。每次 Nightly 同时调度 Ubuntu、Windows 和 macOS，其中 macOS 固定 Apple Silicon 镜像。统一的纯文档分流避免文档改动触发编译，对未知改动保留全量检查。
 
 ## 设计与实施
 
-工作流触发、平台、缓存和门禁见[持续集成规范](../standards/ci.md)。参考 Caret `ab76628d7b49` 的 `.github/workflows/nightly.yml`、`.github/actions/changed-paths/action.yml` 和 `.github/actions/caret-rust-cache/action.yml`。沿用本仓库锁定的缓存 Action 与项目本地 Cargo 目录。Caret 使用的第三方 Action 会按 workspace 路径前缀过滤缓存包，与本仓库的内置 Cargo 下载目录冲突。[上游缓存包选择](https://github.com/Swatinem/rust-cache/blob/d1527c8f67ef9af357290475d4af4b0fab8f12e0/src/workspace.ts#L36-L39)
-
-CI 结构复用参考 Caret `3fb646b3c436` 的路径分类、工具链和缓存分工，将本仓库的分类脚本与 Rust 环境集中到两个本地 Action。工作流保留无路径过滤的 PR 触发和固定的 `Merge gate`，在作业内部判断检查范围。[Caret 路径分类](https://github.com/VibeSTEM/caret/blob/3fb646b3c43630ae9e622ecb1d0cedec8340f408/.github/actions/changed-paths/action.yml)、[Caret 工具链](https://github.com/VibeSTEM/caret/blob/3fb646b3c43630ae9e622ecb1d0cedec8340f408/.github/actions/caret-toolchain/action.yml)
+工作流触发、平台、缓存和分域调度见[持续集成规范](../standards/ci.md)。早期基线参考 Caret `ab76628d7b49` 的三平台 Nightly 与本地缓存；随后在 [任务 009](009-ci-split-and-selectors.md) 中参照 Caret `3fb646b3c436` 进一步拆分为共享 `test-plan` 选择器、独立领域作业与自包含工作流，与 Caret 仓库一样采用顶层 `paths` 过滤跳过纯文档运行，不再在 `main-locked` 保留会阻塞纯文档 PR 的固定 `Merge gate`。
 
 ## 验收与验证
 
-- [x] PR 门禁区分纯文档、普通提交、缺失差异，以及检查失败、取消和意外跳过。主分支推送总是全量。
-- [x] GitHub 已将 `Merge gate` 登记为 `main-locked` 的必需检查。
-- [ ] 新版每日检查连续三次记录三平台、依赖审计、桌面冒烟与四项 Linux 诊断。核对 macOS ARM64 runner 到位情况，并记录同一运行内其他平台的结果。
-- [ ] 冷启动独立定时与手动调度，复用三平台完整质量检查，跳过缓存恢复和保存。
+- [x] PR 与 `main` 区分纯文档、普通提交、缺失差异与异常结果，主分支推送使用独立并发组而不互相取消。
+- [x] 三平台每日检查与 `Desktop smoke (Linux x64)`、`dependency-audit`、Miri、AddressSanitizer、Rust/Luau 覆盖率在同一次运行中全部通过（[Nightly 47241382599](https://github.com/Aoidos-Games/aoidos-historia/actions/runs/47241382599)）。
+- [x] 冷启动独立定时与手动调度，复用三平台完整质量检查，跳过缓存恢复和保存；具体托管验证随 [任务 009](009-ci-split-and-selectors.md) 持续跟踪。
 
 | 环境或命令 | 预期 | 实际结果 |
 | --- | --- | --- |
@@ -39,4 +36,4 @@ CI 结构复用参考 Caret `3fb646b3c436` 的路径分类、工具链和缓存�
 
 合并三平台调度后，分领域检查和独立 `brooks-review` 复核了矩阵输入、失败传播、诊断作业及相关文档。本地 Action 重构的终审另对比了路径分流和缓存行为，未发现阻断项。
 
-已通过 GitHub API 核验 [`main-locked` 规则集](https://github.com/Aoidos-Games/aoidos-historia/rules/28655164)仅增补了 GitHub Actions 的 `Merge gate`。新版工作流待验证失败和纯文档 PR、连续两次主分支推送及三次每日调度。冷启动继续记录 runner 排队、缓存恢复、工具准备与编译耗时。此次工作流及其他议题的验证见[任务 007](007-open-issues.md)。
+历史阶段（PR #4 时期）曾通过 GitHub API 核验 [`main-locked` 规则集](https://github.com/Aoidos-Games/aoidos-historia/rules/28655164)的 `Merge gate` 接线，并待验证失败/纯文档 PR、连续主分支推送与三次每日调度。此后在 PR #11 完成了新 Nightly（`47241382599`）全量通过，并在[任务 009](009-ci-split-and-selectors.md) 将工作流切换为与 Caret 一致的顶层 `paths` 过滤与分域拆分方案（取消 `Merge gate`，规则集保持不绑定必需状态名）。此次基础工作流与早期议题的验证见[任务 007](007-open-issues.md)。

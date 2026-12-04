@@ -1,6 +1,6 @@
 # Caret 通用规范与 Rust 调度器
 
-参考版本为本地 Caret `ab76628d7b49`。入口沿用根 `AGENTS.md`、板块 `README.md`、`standards/`、`research/`、`task/` 与 `task-index.md`，按下表落到《往事录》的权威篇目。
+参考版本为本地 Caret `ab76628d7b49`（基础工程规范与工具链）与 `3fb646b3c436`（CI 路径分类、分域拆分与本地 composite actions）。入口沿用根 `AGENTS.md`、板块 `README.md`、`standards/`、`research/`、`task/` 与 `task-index.md`，按下表落到《往事录》的权威篇目。
 
 | Caret 通用来源 | 往事录的落点 |
 | --- | --- |

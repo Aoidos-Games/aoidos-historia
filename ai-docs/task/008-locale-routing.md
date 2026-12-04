@@ -1,6 +1,6 @@
 # 008 — 语言分支与繁体中文
 
-- 状态：本地已验证
+- 状态：已完成并合入主分支（[PR #11](https://github.com/Aoidos-Games/aoidos-historia/pull/11)）
 - 依赖：002、007
 
 ## 目标与范围
