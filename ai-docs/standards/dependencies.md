@@ -6,7 +6,9 @@
 
 | 阶段 | 直接依赖 | 约束与用途 |
 | --- | --- | --- |
-| 桌面骨架 | Bevy `0.20.1` | 仅 `historia-bevy`，关闭默认 feature。使用 `std`、`bevy_winit`、`ui_bevy_render`、按钮要求的 `bevy_ui_widgets` 和 `ui_picking`，以及 `multi_threaded`。字体启用 `default_font`、`system_font_discovery` 和 `complex_script_segmentation`，Linux 额外开启 `x11`。该版本声明 MSRV 为 `1.97.1`。[Bevy 发布说明](https://bevy.org/news/bevy-0-20/)、[v0.20.1 Cargo 清单](https://github.com/bevyengine/bevy/blob/v0.20.1/Cargo.toml) |
+| 桌面骨架 | Bevy `0.20.1` | 仅 `historia-bevy`，关闭默认 feature。使用 `std`、`bevy_winit`、`bevy_log`、`ui_bevy_render`、`bevy_ui_widgets`、`ui_picking`、`multi_threaded`。字体启用 `default_font`、`system_font_discovery` 和 `complex_script_segmentation`，Linux 额外开启 `x11`。该版本声明 MSRV 为 `1.97.1`。[Bevy 发布说明](https://bevy.org/news/bevy-0-20/)、[v0.20.1 Cargo 清单](https://github.com/bevyengine/bevy/blob/v0.20.1/Cargo.toml) |
+| 独立 3D 灰盒 | Bevy `0.20.1`、`glam 0.33.12` | `graybox` 启用 `bevy_camera`、`bevy_light`、`bevy_mesh`、`bevy_pbr`、`tonemapping_luts`、`png` 及查找表所需的纯 Rust `zstd_rust`。UI 已提供资产、渲染与核心管线。灰盒通过 `aoidos-foundation` 使用与 Bevy 对齐的 glam 版本。glam 采用 MIT 或 Apache-2.0，沿用同一锁定实例及默认断言策略。[glam](https://docs.rs/crate/glam/0.33.12) · [坐标系与单位](../architecture/foundation/coordinates.md) |
+| 桌面配置与日志 | `toml 1.2.3+spec-1.1.0`、`tracing 0.1.44` | 桌面设置复用剧本已有的 TOML `parse`、`serde` 和 `std` feature。Bevy 负责安装 subscriber，桌面模块通过 tracing 的 `std` 门面发出日志。[TOML](https://docs.rs/crate/toml/1.2.3) · [tracing](https://docs.rs/crate/tracing/0.1.44) |
 | 领域模拟 | 标准库、可选 `serde 1.0.229` | 整数时钟、`BinaryHeap`、领域 ID 和版本化随机序列使用标准库。存档宿主启用 `checkpoint-serde`，只对可恢复 DTO 开放编解码。 |
 | 剧本接入 | `mlua 0.12.3`、`serde 1.0.229`、`toml 1.2.3+spec-1.1.0` | `mlua` 首版只开 `luau`，单一执行上下文持有 VM。清单、世界和词表复用 TOML，脚本命令显式解码。[mlua](https://docs.rs/crate/mlua/0.12.3)、[Serde](https://docs.rs/crate/serde/1.0.229)、[TOML](https://docs.rs/crate/toml/1.2.3+spec-1.1.0) |
 | 存档与工具供给 | `serde_json 1.0.157`、`sha2 0.11.3`、`rusqlite 0.43.0` | 存档用 JSON 编解码版本化 DTO，SQLite 由 `historia-bevy` 以 `bundled` feature 统一构建。`historia-luau` 用 SHA-256 计算已加载包的内容摘要。`xtask` 复用 JSON 与 SHA-256 处理元数据和工具下载。[rusqlite](https://docs.rs/crate/rusqlite/0.43.0) · [serde_json](https://github.com/serde-rs/json/releases/tag/v1.0.157) · [sha2](https://docs.rs/crate/sha2/0.11.3) |
@@ -18,7 +20,9 @@
 
 `historia-luau` 使用 `serde` 的 `derive` 与 TOML 的 `parse`、`serde`、`std` 读取清单、世界和词表。`mlua` 的 `luau` feature 编译内置 Luau C++ 源码，宿主需提供 C++ 编译器。Bevy、Serde 和 TOML 可用 MIT 或 Apache-2.0，mlua 与 Luau 使用 MIT，`rusqlite` 使用 MIT，SQLite 随 `bundled` 编译。
 
-暂缓 3D/PBR、音频、游戏手柄和 Web 后端。工坊在后台轮询打开的手写包，复用同一个包读取器和摘要，无额外文件监听依赖。基准、覆盖率和动态检查单独进入开发管线。
+PBR 只用于独立的灰盒入口。默认桌面依赖树由分层检查核对。完整 3D feature 集、glTF 导入、音频、游戏手柄和 Web 后端继续暂缓。工坊在后台轮询打开的手写包，复用同一个包读取器和摘要，无额外文件监听依赖。基准、覆盖率和动态检查单独进入开发管线。
+
+用 `cargo tree --locked -p historia-bevy -e normal,build --target all` 核对默认桌面，再追加 `--features graybox` 对照。灰盒增加 `aoidos-foundation`、`bevy_pbr`、`bevy_mikktspace`、`ktx2` 和 `ruzstd`。工作区仍只解析一个 `glam 0.33.12` 和一个 Bevy `0.20.1`。
 
 命令分发、文件和路径、进程启动、计时、调度队列、基本集合与错误先用 `std`。稳定 ID 首版用种子输入或会话内计数管理，目录路径用注入的标准库路径类型。读取日期、自动识别平台目录、终端格式和析构清理出现真实需求时逐项评估。`std::hash::DefaultHasher` 的算法不保证随编译器稳定，持久化内容摘要继续使用 SHA-256。[Rust DefaultHasher](https://doc.rust-lang.org/std/hash/struct.DefaultHasher.html)
 

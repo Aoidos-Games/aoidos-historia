@@ -18,7 +18,14 @@ const POLL_INTERVAL: Duration = Duration::from_millis(500);
 pub(super) enum SourceStatus {
     Checking,
     Valid,
-    Invalid(String),
+    Invalid(SourceIssue),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) enum SourceIssue {
+    Validation(String),
+    WorkerExited,
+    WorkerStart(String),
 }
 
 pub(super) struct SourceWatch {
@@ -131,13 +138,16 @@ impl SourceWatch {
                         self.verified = Some(verified);
                         self.status = SourceStatus::Valid;
                     }
-                    Err(error) => self.status = SourceStatus::Invalid(error),
+                    Err(error) => {
+                        self.status = SourceStatus::Invalid(SourceIssue::Validation(error))
+                    }
                 }
                 true
             }
             Err(_) => {
+                tracing::warn!(path = %self.path.display(), "workshop validation worker exited");
                 self.fingerprint = None;
-                self.status = SourceStatus::Invalid("后台校验任务意外退出".to_owned());
+                self.status = SourceStatus::Invalid(SourceIssue::WorkerExited);
                 true
             }
         }
@@ -159,9 +169,10 @@ impl SourceWatch {
                 false
             }
             Err(error) => {
+                tracing::warn!(%error, path = %self.path.display(), "could not start workshop validation");
                 self.fingerprint = None;
                 self.check_after = Instant::now() + self.poll_interval;
-                self.status = SourceStatus::Invalid(format!("无法启动后台校验：{error}"));
+                self.status = SourceStatus::Invalid(SourceIssue::WorkerStart(error.to_string()));
                 true
             }
         }
@@ -185,8 +196,22 @@ pub(super) struct SourceCandidate {
 }
 
 pub(super) enum WorkResult<T> {
-    Complete(Result<T, String>),
+    Complete(Result<T, WorkFailure>),
     SourceChanged,
+}
+
+pub(super) enum WorkFailure {
+    DestinationExists(PathBuf),
+    Detail(String),
+}
+
+impl From<WorkshopError> for WorkFailure {
+    fn from(error: WorkshopError) -> Self {
+        match error {
+            WorkshopError::Exists(path) => Self::DestinationExists(path),
+            error => Self::Detail(error.technical_detail()),
+        }
+    }
 }
 
 impl SourceCandidate {
@@ -194,7 +219,7 @@ impl SourceCandidate {
         let result = self
             .verified
             .prepare_preview(&self.opened, draft)
-            .map_err(|error| error.to_string());
+            .map_err(WorkFailure::from);
         if source_fingerprint(&self.path) != self.fingerprint {
             WorkResult::SourceChanged
         } else {
@@ -213,7 +238,7 @@ impl SourceCandidate {
             .publish(&self.opened, draft, catalog, official, &self.path)
         {
             Err(WorkshopError::SourceChanged(_)) => WorkResult::SourceChanged,
-            result => WorkResult::Complete(result.map_err(|error| error.to_string())),
+            result => WorkResult::Complete(result.map_err(WorkFailure::from)),
         }
     }
 }

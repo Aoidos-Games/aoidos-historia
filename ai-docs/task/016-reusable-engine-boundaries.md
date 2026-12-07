@@ -1,6 +1,6 @@
 # 016 — 可复用引擎边界与工坊隔离
 
-- 状态：`implemented`
+- 状态：`done`
 - 依赖：[002 — game-TBD 选择性移植与优化](002-game-tbd-migration.md)、[005 — 模组工坊与内置素材](005-mod-workshop.md)、[012 — 工坊调试控制台与文件监听](012-workshop-debug-console.md)
 - 来源：[Issue #25](https://github.com/Aoidos-Games/aoidos-historia/issues/25)
 
@@ -36,4 +36,6 @@
 
 分领域检查覆盖页面转移、异步取消、试玩交接、来源一致性与历史暂存目录清理。根据评审补上旧存档摘要和真实试玩装配失败的回归断言。独立 `brooks-review` 终审核对完整差异、默认依赖树及模板和兼容夹具的变更路由，未发现阻塞问题。
 
-Linux 与 Windows 的原生运行结果待 CI。阶段 B 以实际消费者触发。阶段 C 需验证 SHA-256 历史迁移并确定独立后的发布渠道与版本策略。
+PR #37 已合入主分支。Linux PR CI 与原生桌面冒烟、Windows 全工作区测试均通过。[PR #37](https://github.com/Aoidos-Games/aoidos-historia/pull/37) · [跨平台 Nightly](https://github.com/Aoidos-Games/aoidos-historia/actions/runs/47807642168)
+
+阶段 B 以实际消费者触发。阶段 C 需验证 SHA-256 历史迁移并确定独立后的发布渠道与版本策略。

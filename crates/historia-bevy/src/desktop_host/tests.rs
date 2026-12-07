@@ -30,7 +30,7 @@ fn editor_updates_hands_off_preview_console_and_rescan_across_pages() -> Result<
         status
             .trace_lines
             .first()
-            .is_some_and(|line| line.starts_with("#1 · seed ")),
+            .is_some_and(|line| line.starts_with("#1 · 种子 ")),
         "试玩启动后应同步初始轨迹行，实际为 {:?}",
         status.trace_lines
     );

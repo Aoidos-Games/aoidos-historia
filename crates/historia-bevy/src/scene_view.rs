@@ -5,6 +5,8 @@ use bevy::prelude::*;
 use bevy::ui::UiTransform;
 use historia_luau::{Prefab, Scene};
 
+use crate::session_host::UiLocale;
+
 const GRID_WIDTH: u8 = 8;
 const GRID_HEIGHT: u8 = 6;
 const EMPTY_TILE_COLOR: Color = Color::srgb(0.20, 0.27, 0.26);
@@ -38,8 +40,8 @@ impl SceneGridStyle {
 }
 
 /// 以只读预览样式渲染场景网格。
-pub(super) fn spawn_scene(parent: &mut ChildSpawnerCommands, scene: &Scene) {
-    spawn_scene_grid(parent, scene, SceneGridStyle::PREVIEW, |_, _| ());
+pub(super) fn spawn_scene(parent: &mut ChildSpawnerCommands, scene: &Scene, locale: UiLocale) {
+    spawn_scene_grid(parent, scene, SceneGridStyle::PREVIEW, locale, |_, _| ());
 }
 
 /// 按给定样式渲染场景网格，并为每个坐标格子附加调用方提供的额外组件。
@@ -47,6 +49,7 @@ pub(super) fn spawn_scene_grid<B, F>(
     parent: &mut ChildSpawnerCommands,
     scene: &Scene,
     style: SceneGridStyle,
+    locale: UiLocale,
     mut tile_extra: F,
 ) where
     B: Bundle,
@@ -61,7 +64,7 @@ pub(super) fn spawn_scene_grid<B, F>(
             })
             .with_children(|cells| {
                 for x in 0..GRID_WIDTH {
-                    spawn_scene_tile(cells, scene, x, y, style, tile_extra(x, y));
+                    spawn_scene_tile(cells, scene, x, y, style, locale, tile_extra(x, y));
                 }
             });
     }
@@ -73,6 +76,7 @@ fn spawn_scene_tile<B: Bundle>(
     x: u8,
     y: u8,
     style: SceneGridStyle,
+    locale: UiLocale,
     extra: B,
 ) {
     let placement = scene.objects.iter().find(|item| item.x == x && item.y == y);
@@ -95,7 +99,7 @@ fn spawn_scene_tile<B: Bundle>(
             } else {
                 tile.spawn((
                     Text::new("·"),
-                    crate::theme::text_style(style.placeholder_size),
+                    crate::theme::text_style(style.placeholder_size, locale),
                     TextColor(Color::WHITE),
                 ));
             }
@@ -103,12 +107,12 @@ fn spawn_scene_tile<B: Bundle>(
 }
 
 #[cfg(feature = "workshop")]
-pub(super) fn prefab_name(prefab: Prefab) -> &'static str {
+pub(super) fn prefab_name(prefab: Prefab, locale: UiLocale) -> String {
     match prefab {
-        Prefab::Building => "房屋 / House",
-        Prefab::Tree => "树木 / Tree",
-        Prefab::Wall => "石墙 / Wall",
-        Prefab::Boat => "渡船 / Boat",
+        Prefab::Building => locale.label("房屋", "房屋", "House"),
+        Prefab::Tree => locale.label("树木", "樹木", "Tree"),
+        Prefab::Wall => locale.label("石墙", "石牆", "Wall"),
+        Prefab::Boat => locale.label("渡船", "渡船", "Boat"),
     }
 }
 

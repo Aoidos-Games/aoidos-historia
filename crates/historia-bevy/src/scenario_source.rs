@@ -8,11 +8,12 @@ use std::path::{Path, PathBuf};
 use historia_core::Id;
 use historia_luau::{PackageError, ScenarioSummary, discover};
 
+use crate::APP_DIRECTORY;
+
 #[cfg(test)]
 mod tests;
 
 const CATALOG: &str = "scenarios";
-const APP_DIRECTORY: &str = "aoidos-historia";
 const SMOKE_PACKAGE: &str = "tea-at-the-ferry";
 
 #[derive(Clone)]
@@ -24,7 +25,7 @@ pub(super) struct LocalScenarios {
 
 #[derive(Debug)]
 pub(super) struct DiscoveryError {
-    pub detail: String,
+    pub error: Box<PackageError>,
     pub conflict: Option<(Id, String)>,
 }
 
@@ -37,7 +38,7 @@ impl From<PackageError> for DiscoveryError {
             _ => None,
         };
         Self {
-            detail: error.to_string(),
+            error: Box::new(error),
             conflict,
         }
     }
@@ -68,6 +69,13 @@ impl LocalScenarios {
 
     pub fn smoke_package(&self) -> PathBuf {
         self.primary.join(SMOKE_PACKAGE)
+    }
+
+    pub fn with_player_catalog(mut self, player: Option<PathBuf>) -> Self {
+        if !self.explicit {
+            self.player = player.or(self.player);
+        }
+        self
     }
 
     #[cfg(feature = "workshop")]

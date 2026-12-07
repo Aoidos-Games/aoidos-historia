@@ -1346,7 +1346,7 @@ fn changed_lint_plan_filters_deleted_and_negative_luau_and_expands_declarations(
 
 #[cfg(not(miri))]
 #[test]
-fn workspace_metadata_plan_matches_core_reverse_dependency_closure() -> Result {
+fn workspace_metadata_plan_matches_independent_lower_layer_dependencies() -> Result {
     let project = Project::load()?;
 
     // 真实 workspace cargo metadata 验证：确保与样板一致。
@@ -1364,9 +1364,17 @@ fn workspace_metadata_plan_matches_core_reverse_dependency_closure() -> Result {
     assert_flags(
         "workspace metadata historia-core 变更",
         &[
-            ("full_tests", core_plan.full_tests, true),
+            ("full_tests", core_plan.full_tests, false),
             ("full", core_plan.full, false),
         ],
+    );
+    let foundation_plan = make_plan(
+        &["crates/aoidos-foundation/src/foundation.rs".to_owned()],
+        &project,
+    )?;
+    assert_eq!(
+        foundation_plan.packages(),
+        BTreeSet::from(["aoidos-foundation".to_owned(), "historia-bevy".to_owned()])
     );
     Ok(())
 }

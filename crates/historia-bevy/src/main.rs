@@ -1,5 +1,6 @@
 //! 桌面启动入口与会话插件装配。
 
+mod config;
 mod desktop_host;
 mod desktop_smoke;
 #[cfg(feature = "workshop")]
@@ -19,23 +20,27 @@ mod workshop;
 
 use std::env;
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use bevy::log::LogPlugin;
 use bevy::prelude::*;
+use config::UserConfig;
 use historia_luau::normalize_locale;
 use navigation::Page;
 use session_host::{Host, UiLocale};
 
 struct Launch {
+    config_path: Option<PathBuf>,
     catalog: Option<PathBuf>,
     scenario: Option<PathBuf>,
-    language: String,
+    language: Option<String>,
     save_dir: Option<PathBuf>,
     smoke: bool,
 }
 
-const USAGE: &str = "aoidos-historia [--scenarios <目录>] [--scenario <剧本包>] [--language <语言>] [--save-dir <目录>] [--smoke] | --licenses";
+const APP_DIRECTORY: &str = "aoidos-historia";
+const USAGE: &str = "aoidos-historia [--config <文件>] [--scenarios <目录>] [--scenario <剧本包>] [--language <语言>] [--save-dir <目录>] [--smoke] | --licenses | --help | -h";
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
@@ -46,18 +51,31 @@ fn main() -> ExitCode {
     if matches!(args.as_slice(), [flag] if flag == "--licenses") {
         println!(
             "{}",
-            include_str!("../../../assets/fonts/OFL-NotoSansSC.txt")
+            concat!(
+                "Noto Sans SC\n",
+                include_str!("../../../assets/fonts/OFL-NotoSansSC.txt"),
+                "\n\nNoto Sans TC\n",
+                include_str!("../../../assets/fonts/OFL-NotoSansTC.txt"),
+            )
         );
         return ExitCode::SUCCESS;
     }
-    let launch = match parse_args(&args) {
+    let mut launch = match parse_args(&args) {
         Ok(launch) => launch,
         Err(error) => {
             eprintln!("{error}\n{USAGE}");
             return ExitCode::FAILURE;
         }
     };
-    match run(launch) {
+    let config_path = launch.config_path.take().or_else(config::default_path);
+    let config = match UserConfig::load(config_path.as_deref()) {
+        Ok(config) => config,
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match run(launch, config, config_path.as_deref()) {
         AppExit::Success => ExitCode::SUCCESS,
         AppExit::Error(code) => ExitCode::from(code.get()),
     }
@@ -65,9 +83,10 @@ fn main() -> ExitCode {
 
 fn parse_args(args: &[OsString]) -> Result<Launch, String> {
     let mut launch = Launch {
+        config_path: None,
         catalog: None,
         scenario: None,
-        language: "zh-Hans".to_owned(),
+        language: None,
         save_dir: None,
         smoke: false,
     };
@@ -75,13 +94,16 @@ fn parse_args(args: &[OsString]) -> Result<Launch, String> {
     while let Some(flag) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("缺少 {flag:?} 的参数"));
         match flag.to_str() {
+            Some("--config") => launch.config_path = Some(value()?.into()),
             Some("--scenarios") => launch.catalog = Some(value()?.into()),
             Some("--scenario") => launch.scenario = Some(value()?.into()),
             Some("--save-dir") => launch.save_dir = Some(value()?.into()),
             Some("--language") => {
                 let requested = value()?.to_str().ok_or("语言标签须为 UTF-8")?;
-                launch.language = normalize_locale(requested)
-                    .ok_or_else(|| format!("无效的语言标签 {requested:?}"))?;
+                launch.language = Some(
+                    normalize_locale(requested)
+                        .ok_or_else(|| format!("无效的语言标签 {requested:?}"))?,
+                );
             }
             Some("--smoke") => launch.smoke = true,
             _ => return Err(format!("未知参数 {flag:?}")),
@@ -90,35 +112,47 @@ fn parse_args(args: &[OsString]) -> Result<Launch, String> {
     Ok(launch)
 }
 
-fn run(launch: Launch) -> AppExit {
-    let catalog = scenario_source::LocalScenarios::new(launch.catalog);
+fn run(launch: Launch, config: UserConfig, config_path: Option<&Path>) -> AppExit {
+    let settings = config.settings.with_cli(launch.language, launch.save_dir);
+    let catalog = scenario_source::LocalScenarios::new(launch.catalog)
+        .with_player_catalog(settings.scenarios_dir);
     let scenario = launch
         .scenario
         .or_else(|| launch.smoke.then(|| catalog.smoke_package()));
-    let title = UiLocale::for_language(&launch.language)
+    let title = UiLocale::for_language(&settings.language)
         .window_title()
         .to_owned();
-    let mut host = Host::new(catalog, launch.language, launch.smoke);
-    if let Some(directory) = launch.save_dir {
+    let mut host = Host::new(catalog, settings.language, launch.smoke);
+    if let Some(directory) = settings.save_dir {
         host.set_save_directory(directory);
     }
     let mut app = App::new();
-    let plugins = DefaultPlugins.set(WindowPlugin {
-        primary_window: Some(Window {
-            title,
-            resolution: (800, 620).into(),
+    let plugins = DefaultPlugins
+        .set(LogPlugin {
+            level: tracing::Level::INFO,
             ..default()
-        }),
-        ..default()
-    });
+        })
+        .set(WindowPlugin {
+            primary_window: Some(Window {
+                title,
+                resolution: (800, 620).into(),
+                ..default()
+            }),
+            ..default()
+        });
     if launch.smoke {
-        if !desktop_smoke::initialize(|| {
+        if !desktop_smoke::initialize("Desktop smoke", || {
             app.add_plugins(plugins);
         }) {
             return AppExit::error();
         }
     } else {
         app.add_plugins(plugins);
+    }
+    if let Some(path) = config_path {
+        for field in config.unknown_fields {
+            tracing::warn!(config = %path.display(), field, "Ignoring unknown configuration field");
+        }
     }
     app.insert_resource(ClearColor(Color::srgb(0.12, 0.10, 0.08)))
         .init_state::<Page>()
@@ -127,7 +161,7 @@ fn run(launch: Launch) -> AppExit {
         .insert_resource(desktop_host::StartupScenario(scenario));
     #[cfg(feature = "workshop")]
     app.add_plugins(workshop::WorkshopPlugin);
-    app.add_systems(PreStartup, theme::load_font)
+    app.add_systems(PreStartup, theme::load_fonts)
         .add_systems(Startup, (ui::camera, desktop_host::begin))
         .add_systems(
             Update,
@@ -170,8 +204,9 @@ mod tests {
             assert_eq!(
                 parse_args(&args)
                     .expect("parse valid language flag")
-                    .language,
-                expected
+                    .language
+                    .as_deref(),
+                Some(expected)
             );
         }
     }
@@ -179,7 +214,7 @@ mod tests {
     #[test]
     fn language_flag_rejects_invalid_tags() {
         let args = [OsString::from("--language"), OsString::from("en--US")];
-        assert!(parse_args(&args).is_err());
+        assert!(matches!(parse_args(&args), Err(error) if error.contains("en--US")));
     }
 
     #[test]

@@ -121,7 +121,23 @@ fn honors_explicit_catalog_override() {
     assert!(!source.is_official(&override_root.join("example")));
     assert!(!LocalScenarios::may_exist(&override_root));
     assert!(matches!(source.discover().as_slice(), [Err(error)]
-        if error.detail.contains("only my scenarios") && error.conflict.is_none()));
+        if error.error.to_string().contains("only my scenarios") && error.conflict.is_none()));
+}
+
+#[test]
+fn configured_player_catalog_preserves_official_root_until_cli_overrides_it() {
+    let scratch = scratch();
+    let configured = scratch.path().join("configured player catalog");
+    let normal = LocalScenarios::new(None);
+    let source = normal.clone().with_player_catalog(Some(configured.clone()));
+    assert_eq!(source.player.as_deref(), Some(configured.as_path()));
+    assert_eq!(source.official_catalog(), normal.official_catalog());
+
+    let explicit = scratch.path().join("CLI catalog");
+    let source = LocalScenarios::new(Some(explicit.clone())).with_player_catalog(Some(configured));
+    assert_eq!(source.player, None);
+    assert_eq!(source.official_catalog(), None);
+    assert_eq!(source.primary, explicit);
 }
 
 #[test]
@@ -137,7 +153,7 @@ fn isolates_primary_failure_and_ignores_absent_optional_root() {
     };
     assert!(
         matches!(source.discover().as_slice(), [Err(error), Ok(summary)]
-        if error.detail.contains("missing catalog") && summary.id.as_str() == "test-scenario")
+        if error.error.to_string().contains("missing catalog") && summary.id.as_str() == "test-scenario")
     );
 
     let source = LocalScenarios {
@@ -185,7 +201,7 @@ fn rejects_all_copies_of_a_version_across_sources() {
         (fourth, "1.0.0"),
         (fifth, "2.0.0"),
     ] {
-        assert!(error.detail.contains("duplicate scenario"));
+        assert!(error.error.to_string().contains("duplicate scenario"));
         assert!(matches!(&error.conflict, Some((id, found))
             if id.as_str() == "test-scenario" && found == version));
     }

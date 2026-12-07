@@ -19,7 +19,8 @@
 | `cargo scenario run <path> [--seed <整数>] [--choice <选项 ID>]... [--expect-ending <词条键>]` | 用正式会话无窗口试跑，输出包含摘要、实际种子、完整选择序列、事件和停止状态的 JSON。执行失败、排程提前耗尽或结局断言失败时返回非零状态。 |
 | `cargo test --locked --workspace` | 运行默认配置的 workspace Rust 测试，含独立工坊与嵌入 Luau 测试。 |
 | `cargo test --locked -p historia-bevy --features workshop` | 验证启用工坊时的桌面创作与试玩流程。 |
-| `cargo quality` | 运行只读格式、lint、内置和正向夹具的包校验，以及默认 workspace 和启用工坊的桌面 Rust 测试。 |
+| `cargo test --locked -p historia-bevy --all-features` | 验证可选桌面目标，包括工坊流程与灰盒的空间触发和适配。 |
+| `cargo quality` | 运行只读格式、lint、内置和正向夹具的包校验，以及默认 workspace 和全部桌面 feature 下的 Rust 测试。 |
 | `cargo test-plan [--ci \| --base <ref>]` | 打印按改动文件和反向依赖计算的检查计划；`--ci` 从标准输入读取路径并输出 CI 变量。 |
 | `cargo test-scope [l1\|l2\|all] [--base <ref>]` | 执行直接受影响（`l1`）、反向消费者（`l2`）或合并范围（`all`）的测试与受影响剧本验证。 |
 | `cargo verify-changed [--base <ref>]` | 对当前工作树变更依次执行增量格式、增量静态检查、受影响测试及钩子构建验证。 |
@@ -28,7 +29,7 @@
 | `cargo coverage` | 使用锁定的 `cargo-llvm-cov` 生成 Rust 覆盖率基线，覆盖启用工坊的桌面，报告写入 `target/rust-coverage/`。 |
 | `cargo luau-coverage` | 执行工具链正向夹具和嵌入 VM 的内置剧本用例。报告写入 `target/luau-coverage/`，有效可执行行覆盖率低于 85% 时失败。 |
 | `cargo performance [--samples <次数>]` | 用锁定的 release 构建分段测量固定内置剧本的包校验、Luau 装配和规则执行。报告含样本数、最小值、中位数和 P95。 |
-| `cargo dependency-audit` | 按需安装锁定的 cargo-deny，对 `Cargo.lock` 执行 RustSec 公告、许可证、依赖约束和来源检查。 |
+| `cargo dependency-audit` | 按需安装锁定的 cargo-deny，对全 feature 下的锁定依赖执行 RustSec 公告、许可证、依赖约束和来源检查。 |
 | `cargo hooks install` | 编译并启用[本地 Git hooks](commits.md#本地-git-hooks)。 |
 
 Luau 检查（StyLua 与 Luau LSP）同时读取 `scenarios/`、`tests/luau/fixtures/` 与 `crates/historia-workshop/src/workshop/` 下的 `.luau` 脚本（排除 `.d.luau` 声明与负向夹具）。负向夹具放在 `tests/luau/fixtures/negative/`，由 `cargo quality` 中的检查与测试核对预期结果。Luau LSP 加载 `crates/historia-luau/types/historia.d.luau` 并开启 `LuauSolverV2`，使声明支持只读字段。

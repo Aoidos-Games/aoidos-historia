@@ -1,13 +1,13 @@
 //! 后台读写槽位，只有精确匹配的剧本通过校验后才发布恢复后的会话。
 
-use super::{Active, Host, Loaded, UiLocale};
+use super::{Active, Host, Loaded, ScriptDiagnostic, UiLocale};
 use crate::navigation::Page;
 use crate::scenario_source::LocalScenarios;
 use crate::storage::{
     LoadedSave, SaveIdentity, SaveRequest, SaveSummary, SessionId, Slot, Storage,
 };
 use historia_core::Session;
-use historia_luau::{Scenario, Script, load};
+use historia_luau::{PackageError, Scenario, Script, load};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -25,7 +25,9 @@ impl Host {
         let storage = self.storage()?;
         self.save.notice = None;
         self.spawn(move || {
-            let previous = storage.summary(slot).map_err(|error| error.to_string())?;
+            let previous = storage
+                .summary(slot)
+                .map_err(|error| locale.storage_error(&error))?;
             Ok(Loaded::SaveInspected(SaveConfirmation { slot, previous }))
         })
     }
@@ -54,7 +56,7 @@ impl Host {
         self.spawn(move || {
             let session_id = session_id
                 .map_or_else(SessionId::new, Ok)
-                .map_err(|error| error.to_string())?;
+                .map_err(|error| locale.storage_error(&error))?;
             let request = SaveRequest {
                 slot,
                 expected_revision: confirmation.previous.map(|summary| summary.revision),
@@ -63,7 +65,9 @@ impl Host {
                 checkpoint,
                 source_hint,
             };
-            let summary = storage.save(request).map_err(|error| error.to_string())?;
+            let summary = storage
+                .save(request)
+                .map_err(|error| locale.storage_error(&error))?;
             Ok(Loaded::Saved { slot, summary })
         })
     }
@@ -75,7 +79,7 @@ impl Host {
         self.start(move || {
             let saved = storage
                 .load(slot)
-                .map_err(|error| error.to_string())?
+                .map_err(|error| locale.storage_error(&error))?
                 .ok_or_else(|| locale.empty_save_slot_error(slot))?;
             let (scenario, source_hint) = load_saved_scenario(&source, &saved.summary, locale)?;
             Ok(Loaded::Restored {
@@ -92,13 +96,20 @@ impl Host {
         saved: LoadedSave,
         source_hint: Option<PathBuf>,
     ) -> Result<Page, String> {
-        let script = Script::new(&scenario).map_err(|error| error.to_string())?;
+        let locale = self.ui_locale();
+        let script = Script::new(&scenario).map_err(|error| {
+            tracing::warn!(%error, scenario = %scenario.id, "saved scenario script could not be initialized");
+            locale.script_error(&ScriptDiagnostic::from(&error))
+        })?;
         let session = Session::restore(
             scenario.world.clone(),
             scenario.triggers.clone(),
             saved.checkpoint,
         )
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| {
+            tracing::warn!(%error, scenario = %scenario.id, "session could not be restored");
+            locale.domain_error(&error)
+        })?;
         self.active = Some(Active {
             scenario,
             script,
@@ -126,18 +137,20 @@ fn load_saved_scenario(
 ) -> Result<(Scenario, PathBuf), String> {
     let expected = &saved.identity;
     for candidate in source.discover() {
-        let summary =
-            match candidate {
-                Ok(summary) => summary,
-                Err(error) => {
-                    if error.conflict.as_ref().is_some_and(|(id, version)| {
-                        id == &expected.id && version == &expected.version
-                    }) {
-                        return Err(error.detail);
-                    }
-                    continue;
+        let summary = match candidate {
+            Ok(summary) => summary,
+            Err(error) => {
+                if error
+                    .conflict
+                    .as_ref()
+                    .is_some_and(|(id, version)| id == &expected.id && version == &expected.version)
+                {
+                    tracing::warn!(error = %error.error, scenario = %expected.id, "saved scenario has conflicting installed versions");
+                    return Err(locale.package_error(&error.error));
                 }
-            };
+                continue;
+            }
+        };
         if summary.id != expected.id || summary.version != expected.version {
             continue;
         }
@@ -158,10 +171,17 @@ fn load_matching(
     expected: &SaveIdentity,
     locale: UiLocale,
 ) -> Result<(Scenario, PathBuf), String> {
-    let canonical = path
-        .canonicalize()
-        .map_err(|error| format!("{}: {error}", path.display()))?;
-    let scenario = load(&canonical).map_err(|error| error.to_string())?;
+    let report = |error: PackageError| {
+        tracing::warn!(%error, scenario = %expected.id, "saved scenario package could not be loaded");
+        locale.package_error(&error)
+    };
+    let canonical = path.canonicalize().map_err(|source| {
+        report(PackageError::Io {
+            path: path.to_path_buf(),
+            source,
+        })
+    })?;
+    let scenario = load(&canonical).map_err(report)?;
     if scenario.id != expected.id
         || scenario.version != expected.version
         || scenario.content_digest() != expected.digest

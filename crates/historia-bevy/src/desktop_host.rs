@@ -140,7 +140,7 @@ pub(super) fn smoke(
 ) {
     match host.smoke_status() {
         Some(Err(error)) => {
-            eprintln!("{error}");
+            tracing::error!(error, "Desktop smoke session failed");
             exit.write(AppExit::error());
         }
         Some(Ok(session)) => {

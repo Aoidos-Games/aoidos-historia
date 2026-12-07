@@ -9,7 +9,7 @@ use historia_core::Minute;
 
 use crate::navigation::Page;
 use crate::scene_view;
-use crate::session_host::{Action, Host};
+use crate::session_host::{Action, Host, UiLocale};
 use crate::theme::text_style;
 
 #[derive(Component)]
@@ -130,6 +130,7 @@ pub(super) fn render(
     if key.0 == Page::Workshop {
         return;
     }
+    let locale = host.ui_locale();
     let view = host.view(key.0);
     commands
         .spawn((
@@ -147,39 +148,48 @@ pub(super) fn render(
             ScrollPosition(scroll),
         ))
         .with_children(|panel| {
-            spawn_header(panel, view.title, view.clock);
-            spawn_controls(panel, view.controls);
+            spawn_header(panel, view.title, view.clock, locale);
+            spawn_controls(panel, view.controls, locale);
             if let Some((label, submit)) = view.fast_forward {
-                spawn_fast_forward(panel, label, submit, target);
+                spawn_fast_forward(panel, label, submit, target, locale);
             }
             if let Some(scene) = &view.scene {
-                scene_view::spawn_scene(panel, scene);
+                scene_view::spawn_scene(panel, scene, locale);
             }
-            spawn_body_and_actions(panel, view.lines, view.error, view.actions);
+            spawn_body_and_actions(panel, view.lines, view.error, view.actions, locale);
         });
 }
 
-fn spawn_header(panel: &mut ChildSpawnerCommands, title: String, clock: Option<(Minute, String)>) {
+fn spawn_header(
+    panel: &mut ChildSpawnerCommands,
+    title: String,
+    clock: Option<(Minute, String)>,
+    locale: UiLocale,
+) {
     panel.spawn((
         Text::new(title),
         Node {
             flex_shrink: 0.0,
             ..default()
         },
-        text_style(32.0),
+        text_style(32.0, locale),
         TextColor(Color::srgb(0.98, 0.88, 0.70)),
     ));
     if let Some((minute, clock)) = clock {
         panel.spawn((
             ClockLabel(minute),
             Text::new(clock),
-            text_style(17.0),
+            text_style(17.0, locale),
             TextColor(Color::WHITE),
         ));
     }
 }
 
-fn spawn_controls(panel: &mut ChildSpawnerCommands, controls: Vec<(String, Action)>) {
+fn spawn_controls(
+    panel: &mut ChildSpawnerCommands,
+    controls: Vec<(String, Action)>,
+    locale: UiLocale,
+) {
     if controls.is_empty() {
         return;
     }
@@ -202,7 +212,7 @@ fn spawn_controls(panel: &mut ChildSpawnerCommands, controls: Vec<(String, Actio
                 ))
                 .with_child((
                     Text::new(label),
-                    text_style(15.0),
+                    text_style(15.0, locale),
                     TextColor(Color::WHITE),
                 ));
             }
@@ -214,6 +224,7 @@ fn spawn_fast_forward(
     label: String,
     submit: String,
     target: String,
+    locale: UiLocale,
 ) {
     panel
         .spawn(Node {
@@ -223,7 +234,11 @@ fn spawn_fast_forward(
             ..default()
         })
         .with_children(|row| {
-            row.spawn((Text::new(label), text_style(15.0), TextColor(Color::WHITE)));
+            row.spawn((
+                Text::new(label),
+                text_style(15.0, locale),
+                TextColor(Color::WHITE),
+            ));
             let mut input = EditableText::new(target);
             input.max_characters = Some(10);
             row.spawn((
@@ -238,7 +253,7 @@ fn spawn_fast_forward(
                     ..default()
                 },
                 BackgroundColor(Color::srgb(0.23, 0.29, 0.27)),
-                text_style(15.0),
+                text_style(15.0, locale),
                 TextColor(Color::WHITE),
             ));
             row.spawn((
@@ -249,7 +264,7 @@ fn spawn_fast_forward(
             ))
             .with_child((
                 Text::new(submit),
-                text_style(15.0),
+                text_style(15.0, locale),
                 TextColor(Color::WHITE),
             ));
         });
@@ -260,6 +275,7 @@ fn spawn_body_and_actions(
     lines: Vec<String>,
     error: Option<String>,
     actions: Vec<(String, Action)>,
+    locale: UiLocale,
 ) {
     for line in lines {
         panel.spawn((
@@ -268,7 +284,7 @@ fn spawn_body_and_actions(
                 flex_shrink: 0.0,
                 ..default()
             },
-            text_style(17.0),
+            text_style(17.0, locale),
             TextColor(Color::srgb(0.93, 0.91, 0.87)),
         ));
     }
@@ -279,7 +295,7 @@ fn spawn_body_and_actions(
                 flex_shrink: 0.0,
                 ..default()
             },
-            text_style(17.0),
+            text_style(17.0, locale),
             TextColor(Color::srgb(1.0, 0.62, 0.52)),
         ));
     }
@@ -292,7 +308,11 @@ fn spawn_body_and_actions(
                 button_node(),
                 button_color(),
             ))
-            .with_child((Text::new(label), text_style(17.0), TextColor(Color::WHITE)));
+            .with_child((
+                Text::new(label),
+                text_style(17.0, locale),
+                TextColor(Color::WHITE),
+            ));
     }
 }
 
@@ -322,6 +342,39 @@ mod tests {
     #[cfg(feature = "workshop")]
     use crate::navigation::WorkshopOpenRequest;
     use crate::scenario_source::LocalScenarios;
+
+    #[test]
+    fn changing_language_reprojects_the_main_view_with_the_matching_font() {
+        let mut app = App::new();
+        app.insert_resource(State::new(Page::InSession))
+            .insert_non_send(Host::new(
+                LocalScenarios::new(None),
+                "zh-Hans".to_owned(),
+                false,
+            ))
+            .add_systems(Update, render);
+
+        for (language, locale) in [
+            ("zh-Hans", UiLocale::SimplifiedChinese),
+            ("zh-Hant", UiLocale::TraditionalChinese),
+            ("en", UiLocale::English),
+        ] {
+            app.world_mut()
+                .non_send_mut::<Host>()
+                .handle(&Action::Language(language), Page::InSession);
+            app.update();
+
+            let world = app.world_mut();
+            let mut styles = world.query::<&TextFont>();
+            let mut styles = styles.iter(world).peekable();
+            assert!(styles.peek().is_some(), "{language} should render text");
+            let expected = crate::theme::text_style(17.0, locale).font;
+            assert!(
+                styles.all(|style| style.font == expected),
+                "{language} should only use the matching font stack"
+            );
+        }
+    }
 
     #[cfg(feature = "workshop")]
     #[test]

@@ -12,7 +12,7 @@ CI 复用[Cargo 工具链](toolchain.md)，共享平台来源、工具版本、�
 | 桌面发布（规划） | 发布工作流待接入。 | 通过 [Cargo 打包入口](toolchain.md)从同一提交生成三平台便携包。对下载的归档在 checkout 外验证启动和数据路径，由维护者批准发布通过验收的同一批产物。记录源提交、版本、目标平台与归档 SHA-256。 |
 
 - 固定镜像为 `ubuntu-24.04`、`windows-2025` 和 `macos-26`。macOS 验证 Apple Silicon ARM64。Nightly 和冷启动的三平台矩阵关闭 `fail-fast`，单个平台运行失败时其余作业继续。记录 Rust host triple。
-- Rust 全量检查和选中桌面包的分域检查均覆盖默认游戏与启用工坊的桌面配置。原生桌面冒烟使用默认游戏构建。
+- Rust 全量检查和选中桌面包的分域检查均覆盖默认游戏与全部桌面 feature，包括工坊及灰盒。原生桌面冒烟使用默认游戏构建。
 - [CI 工作流](../../.github/workflows/ci.yml)在 `on.push` 与 `on.pull_request` 对全仓 Markdown 与根目录 `LICENSE` 使用同一排除规则，纯文档变更直接跳过 `Detect changed paths`。代码与文档一起改动时，选择器按代码计算检查范围。空差异、基线缺失、未知路径或 `ai-docs/` 下非 Markdown 文件由 `test-plan --ci` 保守回退全量检查。PR 新运行替换同一 PR 的旧运行，每次主分支推送使用独立并发组。`main-locked` 规则集要求通过 PR 合并，并允许纯文档 PR 跳过检查。
 - Linux 桌面冒烟用 Xvfb 与 Mesa lavapipe 运行内置《渡口茶棚》，校验第 5 分钟有 2 条时间线记录，并检查缺少图形适配器时的错误退出。
 - 审计复用 [Cargo 工具链](toolchain.md#cargo-入口)，每次获取 RustSec 公告。Dependabot 每周检查 Cargo 和 Actions 更新。私密报告入口见[安全问题报告](../../SECURITY.md)。

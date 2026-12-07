@@ -395,6 +395,11 @@ fn reference_diagnostics_normalize_native_formatting_and_keep_explicit_tostring(
     let second = eval(&mut second, &scheduled()).expect_err("second failure");
     assert_eq!(first.to_string(), second.to_string());
     assert!(first.to_string().contains("table: <reference>"));
+    let detail = first.technical_detail();
+    assert_eq!(detail, second.technical_detail());
+    assert!(detail.starts_with("sample · "));
+    assert!(detail.contains(ENTRY_PATH));
+    assert!(detail.contains("table: <reference>"));
 }
 
 #[test]

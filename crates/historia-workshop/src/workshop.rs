@@ -94,6 +94,16 @@ pub enum WorkshopError {
     SourceChanged(PathBuf),
 }
 
+impl WorkshopError {
+    /// 返回供桌面工坊附加到本地化提示后的诊断细节。
+    pub fn technical_detail(&self) -> String {
+        match self {
+            Self::Script(error) => error.technical_detail(),
+            error => error.to_string(),
+        }
+    }
+}
+
 impl fmt::Display for WorkshopError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
