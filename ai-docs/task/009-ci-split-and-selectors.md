@@ -40,7 +40,9 @@
 
 ## 结果与剩余项
 
-分域 CI、增量选择器与多维质量基线已合入主分支并通过首次 `main` 推送 `CI`；重构后的 `nightly.yml` 与承接自[任务 006](006-ci-checks-and-nightly.md)的 `cold-start.yml`（每周冷启动）将在下一次定时或手动触发时完成托管运行观察。
+分域 CI、增量选择器与多维质量基线已合入主分支并通过首次 `main` 推送 `CI`。Nightly 和每周冷启动的定时运行均通过 Ubuntu、macOS 作业，Windows 作业中的同一个 `xtask` 测试因工作流换行符为 CRLF 而误报缺少触发规则。[Nightly 日志](https://github.com/Aoidos-Games/aoidos-historia/actions/runs/47716161824/job/146292782331) · [冷启动日志](https://github.com/Aoidos-Games/aoidos-historia/actions/runs/47582633488/job/145870394724)
+
+`xtask` 在断言前将 `ci.yml` 的 CRLF 统一为 LF。在临时副本中将 `.github` 下的 YAML 转为 CRLF，修复前目标测试复现同一错误，修复后通过。删除 `push.paths-ignore` 中的 `LICENSE` 规则后，原断言仍能检出配置缺失。已自检差异，macOS 的 `cargo quality`、`cargo ub-check` 均通过。Windows 托管运行待包含修复的提交触发后验收。
 
 根目录 `LICENSE` 的单文件合并曾触发 `Detect changed paths`，空检查计划随后触发主分支全量测试。入口现统一排除全仓 Markdown 和根目录 `LICENSE`，主分支全量补跑要求计划包含代码、依赖或调度检查。[触发记录](https://github.com/Aoidos-Games/aoidos-historia/actions/runs/47314059022)
 
