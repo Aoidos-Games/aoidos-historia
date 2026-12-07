@@ -70,9 +70,13 @@ impl EventQueue {
         self.pending.peek().map(|entry| entry.0.minute)
     }
 
+    pub(super) fn pop_next(&mut self) -> Option<QueuedEvent> {
+        self.pending.pop().map(|entry| entry.0)
+    }
+
     pub(super) fn pop_due(&mut self, target: Minute) -> Option<QueuedEvent> {
         if self.next_minute()? <= target {
-            return self.pending.pop().map(|entry| entry.0);
+            return self.pop_next();
         }
         None
     }

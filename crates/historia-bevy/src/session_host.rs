@@ -755,7 +755,7 @@ impl Host {
 
     fn advance(&mut self, action: &Action) -> Result<(), String> {
         let intent = match action {
-            Action::Advance(minute) => Intent::AdvanceTo(*minute),
+            Action::Advance(_) => Intent::AdvanceToStoryPoint,
             Action::AdvanceTo(value) => {
                 let minute = value.trim().parse().map_err(|_| {
                     self.ui_locale().label(

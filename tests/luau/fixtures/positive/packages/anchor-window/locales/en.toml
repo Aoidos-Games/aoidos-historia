@@ -1,0 +1,13 @@
+[messages]
+"scene.title" = "The Ferry Permit"
+"anchor.ferry-permit" = "The permit desk"
+"choice.permit" = "What should the clerk do before the ferry leaves?"
+"option.stamp" = "Stamp the permit"
+"option.redirect" = "Send the ferry to the upstream landing"
+"moment.approved" = "The clerk stamped the permit."
+"moment.redirected" = "The ferry headed to the upstream landing."
+"moment.missed" = "The ferry left before the clerk could issue a permit."
+"moment.transferred" = "The keeper took over the shift."
+"moment.lost-seal" = "The clerk's seal went missing."
+"moment.notice" = "The keeper posted the permit notice at the landing."
+"ending.lost-seal" = "The clerk's shift ended without the seal."

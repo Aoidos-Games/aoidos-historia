@@ -1,0 +1,50 @@
+protagonist = "clerk"
+people = ["clerk", "keeper"]
+events = [
+    "offer-permit",
+    "lose-seal",
+    "approve-permit",
+    "redirect-ferry",
+    "miss-ferry",
+    "transfer-shift",
+    "post-notice",
+]
+
+[facts]
+has_seal = true
+permits_left = 1
+permit_status = "offer-permit"
+notice_posted = false
+
+[relationships]
+keeper = 0
+
+[choices]
+permit = ["stamp", "redirect"]
+
+[[schedule]]
+event = "offer-permit"
+minute = 2
+
+[[schedule]]
+event = "offer-permit"
+minute = 6
+
+[[schedule]]
+event = "offer-permit"
+minute = 8
+
+[[schedule]]
+event = "offer-permit"
+minute = 10
+
+[[schedule]]
+event = "offer-permit"
+minute = 12
+
+[[random.permit-notice]]
+event = "post-notice"
+weight = 2
+
+[[random.permit-notice]]
+weight = 1

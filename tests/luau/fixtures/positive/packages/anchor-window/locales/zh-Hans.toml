@@ -1,0 +1,13 @@
+[messages]
+"scene.title" = "渡口通行证"
+"anchor.ferry-permit" = "通行证柜台"
+"choice.permit" = "渡船离岸前，办事员该怎么做？"
+"option.stamp" = "给通行证盖章"
+"option.redirect" = "让渡船改去上游码头"
+"moment.approved" = "办事员给通行证盖了章。"
+"moment.redirected" = "渡船驶向上游码头。"
+"moment.missed" = "通行证还没签发，渡船就离岸了。"
+"moment.transferred" = "渡口值守员接过了这班差事。"
+"moment.lost-seal" = "办事员的印章不见了。"
+"moment.notice" = "值守员在码头贴出了通行证告示。"
+"ending.lost-seal" = "办事员下班时，印章还是没找到。"

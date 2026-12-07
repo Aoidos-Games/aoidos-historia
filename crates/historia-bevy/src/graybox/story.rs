@@ -4,8 +4,8 @@ use std::convert::Infallible;
 
 use bevy::prelude::Resource;
 use historia_core::{
-    ApplyError, Command, Context, DomainError, Event, Id, Intent, Minute, Moment, Rules, Schedule,
-    Session, World,
+    ApplyError, Command, Context, DomainError, Event, Id, Intent, Minute, Moment, RuleEvaluation,
+    Rules, Schedule, Session, World,
 };
 
 use super::room::{ARRIVAL_TRIGGER, TriggerId};
@@ -82,14 +82,15 @@ struct ArrivalRules;
 impl Rules for ArrivalRules {
     type Error = Infallible;
 
-    fn evaluate(&mut self, event: &Event, _: Context<'_>) -> Result<Vec<Command>, Self::Error> {
-        match event {
+    fn evaluate(&mut self, event: &Event, _: Context<'_>) -> RuleEvaluation<Self::Error> {
+        let commands = match event {
             Event::ScheduledEvent { event, .. } if event.as_str() == ARRIVAL_EVENT => {
-                Ok(vec![Command::RecordMoment {
+                vec![Command::RecordMoment {
                     key: ARRIVAL_KEY.to_owned(),
-                }])
+                }]
             }
-            _ => Ok(Vec::new()),
-        }
+            _ => Vec::new(),
+        };
+        Ok(commands).into()
     }
 }

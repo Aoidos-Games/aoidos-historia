@@ -18,6 +18,7 @@ town-letter/
 | `scenario.toml` | 稳定包 ID、内容版本、`schema_version`、`api_version`、默认语言、显示键和入口文件相对路径 |
 | `world.toml` | 人物与初始事实、关系、事件定义、选项 ID、初始排程及其本地化引用 |
 | `main.luau` | 规则入口函数。接受事件与只读上下文，返回有序命令数组 |
+| `anchors.toml` | 可选的历史锚点窗口、条件、结局和证据。由 API v3 加载 |
 | `scene.toml` | 可选的场景布局。每个 `[[objects]]` 指定一个内置素材 `kind` 和整数坐标 `x`、`y` |
 | `locales/` | 按[本地化契约](../i18n/message-catalogs.md)维护的剧本词条 |
 
@@ -25,13 +26,13 @@ town-letter/
 
 `schema_version` 版本化数据格式，`api_version` 版本化宿主与脚本的交互，内容版本识别作者发布。包 ID 和局部 ID 使用稳定 ASCII 标识。语言文件名与 `default_locale` 按[语言选择与回退](../i18n/language-resolution.md)规范化，并保留所有子标签。多个文件解析到同一语言时拒绝完整包加载。工坊重新发布包时保留现有词表文件路径。包路径相对包根，由宿主规范化并确认仍在包内，报告重复 ID、无效引用、不兼容版本和路径错误。安装集合中同一包 ID 可以有多个已发布版本，同一 ID 和版本出现多份时报告冲突并停止加载该版本。存档按[兼容性规则](../storage/lifecycle.md)恢复。
 
-清单、世界数据、入口源码、布局和每份词表都必须是 UTF-8 文件，单个文件上限为 1 MiB。超出上限的诊断携带文件路径。
+清单、世界数据、入口源码、锚点、布局和每份词表都必须是 UTF-8 文件，单个文件上限为 1 MiB。超出上限的诊断携带文件路径。
 
 布局的素材 ID 为 `Building`、`Tree`、`Wall`、`Boat`。零起点坐标范围为 `0 ≤ x < 8` 和 `0 ≤ y < 6`，每格最多一个物件。无布局或空布局的包可以照常游玩。可选的 `editor_schema` 标记工坊故事模板版本。运行时兼容仍由 `schema_version` 与 `api_version` 决定。[工坊契约](workshop.md)
 
 ## 条件规则与随机池
 
-读取 `schema_version = 1` 的包时，宿主接受 `api_version` `1` 与 `2`。原有命令适用于两个版本。`api_version = 2` 支持在 `world.toml` 声明条件规则和随机池，并通过 [脚本协议](script-api.md)中的 `DrawEvent` 命令请求抽取。
+读取 `schema_version = 1` 的包时，宿主接受 `api_version` `1`、`2`、`3`。API v2 起支持在 `world.toml` 声明条件规则和随机池，并通过[脚本协议](script-api.md)中的 `DrawEvent` 命令请求抽取。
 
 ```toml
 [[conditional]]
@@ -50,4 +51,36 @@ weight = 1
 
 条件数组内的所有条件都需满足。`fact_is` 接受 `fact` 和同类型的 `value`，`relationship_at_least` 接受 `person` 和整数 `minimum`，`minute_at_least` 接受非负整数 `minute`。无条件候选可省略 `conditions`。随机候选省略 `event` 时为带权空结果。检查顺序、入队时机、随机性与回滚见[事件触发与事件链](../simulation/event-triggers.md)。
 
-候选 API v3 的锚点文件、引用校验和受管内容摘要见[历史锚点设计](../simulation/anchors.md#候选数据与生命周期)。
+API v3 增加 `fact_at_least`（`fact`、`minimum`）、`fact_at_most`（`fact`、`maximum`）、`relationship_at_most`（`person`、`maximum`）和 `minute_before`（`minute`）。两个事实阈值引用整数事实，`minute_before` 只在严格早于指定分钟时满足。
+
+## 历史锚点
+
+API v3 读取可选的 `anchors.toml` 并把原始文件字节计入内容摘要。API v1、v2 的内容摘要不受同名文件影响。
+
+```toml
+[[anchor]]
+id = "ferry-permit"
+title_key = "anchor.ferry-permit"
+choice = "permit"
+offer_event = "permit_offer"
+window = { opens = 2, closes = 7, nominal = 4 }
+requires = [{ kind = "fact_at_least", fact = "visits", minimum = 1 }]
+on_expire = { outcome = "delegate" }
+on_invalid = { policy = "system", outcome = "delegate" }
+evidence = [{ fiction = true, note = "虚构的渡口许可证流程。" }]
+
+[[anchor.outcomes]]
+id = "approve"
+option = "sign"
+event = "permit_approved"
+
+[[anchor.outcomes]]
+id = "delegate"
+event = "permit_delegated"
+```
+
+`choice`、`offer_event` 和结局的 `event` 引用 `world.toml`。选择的每个选项必须映射到一个结局。`on_expire` 和 `on_invalid` 的 `system` 策略引用结局 ID。`on_invalid = { policy = "end", key = "ending.unavailable" }` 可结束本章。`title_key` 和结束词条须位于默认词表。窗口用整数分钟，`opens < closes`，`nominal` 是位于窗口内的参考时刻。实际介入由 `offer_event` 的触发时间决定。省略 `requires` 表示始终满足前置条件。
+
+包内每个锚点独占自己的选择、介入事件和结局回调，每条结局声明使用独立的回调事件 ID。宿主生成的 `anchor-<id>-open`、`anchor-<id>-close` 和 `anchor-<id>-state` 须与 `world.toml` 声明的 ID 区分。结局回调由锚点派发，世界初始排程、条件规则和随机池可以指向介入事件。
+
+每个锚点至少提供一项证据。历史条目包含 `claim`、`source` 和 `status`。核对一致用 `verified`，核对后仍有异说用 `disputed` 并在 `note` 中交代分歧。虚构条目用 `fiction = true` 和 `note` 说明。加载器接受草稿的 `pending` 条目。公开切片采用已核对的依据和明确标注的虚构内容。[历史锚点生命周期](../simulation/anchors.md#数据与生命周期)

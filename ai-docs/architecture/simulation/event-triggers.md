@@ -1,6 +1,6 @@
 # 事件触发与事件链
 
-剧本通过初始排程和 `ScheduleEvent` 把已声明的事件放入同一队列。采用 `api_version = 2` 的剧本也可[声明条件规则和随机池](../scenarios/package-format.md#条件规则与随机池)。所有触发方式沿用[时钟与事件的顺序和停止条件](clock-and-events.md)以及[意图的原子提交](transactions.md)。
+剧本通过初始排程和 `ScheduleEvent` 把已声明的事件放入同一队列。API v2 起也可[声明条件规则和随机池](../scenarios/package-format.md#条件规则与随机池)。所有触发方式沿用[时钟与事件的顺序和停止条件](clock-and-events.md)以及[意图的原子提交](transactions.md)。
 
 | 方式 | 触发时机与行为 |
 | --- | --- |
@@ -15,4 +15,4 @@
 
 随机算法版本 `1` 使用 SplitMix64 序列和拒绝采样。带权抽取在合格候选的总权重区间内均匀取票，源码与快照保留算法版本以复验序列。[SplitMix64 参考实现](https://prng.di.unimi.it/splitmix.c)
 
-历史锚点方案会把窗口边界编为确定性排程事件，处理器读取已提交的锚点事实来决定是否结算。[历史锚点生命周期](anchors.md#候选数据与生命周期)
+API v3 的历史锚点把窗口边界编为排程事件，沿用同一事件队列和候选状态。[历史锚点的排程与结算](anchors.md#数据与生命周期)

@@ -311,6 +311,72 @@ fn open_and_wait(host: &mut Host, root: &Path) -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
+fn advancing_to_a_story_point_processes_hidden_anchor_boundaries() -> Result<(), Box<dyn Error>> {
+    let catalog = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenarios"));
+    let mut host = Host::new(
+        LocalScenarios::new(Some(catalog.clone())),
+        "zh-Hans".to_owned(),
+        false,
+    );
+    open_and_wait(&mut host, &catalog.join("toulon-1793"))?;
+    for (locale, text) in [
+        ("zh-Hans", "推进到下一时间节点"),
+        ("zh-Hant", "推進到下一時間節點"),
+        ("en", "Advance to next story point"),
+    ] {
+        host.handle(&Action::Language(locale), Page::InSession);
+        assert!(
+            host.view(Page::InSession)
+                .actions
+                .iter()
+                .any(|(label, action)| {
+                    label == text && matches!(action, Action::Advance(Minute(0)))
+                })
+        );
+    }
+    let initial = host.active.as_ref().ok_or("没有会话")?.session.checkpoint();
+    host.handle(&Action::Advance(Minute(480)), Page::InSession);
+    assert_eq!(
+        host.active.as_ref().ok_or("没有会话")?.session.checkpoint(),
+        initial,
+        "桌面应忽略与当前排程不符的推进操作"
+    );
+    host.handle(&Action::Advance(Minute(0)), Page::InSession);
+    assert_eq!(host.visible_minute(), Some(Minute(480)));
+    let view = host.view(Page::InSession);
+    let Some((_, choose)) = view.actions.iter().find(
+        |(_, action)| matches!(action, Action::Choose(_, option) if option.as_str() == "wait-with-convoy"),
+    ) else {
+        return Err("推进应在委任的到场选择处停止".into());
+    };
+    host.handle(choose, Page::InSession);
+    assert!(
+        host.view(Page::InSession)
+            .actions
+            .iter()
+            .any(|(_, action)| matches!(action, Action::Advance(Minute(4320))))
+    );
+    host.handle(&Action::Advance(Minute(4320)), Page::InSession);
+    let snapshot = host.active.as_ref().ok_or("没有会话")?.session.snapshot();
+    assert_eq!(snapshot.minute, Minute(4320));
+    assert!(snapshot.timeline.iter().any(|moment| {
+        moment.key == "event.appointment_missed" && moment.minute == Minute(4320)
+    }));
+    assert_eq!(snapshot.phase, Phase::Running);
+    host.handle(&Action::Advance(Minute(99360)), Page::InSession);
+    let snapshot = host.active.as_ref().ok_or("没有会话")?.session.snapshot();
+    assert_eq!(snapshot.minute, Minute(99360));
+    assert!(
+        snapshot.timeline.iter().any(|moment| {
+            moment.key == "event.council_delegated" && moment.minute == Minute(99360)
+        }),
+        "应在下一时间节点单独结算军议接替"
+    );
+    assert!(host.error.is_none());
+    Ok(())
+}
+
+#[test]
 fn clock_stops_on_choice_and_language_reprojects_the_same_snapshot() -> Result<(), Box<dyn Error>> {
     let catalog = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenarios"));
     let mut host = Host::new(

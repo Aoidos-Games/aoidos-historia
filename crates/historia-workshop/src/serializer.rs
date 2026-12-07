@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use historia_luau::{LOCALE_DIR, MANIFEST_FILE, Prefab, SCENE_FILE, SCHEMA_VERSION, WORLD_FILE};
+use historia_luau::{
+    ANCHORS_FILE, LOCALE_DIR, MANIFEST_FILE, Prefab, SCENE_FILE, SCHEMA_VERSION, WORLD_FILE,
+};
 
 use super::template::{TEMPLATE, generated_script};
 use super::{Draft, DraftMode, EDITOR_SCHEMA, WorkshopError, io_error};
@@ -29,6 +31,9 @@ pub(super) fn write_package(draft: &Draft, root: &Path) -> Result<(), WorkshopEr
         );
         write_file(root, MANIFEST_FILE, &manifest)?;
         write_file(root, WORLD_FILE, sources.world())?;
+        if let Some(anchors) = sources.anchors() {
+            write_file(root, ANCHORS_FILE, anchors)?;
+        }
         write_file(root, &scenario.entry_path, &scenario.source)?;
         for (locale, relative, contents) in sources.catalogs() {
             if locale == scenario.default_locale

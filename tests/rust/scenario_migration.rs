@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::{env, fs, io};
 
 use historia_core::{
-    ApplyError, Command, Context, DomainError, Event, Fact, Id, Intent, Minute, Phase, Rules,
-    Session, Snapshot,
+    ApplyError, Context, DomainError, Event, Fact, Id, Intent, Minute, Phase, RuleEvaluation,
+    Rules, Session, Snapshot,
 };
 use historia_luau::{
     PackageError, RunReport, RunStop, Script, ScriptError, load, measure_coverage, run_scenario,
@@ -25,11 +25,11 @@ struct Recorded {
 impl Rules for Recorded {
     type Error = ScriptError;
 
-    fn evaluate(
-        &mut self,
-        event: &Event,
-        context: Context<'_>,
-    ) -> Result<Vec<Command>, Self::Error> {
+    fn is_story_event(&self, event: &Event) -> bool {
+        self.script.is_story_event(event)
+    }
+
+    fn evaluate(&mut self, event: &Event, context: Context<'_>) -> RuleEvaluation<Self::Error> {
         self.events.push(event.clone());
         self.script.evaluate(event, context)
     }

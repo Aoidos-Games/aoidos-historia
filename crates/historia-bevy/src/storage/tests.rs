@@ -5,8 +5,8 @@ use std::sync::Barrier;
 use std::thread;
 
 use historia_core::{
-    Command, Context, Event, Fact, Intent, Minute, Moment, Phase, RngCheckpoint, Rules, Schedule,
-    Session, TriggerRules, World,
+    Command, Context, Event, Fact, Intent, Minute, Moment, Phase, RngCheckpoint, RuleEvaluation,
+    Rules, Schedule, Session, TriggerRules, World,
 };
 
 use crate::test_support::Scratch;
@@ -32,7 +32,7 @@ struct TestRules;
 impl Rules for TestRules {
     type Error = Infallible;
 
-    fn evaluate(&mut self, event: &Event, _: Context<'_>) -> Result<Vec<Command>, Self::Error> {
+    fn evaluate(&mut self, event: &Event, _: Context<'_>) -> RuleEvaluation<Self::Error> {
         let commands = match event {
             Event::ScheduledEvent { event, .. } if event.as_str() == "intro" => vec![
                 Command::RecordMoment {
@@ -52,7 +52,7 @@ impl Rules for TestRules {
                 },
             ],
         };
-        Ok(commands)
+        Ok(commands).into()
     }
 }
 

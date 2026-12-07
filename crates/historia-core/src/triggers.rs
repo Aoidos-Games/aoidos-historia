@@ -5,12 +5,69 @@ use crate::{DomainError, Fact, Id, Minute, Snapshot, World};
 
 pub(super) const RANDOM_VERSION: u32 = 1;
 
-/// 会话初始化时和每次事件成功求值后检查的条件。
+/// 对当前模拟分钟、事实或关系求值的条件。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Condition {
     FactIs { fact: Id, value: Fact },
+    FactAtLeast { fact: Id, minimum: i32 },
+    FactAtMost { fact: Id, maximum: i32 },
     RelationshipAtLeast { person: Id, minimum: i32 },
+    RelationshipAtMost { person: Id, maximum: i32 },
     MinuteAtLeast(Minute),
+    MinuteBefore(Minute),
+}
+
+impl Condition {
+    /// 校验条件引用和事实类型。
+    ///
+    /// # Errors
+    ///
+    /// 引用未声明的事实、事实值或人物，或条件与事实类型不符时返回错误。
+    pub fn validate(&self, world: &World) -> Result<(), DomainError> {
+        self.validate_declarations(world.declarations())
+    }
+
+    fn validate_declarations(&self, declarations: DeclarationView<'_>) -> Result<(), DomainError> {
+        match self {
+            Self::FactIs { fact, value } => declarations.validate_fact_assignment(fact, value),
+            Self::FactAtLeast {
+                fact,
+                minimum: threshold,
+            }
+            | Self::FactAtMost {
+                fact,
+                maximum: threshold,
+            } => declarations.validate_fact_assignment(fact, &Fact::Integer(*threshold)),
+            Self::RelationshipAtLeast { person, .. } | Self::RelationshipAtMost { person, .. } => {
+                declarations.validate_person(person)
+            }
+            Self::MinuteAtLeast(_) | Self::MinuteBefore(_) => Ok(()),
+        }
+    }
+
+    /// 对提供的模拟状态求值。缺失的关系按零计算，缺失或类型不符的事实使条件不满足。
+    #[must_use]
+    pub fn matches(
+        &self,
+        minute: Minute,
+        facts: &BTreeMap<Id, Fact>,
+        relationships: &BTreeMap<Id, i32>,
+    ) -> bool {
+        let relationship = |person: &Id| relationships.get(person).copied().unwrap_or_default();
+        match self {
+            Self::FactIs { fact, value } => facts.get(fact) == Some(value),
+            Self::FactAtLeast { fact, minimum } => {
+                matches!(facts.get(fact), Some(Fact::Integer(value)) if value >= minimum)
+            }
+            Self::FactAtMost { fact, maximum } => {
+                matches!(facts.get(fact), Some(Fact::Integer(value)) if value <= maximum)
+            }
+            Self::RelationshipAtLeast { person, minimum } => relationship(person) >= *minimum,
+            Self::RelationshipAtMost { person, maximum } => relationship(person) <= *maximum,
+            Self::MinuteAtLeast(start) => minute >= *start,
+            Self::MinuteBefore(end) => minute < *end,
+        }
+    }
 }
 
 /// 按声明顺序检查，每条规则在会话内最多安排一次目标事件。
@@ -122,32 +179,14 @@ fn validate_conditions(
     conditions: &[Condition],
     declarations: DeclarationView<'_>,
 ) -> Result<(), DomainError> {
-    for condition in conditions {
-        match condition {
-            Condition::FactIs { fact, value } => {
-                declarations.validate_fact_assignment(fact, value)?;
-            }
-            Condition::RelationshipAtLeast { person, .. } => {
-                declarations.validate_person(person)?;
-            }
-            Condition::MinuteAtLeast(_) => {}
-        }
-    }
-    Ok(())
+    conditions
+        .iter()
+        .try_for_each(|condition| condition.validate_declarations(declarations))
 }
 
 pub(super) fn matches_conditions(conditions: &[Condition], snapshot: &Snapshot) -> bool {
-    conditions.iter().all(|condition| match condition {
-        Condition::FactIs { fact, value } => snapshot.facts.get(fact) == Some(value),
-        Condition::RelationshipAtLeast { person, minimum } => {
-            snapshot
-                .relationships
-                .get(person)
-                .copied()
-                .unwrap_or_default()
-                >= *minimum
-        }
-        Condition::MinuteAtLeast(minute) => snapshot.minute >= *minute,
+    conditions.iter().all(|condition| {
+        condition.matches(snapshot.minute, &snapshot.facts, &snapshot.relationships)
     })
 }
 
