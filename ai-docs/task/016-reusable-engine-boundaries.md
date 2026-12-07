@@ -30,6 +30,7 @@
 | `cargo scenario run scenarios/town-letter --seed 0 --choice deliver --expect-ending ending.ferry` | 无窗口复验送信路线 | 通过 |
 | 两种桌面配置的 `--smoke` | 原生窗口完成《渡口茶棚》模拟检查点 | macOS ARM64 两种均报告第 5 分钟、2 条纪事 |
 | `actionlint` 与 `git diff HEAD --check` | 工作流静态检查与差异空白检查 | 通过 |
+| `cargo dependency-audit` | 锁定依赖通过公告、许可、来源和依赖约束审计 | PR 首轮发现 `serde_json 1.0.154` 命中两条 RustSec 公告，升级至 `1.0.157` 后本地通过。[初次审计](https://github.com/Aoidos-Games/aoidos-historia/actions/runs/47806406989/job/146585738933) |
 
 ## 结果与剩余项
 
