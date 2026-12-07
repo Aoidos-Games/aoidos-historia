@@ -7,6 +7,8 @@ use std::{env, fs, io};
 use historia_core::{Fact, Id, Intent, Minute, Phase, SessionCheckpoint, TraceStep};
 use historia_luau::{RunStop, Scenario, Script, drive_scenario, load, run_scenario};
 
+#[path = "fixtures/text_edit.rs"]
+mod text_edit;
 #[path = "fixtures/toulon_routes.rs"]
 mod toulon_routes;
 
@@ -511,10 +513,7 @@ impl ScratchToulon {
     }
 
     fn replace(&self, file: &str, original: &str, replacement: &str) -> io::Result<()> {
-        let path = self.0.join(file);
-        let source = fs::read_to_string(&path)?;
-        assert_eq!(source.matches(original).count(), 1, "{file} / {original:?}");
-        fs::write(path, source.replacen(original, replacement, 1))
+        text_edit::replace_once(&self.0.join(file), original, replacement)
     }
 }
 

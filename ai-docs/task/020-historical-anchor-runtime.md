@@ -29,6 +29,7 @@
 | `cargo quality` | 全仓格式、lint、剧本校验、默认与全部桌面 feature 测试 | 通过 |
 | `cargo test --locked -p historia-luau --test anchor_windows` | 用虚构渡口独立复验宽窄窗口、两种失效策略、事务回滚、后续选择和存档恢复 | 通过 |
 | `cargo test --locked -p historia-luau --test toulon_slice` | 史实走向、主动偏离、缺席与组合分歧的最终状态及章末对照，另验固定种子重放和土伦窗口内读档 | 通过 |
+| CRLF 检出复验 | 将渡口与土伦的 13 份 TOML 转为 CRLF，实跑上述两个集成测试目标 | 20 项通过 |
 | `cargo test --locked -p historia-workshop --lib` | 手写包的编辑、试玩与发布保留锚点原始字节，自动回收区分受管和未标记目录 | 通过 |
 | `cargo scenario check scenarios/toulon-1793` | 使用正常包加载入口校验土伦包 | 通过 |
 | `cargo luau-coverage` | 土伦首片 Luau 行覆盖率 | 56/56 |

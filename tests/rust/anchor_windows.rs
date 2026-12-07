@@ -10,6 +10,9 @@ use historia_core::{
 };
 use historia_luau::{RunReport, RunStop, Script, ScriptPhase, load, run_scenario};
 
+#[path = "fixtures/text_edit.rs"]
+mod text_edit;
+
 const SEED: u64 = 0;
 
 fn fixture() -> &'static Path {
@@ -675,14 +678,7 @@ impl ScratchPackage {
     }
 
     fn replace(&self, file: &str, original: &str, replacement: &str) -> io::Result<()> {
-        let path = self.0.join(file);
-        let source = fs::read_to_string(&path)?;
-        assert_eq!(
-            source.matches(original).count(),
-            1,
-            "{file} 中应恰好有一处 {original:?}"
-        );
-        fs::write(path, source.replacen(original, replacement, 1))
+        text_edit::replace_once(&self.0.join(file), original, replacement)
     }
 }
 
