@@ -218,15 +218,10 @@ pub(super) fn verify_changed(project: &Project, arguments: &[&str]) -> Result {
 }
 
 fn lint_clippy_workspace(project: &Project) -> Result {
-    run(project.cargo().args([
-        "clippy",
-        "--locked",
-        "--workspace",
-        "--all-targets",
-        "--",
-        "-D",
-        "warnings",
-    ]))
+    let mut command = project.cargo();
+    command.args(["clippy", "--locked", "--workspace", "--all-targets"]);
+    run(command.args(["--", "-D", "warnings"]))?;
+    lint_clippy_workshop(project)
 }
 
 fn lint_clippy_packages(project: &Project, packages: &BTreeSet<String>) -> Result {
@@ -239,8 +234,26 @@ fn lint_clippy_packages(project: &Project, packages: &BTreeSet<String>) -> Resul
     for package in packages {
         command.args(["--package", package]);
     }
-    command.args(["--", "-D", "warnings"]);
-    run(&mut command)
+    run(command.args(["--", "-D", "warnings"]))?;
+    if packages.contains("historia-bevy") {
+        lint_clippy_workshop(project)?;
+    }
+    Ok(())
+}
+
+fn lint_clippy_workshop(project: &Project) -> Result {
+    run(project.cargo().args([
+        "clippy",
+        "--locked",
+        "--package",
+        "historia-bevy",
+        "--features",
+        "workshop",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings",
+    ]))
 }
 
 fn lint_luau_all(project: &Project) -> Result {
@@ -263,7 +276,7 @@ fn run_luau_analyze(project: &Project, files: &[PathBuf]) -> Result {
 }
 
 pub(super) fn test(project: &Project) -> Result {
-    run(project.cargo().args(["test", "--locked", "--workspace"]))?;
+    test_workspace(project)?;
     check_negative_luau_fixtures(project)
 }
 
@@ -291,7 +304,7 @@ fn run_workspace_rust_tests(project: &Project) -> Result {
     run(project
         .cargo()
         .args(["check", "--locked", "--workspace", "--benches"]))?;
-    run(project.cargo().args(["test", "--locked", "--workspace"]))
+    test_workspace(project)
 }
 
 fn run_rust_packages_set(project: &Project, packages: &BTreeSet<String>) -> Result {
@@ -308,7 +321,27 @@ fn run_rust_packages_set(project: &Project, packages: &BTreeSet<String>) -> Resu
         test.args(["-p", package]);
     }
     run(&mut check)?;
-    run(&mut test)
+    run(&mut test)?;
+    if packages.contains("historia-bevy") {
+        test_desktop_workshop(project)?;
+    }
+    Ok(())
+}
+
+fn test_workspace(project: &Project) -> Result {
+    run(project.cargo().args(["test", "--locked", "--workspace"]))?;
+    test_desktop_workshop(project)
+}
+
+fn test_desktop_workshop(project: &Project) -> Result {
+    run(project.cargo().args([
+        "test",
+        "--locked",
+        "--package",
+        "historia-bevy",
+        "--features",
+        "workshop",
+    ]))
 }
 
 pub(super) fn scenario(path: &Path) -> Result {

@@ -8,10 +8,10 @@ use std::thread;
 use bevy::prelude::*;
 use bevy::text::EditableText;
 use bevy::ui_widgets::{Activate, Button, observe};
-use historia_luau::Scenario;
-use historia_luau::workshop::{Draft, Placement, Prefab, Scene};
+use historia_luau::{Placement, Prefab, Scenario, Scene};
+use historia_workshop::{Draft, ferry_scene, village_scene};
 
-use crate::handoff::{PreviewStatus, WorkshopCommand, WorkshopFeedback};
+use crate::handoff::{PreviewStatus, WorkshopCommand, WorkshopFeedback, WorkshopOpen};
 use crate::navigation::{Page, WorkshopOpenRequest};
 
 mod console;
@@ -175,7 +175,7 @@ pub(super) struct WorkshopPlugin;
 
 impl Plugin for WorkshopPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<WorkshopOpenRequest>()
+        app.init_resource::<WorkshopOpen>()
             .init_resource::<WorkshopCommand>()
             .init_resource::<PreviewStatus>()
             .init_resource::<WorkshopFeedback>()
@@ -207,7 +207,7 @@ fn watch_in_preview(page: Res<State<Page>>, preview: Res<PreviewStatus>) -> bool
 fn enter(
     mut commands: Commands,
     mut existing: Option<ResMut<Editor>>,
-    mut open_request: ResMut<WorkshopOpenRequest>,
+    mut open_request: ResMut<WorkshopOpen>,
     mut command: ResMut<WorkshopCommand>,
     mut preview: ResMut<PreviewStatus>,
     mut feedback: ResMut<WorkshopFeedback>,
@@ -299,7 +299,7 @@ fn sync_editor_fields(
 fn apply_action(
     mut input: ResMut<EditorInput>,
     mut editor: Option<ResMut<Editor>>,
-    open_request: Res<WorkshopOpenRequest>,
+    open_request: Res<WorkshopOpen>,
     mut command: ResMut<WorkshopCommand>,
     mut feedback: ResMut<WorkshopFeedback>,
     mut next: ResMut<NextState<Page>>,
@@ -333,8 +333,8 @@ fn apply_action(
         }
         Action::SelectLayout(layout) => {
             let scene = match layout {
-                Layout::Ferry => Scene::ferry(),
-                Layout::Village => Scene::village(),
+                Layout::Ferry => ferry_scene(),
+                Layout::Village => village_scene(),
             };
             apply_layout(editor, scene);
         }
@@ -368,7 +368,7 @@ fn apply_action(
 
 fn poll_source(
     mut editor: Option<ResMut<Editor>>,
-    open_request: Res<WorkshopOpenRequest>,
+    open_request: Res<WorkshopOpen>,
     mut feedback: ResMut<WorkshopFeedback>,
 ) {
     let Some(editor) = editor.as_deref_mut() else {

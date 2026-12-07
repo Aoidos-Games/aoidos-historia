@@ -19,6 +19,7 @@ pub(super) struct SceneGridStyle {
 }
 
 impl SceneGridStyle {
+    #[cfg(feature = "workshop")]
     pub(super) const EDITOR: Self = Self {
         column_gap: 3.0,
         tile_width: 48.0,
@@ -101,6 +102,7 @@ fn spawn_scene_tile<B: Bundle>(
         });
 }
 
+#[cfg(feature = "workshop")]
 pub(super) fn prefab_name(prefab: Prefab) -> &'static str {
     match prefab {
         Prefab::Building => "房屋 / House",

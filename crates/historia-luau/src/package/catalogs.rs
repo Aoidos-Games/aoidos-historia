@@ -8,10 +8,9 @@ use serde::Deserialize;
 use crate::locale::normalize_locale;
 
 use super::{
-    PackageError, PackageFiles, choice_key, contained_path, invalid, io_error, option_key,
+    LOCALE_DIR, PackageError, PackageFiles, choice_key, contained_path, invalid, io_error,
+    option_key,
 };
-
-const LOCALES: &str = "locales";
 
 type Catalog = BTreeMap<String, String>;
 
@@ -38,13 +37,13 @@ pub(super) struct LoadedCatalogs {
 }
 
 pub(super) fn locale_files(root: &Path) -> Result<LocaleFiles, PackageError> {
-    let directory = root.join(LOCALES);
+    let directory = root.join(LOCALE_DIR);
     let target = contained_path(root, &directory)?;
     let entries = fs::read_dir(target).map_err(|source| io_error(&directory, source))?;
     let mut paths = entries
         .map(|entry| {
             entry
-                .map(|entry| Path::new(LOCALES).join(entry.file_name()))
+                .map(|entry| Path::new(LOCALE_DIR).join(entry.file_name()))
                 .map_err(|source| io_error(&directory, source))
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -199,7 +198,7 @@ fn catalog_path(root: &Path, paths: &BTreeMap<String, PathBuf>, language: &str) 
     paths
         .get(language)
         .map(|relative| root.join(relative))
-        .unwrap_or_else(|| root.join(LOCALES).join(format!("{language}.toml")))
+        .unwrap_or_else(|| root.join(LOCALE_DIR).join(format!("{language}.toml")))
 }
 
 fn message_parameters<'a>(

@@ -3,7 +3,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::{Draft, Scenario, WorkshopError, package, validate_entry_and_session};
+use historia_luau::{PackageSources, Scenario, load_with_sources, source_digest};
+
+use super::{Draft, WorkshopError, validate_entry_and_session};
 
 /// 当前来源文件的内容摘要或阻止读取的诊断。
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -11,7 +13,7 @@ pub struct SourceFingerprint(Result<String, String>);
 
 /// 读取包加载所用文件的摘要。保存、替换和删除均可改变摘要。
 pub fn source_fingerprint(path: &Path) -> SourceFingerprint {
-    SourceFingerprint(package::source_digest(path).map_err(|error| error.to_string()))
+    SourceFingerprint(source_digest(path).map_err(|error| error.to_string()))
 }
 
 /// 一次外部来源检查的结果。
@@ -31,9 +33,9 @@ pub fn check_source(path: &Path, previous: Option<&SourceFingerprint>, force: bo
     if !force && previous == Some(&before) {
         return SourceCheck::Unchanged;
     }
-    let loaded = package::load(path);
+    let loaded = load_with_sources(path);
     let result = match loaded.as_ref() {
-        Ok(scenario) => {
+        Ok((scenario, _)) => {
             validate_entry_and_session(scenario, path).map_err(|error| error.to_string())
         }
         Err(error) => Err(error.to_string()),
@@ -42,7 +44,7 @@ pub fn check_source(path: &Path, previous: Option<&SourceFingerprint>, force: bo
     if before != after
         || loaded
             .as_ref()
-            .is_ok_and(|scenario| after.0.as_deref().ok() != Some(scenario.content_digest()))
+            .is_ok_and(|(scenario, _)| after.0.as_deref().ok() != Some(scenario.content_digest()))
     {
         return SourceCheck::ChangedDuringCheck;
     }
@@ -50,7 +52,7 @@ pub fn check_source(path: &Path, previous: Option<&SourceFingerprint>, force: bo
         fingerprint: after,
         result: result
             .and_then(|()| loaded.map_err(|error| error.to_string()))
-            .map(|scenario| Arc::new(VerifiedSource::new(scenario))),
+            .map(|(scenario, sources)| Arc::new(VerifiedSource::new(scenario, sources))),
     }
 }
 
@@ -61,9 +63,9 @@ pub struct VerifiedSource {
 }
 
 impl VerifiedSource {
-    fn new(scenario: Scenario) -> Self {
+    fn new(scenario: Scenario, sources: PackageSources) -> Self {
         let scenario = Arc::new(scenario);
-        let draft = Draft::from_scenario(Arc::clone(&scenario));
+        let draft = Draft::from_scenario(Arc::clone(&scenario), sources);
         Self { scenario, draft }
     }
 

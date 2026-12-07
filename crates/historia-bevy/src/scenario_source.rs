@@ -70,6 +70,7 @@ impl LocalScenarios {
         self.primary.join(SMOKE_PACKAGE)
     }
 
+    #[cfg(feature = "workshop")]
     pub fn workshop_catalog(&self) -> Option<PathBuf> {
         if self.explicit {
             Some(self.primary.clone())

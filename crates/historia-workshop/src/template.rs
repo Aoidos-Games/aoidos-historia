@@ -1,8 +1,7 @@
 //! 工作坊内置双选项故事模板定义与兼容性校验。
 
 use historia_core::{Id, Minute};
-
-use crate::package::Scenario;
+use historia_luau::Scenario;
 
 use super::{EDITOR_SCHEMA, WorkshopError};
 
@@ -75,17 +74,19 @@ impl TemplateSpec {
 }
 
 /// 校验剧本是否完全符合内置工作坊双选项模板。
-pub(super) fn ensure_template(scenario: &Scenario) -> Result<(), WorkshopError> {
-    check_manifest(scenario)?;
+pub(super) fn ensure_template(
+    scenario: &Scenario,
+    editor_schema: Option<u32>,
+) -> Result<(), WorkshopError> {
+    check_manifest(scenario, editor_schema)?;
     check_script(scenario)?;
     check_world(scenario)?;
     check_messages(scenario)?;
     Ok(())
 }
 
-fn check_manifest(scenario: &Scenario) -> Result<(), WorkshopError> {
-    if scenario.editor_schema != Some(EDITOR_SCHEMA) || scenario.api_version != TEMPLATE.api_version
-    {
+fn check_manifest(scenario: &Scenario, editor_schema: Option<u32>) -> Result<(), WorkshopError> {
+    if editor_schema != Some(EDITOR_SCHEMA) || scenario.api_version != TEMPLATE.api_version {
         return Err(template_error(
             scenario,
             "剧本未声明兼容的 editor_schema = 1",
@@ -162,10 +163,10 @@ fn template_error(scenario: &Scenario, detail: &str) -> WorkshopError {
 
 /// 判断源码是否匹配当前模板或已发布的兼容历史模板。
 pub(super) fn known_template_script(source: &str) -> bool {
-    source == generated_script() || source == include_str!("template-legacy-schema-1.luau")
+    source == generated_script() || source == include_str!("workshop/template-legacy-schema-1.luau")
 }
 
 /// 返回当前内置工作坊生成的 Luau 模板脚本源码。
 pub(super) fn generated_script() -> &'static str {
-    include_str!("template.luau")
+    include_str!("workshop/template.luau")
 }

@@ -43,7 +43,7 @@ fn speed_up_source_watch(app: &mut App) {
 
 fn working_editor(open_request: WorkshopOpenRequest) -> App {
     let mut app = App::new();
-    app.insert_resource(open_request)
+    app.insert_resource(WorkshopOpen(open_request))
         .init_resource::<WorkshopCommand>()
         .init_resource::<PreviewStatus>()
         .init_resource::<WorkshopFeedback>()
@@ -52,11 +52,9 @@ fn working_editor(open_request: WorkshopOpenRequest) -> App {
         .add_systems(
             Update,
             (
-                enter.run_if(
-                    |request: Res<WorkshopOpenRequest>, editor: Option<Res<Editor>>| {
-                        request.fresh || editor.is_none()
-                    },
-                ),
+                enter.run_if(|request: Res<WorkshopOpen>, editor: Option<Res<Editor>>| {
+                    request.fresh || editor.is_none()
+                }),
                 apply_action,
                 poll_source,
                 poll_job,
@@ -114,7 +112,7 @@ fn preview_resume_keeps_draft_and_trace_but_fresh_menu_entry_reloads_package()
     );
     assert!(app.world().resource::<WorkshopFeedback>().console_open());
 
-    app.world_mut().resource_mut::<WorkshopOpenRequest>().fresh = true;
+    app.world_mut().resource_mut::<WorkshopOpen>().fresh = true;
     open_editor(&mut app)?;
     assert_eq!(app.world().resource::<Editor>().draft.title, "渡口茶棚");
     assert!(
@@ -125,7 +123,7 @@ fn preview_resume_keeps_draft_and_trace_but_fresh_menu_entry_reloads_package()
     );
     assert!(!app.world().resource::<WorkshopFeedback>().console_open());
 
-    let mut request = app.world_mut().resource_mut::<WorkshopOpenRequest>();
+    let mut request = app.world_mut().resource_mut::<WorkshopOpen>();
     request.open = Some(source);
     request.copy = true;
     request.fresh = true;
@@ -144,16 +142,16 @@ fn layout_change_invalidates_published_revision_and_undo_restores_layout() {
         ..default()
     };
 
-    apply_layout(&mut editor, Scene::village());
+    apply_layout(&mut editor, village_scene());
 
-    assert_eq!(editor.draft.scene, Scene::village());
+    assert_eq!(editor.draft.scene, village_scene());
     assert_eq!(editor.draft_revision, 1);
     assert_eq!(editor.published_revision, None);
     assert_eq!(editor.published_path, None);
 
     undo_scene(&mut editor);
 
-    assert_eq!(editor.draft.scene, Scene::ferry());
+    assert_eq!(editor.draft.scene, ferry_scene());
     assert_eq!(editor.draft_revision, 2);
 }
 
@@ -324,7 +322,7 @@ fn save_uses_latest_source_and_refuses_to_publish_invalid_source() -> Result<(),
         editor.draft.title = "工坊里修改的标题".to_owned();
         editor.draft.version = "0.2.0".to_owned();
         touch_draft(&mut editor);
-        apply_layout(&mut editor, Scene::village());
+        apply_layout(&mut editor, village_scene());
     }
     app.world_mut().resource_mut::<EditorInput>().0 = Some(Action::Save);
     update_until(&mut app, |world| world.resource::<WorkshopCommand>().rescan)?;
@@ -335,7 +333,7 @@ fn save_uses_latest_source_and_refuses_to_publish_invalid_source() -> Result<(),
         scenario.text("zh-Hans", "scene.title"),
         Some("工坊里修改的标题")
     );
-    assert_eq!(scenario.scene, Scene::village());
+    assert_eq!(scenario.scene, village_scene());
     assert_eq!(
         fs::read_to_string(published.join("world.toml"))?,
         edited_world
@@ -435,7 +433,7 @@ fn watched_source_changes_only_future_previews_and_preserves_draft_edits()
         let mut editor = app.world_mut().resource_mut::<Editor>();
         editor.draft.title = "工坊里的标题".to_owned();
         touch_draft(&mut editor);
-        apply_layout(&mut editor, Scene::village());
+        apply_layout(&mut editor, village_scene());
     }
     let preview_after_changes = request_preview(&mut app)?;
     assert_eq!(preview_before_changes.source, first);
@@ -444,7 +442,7 @@ fn watched_source_changes_only_future_previews_and_preserves_draft_edits()
         preview_after_changes.text("zh-Hans", "scene.title"),
         Some("工坊里的标题")
     );
-    assert_eq!(preview_after_changes.scene, Scene::village());
+    assert_eq!(preview_after_changes.scene, village_scene());
 
     fs::remove_file(&entry)?;
     update_until(&mut app, |world| {
@@ -493,7 +491,7 @@ fn switching_packages_replaces_an_in_progress_source_check() -> Result<(), Box<d
     });
     app.update();
     {
-        let mut request = app.world_mut().resource_mut::<WorkshopOpenRequest>();
+        let mut request = app.world_mut().resource_mut::<WorkshopOpen>();
         request.open = Some(incoming.clone());
         request.fresh = true;
     }
@@ -556,7 +554,7 @@ fn manual_validation_keeps_the_title_input_and_draft_changes() -> Result<(), Box
     app.add_plugins(bevy::state::app::StatesPlugin)
         .insert_state(Page::Workshop)
         .add_plugins(WorkshopPlugin);
-    *app.world_mut().resource_mut::<WorkshopOpenRequest>() = WorkshopOpenRequest {
+    app.world_mut().resource_mut::<WorkshopOpen>().0 = WorkshopOpenRequest {
         open: Some(source),
         fresh: true,
         ..default()

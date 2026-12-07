@@ -11,7 +11,7 @@ use super::{Action, Active, HISTORY_PAGE_SIZE, Host, UiLocale, View};
 
 impl Host {
     pub fn view(&self, page: Page) -> View {
-        let ui_locale = UiLocale::for_language(&self.language);
+        let ui_locale = self.ui_locale();
         let mut view = View {
             title: ui_locale.label("往事录", "往事錄", "Aoidos Historia"),
             lines: Vec::new(),
@@ -26,6 +26,7 @@ impl Host {
             Page::Menu => self.populate_menu(&mut view, ui_locale),
             Page::Loading => populate_loading(&mut view, ui_locale),
             Page::InSession => self.populate_in_session(&mut view, ui_locale),
+            #[cfg(feature = "workshop")]
             Page::Workshop => {}
         }
         view
@@ -38,6 +39,7 @@ impl Host {
             "Choose an official scenario or a mod.",
         ));
         view.lines.extend(self.catalog.diagnostics.iter().cloned());
+        #[cfg(feature = "workshop")]
         view.actions.push((
             ui_locale.label("模组工坊", "模組工坊", "Mod workshop"),
             Action::Edit(None, false),
@@ -59,19 +61,22 @@ impl Host {
                 format!("{title} · {} · {source}", entry.summary.version),
                 Action::Open(entry.summary.root.clone()),
             ));
-            let label = if official {
-                ui_locale.label(
-                    "从剧本创建模组",
-                    "從劇本建立模組",
-                    "Create a mod from scenario",
-                )
-            } else {
-                ui_locale.label("编辑模组", "編輯模組", "Edit mod")
-            };
-            view.actions.push((
-                format!("{label} · {title} · {}", entry.summary.version),
-                Action::Edit(Some(entry.summary.root.clone()), official),
-            ));
+            #[cfg(feature = "workshop")]
+            {
+                let label = if official {
+                    ui_locale.label(
+                        "从剧本创建模组",
+                        "從劇本建立模組",
+                        "Create a mod from scenario",
+                    )
+                } else {
+                    ui_locale.label("编辑模组", "編輯模組", "Edit mod")
+                };
+                view.actions.push((
+                    format!("{label} · {title} · {}", entry.summary.version),
+                    Action::Edit(Some(entry.summary.root.clone()), official),
+                ));
+            }
         }
         view.actions.push((
             ui_locale.label("重新扫描", "重新掃描", "Rescan"),
@@ -109,12 +114,15 @@ impl Host {
             }
             self.append_runtime_controls(view, session, ui_locale);
         }
-        let label = if self.preview.active {
-            ui_locale.label("回到工坊", "返回工坊", "Back to workshop")
+        let label = ("返回内容列表", "返回內容列表", "Back to content list");
+        #[cfg(feature = "workshop")]
+        let label = if self.is_preview() {
+            ("回到工坊", "返回工坊", "Back to workshop")
         } else {
-            ui_locale.label("返回内容列表", "返回內容列表", "Back to content list")
+            label
         };
-        view.actions.push((label, Action::Exit));
+        view.actions
+            .push((ui_locale.label(label.0, label.1, label.2), Action::Exit));
     }
 
     fn resolve_message(&self, active: &Active, key: &str) -> String {
@@ -285,7 +293,7 @@ impl Host {
             ]
             .map(|(label, language)| (label.to_owned(), Action::Language(language))),
         );
-        if !self.preview.active && self.save.storage.is_some() {
+        if !self.is_preview() && self.save.storage.is_some() {
             view.controls.extend(Slot::ALL.map(|slot| {
                 (
                     format!(
@@ -297,15 +305,8 @@ impl Host {
                 )
             }));
         }
-        if self.preview.active {
-            view.controls.push((
-                ui_locale.label("调试控制台", "除錯主控台", "Debug console"),
-                Action::ToggleConsole,
-            ));
-            if self.preview.console_open {
-                view.lines.extend(self.preview.trace.iter().cloned());
-            }
-        }
+        #[cfg(feature = "workshop")]
+        self.preview.append_controls(view, ui_locale);
     }
 }
 

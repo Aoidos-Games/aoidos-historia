@@ -6,9 +6,7 @@ use historia_core::{
 };
 use serde::Deserialize;
 
-use super::{PackageError, PackageFiles, invalid, parse_id};
-
-const WORLD: &str = "world.toml";
+use super::{PackageError, PackageFiles, WORLD_FILE, invalid, parse_id};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -109,8 +107,8 @@ pub(super) fn load(
     files: &mut PackageFiles<'_>,
     messages: impl Iterator<Item = String>,
 ) -> Result<(World, TriggerRules), PackageError> {
-    let path = files.root.join(WORLD);
-    let data: WorldData = files.toml(Path::new(WORLD))?;
+    let path = files.root.join(WORLD_FILE);
+    let data: WorldData = files.toml(Path::new(WORLD_FILE))?;
     let world = World {
         protagonist: parse_id(&path, "protagonist", data.protagonist)?,
         people: unique_ids(&path, "people", data.people)?,

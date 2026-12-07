@@ -1,0 +1,17 @@
+[package]
+name = "historia-workshop"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Scenario authoring and publishing tools for Aoidos Historia"
+publish = false
+
+[lib]
+path = "src/workshop.rs"
+
+[dependencies]
+historia-core = { path = "../historia-core" }
+historia-luau = { path = "../historia-luau" }
+
+[lints]
+workspace = true

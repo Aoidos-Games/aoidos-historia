@@ -16,11 +16,13 @@ fn cancellation_keeps_the_worker_slot_and_discards_its_result() -> Result<(), Bo
         receiver,
         canceled: false,
     });
-    let mut next = NextState::default();
-    host.handle(&Action::Cancel, Page::Loading, &mut next);
+    assert_eq!(
+        host.handle(&Action::Cancel, Page::Loading),
+        Some(Page::Menu)
+    );
 
-    let retry = host.start(&mut next, || Err("不应并行执行".to_owned()));
-    assert!(retry.is_err());
+    let retry = host.start(|| Err("不应并行执行".to_owned()));
+    assert_eq!(retry, Err(host.ui_locale().busy_loading_error()));
     assert!(host.finish_pending().is_none());
     sender.send(Err("已取消读取的诊断".to_owned()))?;
     assert!(host.finish_pending().is_none());
@@ -29,6 +31,7 @@ fn cancellation_keeps_the_worker_slot_and_discards_its_result() -> Result<(), Bo
     Ok(())
 }
 
+#[cfg(feature = "workshop")]
 #[test]
 fn workshop_preview_uses_the_runtime_and_returns_to_the_draft() -> Result<(), Box<dyn Error>> {
     let root = PathBuf::from(concat!(
@@ -36,10 +39,11 @@ fn workshop_preview_uses_the_runtime_and_returns_to_the_draft() -> Result<(), Bo
         "/../../scenarios/tea-at-the-ferry"
     ));
     let mut host = Host::new(LocalScenarios::new(None), "zh-Hans".to_owned(), false);
-    let mut state = NextState::default();
-    host.preview_prepared(Arc::new(load(&root)?), &mut state)?;
-    assert!(matches!(state, NextState::Pending(Page::InSession)));
-    host.handle(&Action::Advance(Minute(5)), Page::InSession, &mut state);
+    assert_eq!(
+        host.preview_prepared(Arc::new(load(&root)?), false)?,
+        Page::InSession
+    );
+    host.handle(&Action::Advance(Minute(5)), Page::InSession);
     assert!(
         host.preview
             .trace
@@ -49,8 +53,10 @@ fn workshop_preview_uses_the_runtime_and_returns_to_the_draft() -> Result<(), Bo
     let view = host.view(Page::InSession);
     assert_eq!(view.title, "渡口茶棚");
     assert!(view.actions.iter().any(|(label, _)| label == "回到工坊"));
-    host.handle(&Action::Exit, Page::InSession, &mut state);
-    assert!(matches!(state, NextState::Pending(Page::Workshop)));
+    assert_eq!(
+        host.handle(&Action::Exit, Page::InSession),
+        Some(Page::Workshop)
+    );
     assert!(host.active.is_none());
     assert!(!host.preview.active);
     Ok(())
@@ -73,10 +79,8 @@ fn startup_scan_shows_bundled_titles_without_loading_lua() -> Result<(), Box<dyn
     ] {
         let source = LocalScenarios::new(Some(catalog.clone()));
         let mut host = Host::new(source.clone(), language.to_owned(), false);
-        assert_eq!(
-            host.publish(scan_catalog(&source, false, &[], host.ui_locale()))?,
-            Page::Menu
-        );
+        assert_eq!(host.begin(None), Some(Page::Loading));
+        wait_for_host(&mut host, Page::Menu)?;
         for required_id in [
             "tea-at-the-ferry",
             "market-at-dawn",
@@ -101,9 +105,11 @@ fn startup_scan_shows_bundled_titles_without_loading_lua() -> Result<(), Box<dyn
         for title in titles {
             assert!(view.actions.iter().any(|(label, _)| label.contains(title)));
         }
-        let mut next = NextState::default();
-        open_and_wait(&mut host, &mut next, &catalog.join("tea-at-the-ferry"))?;
-        host.handle(&Action::Exit, Page::InSession, &mut next);
+        open_and_wait(&mut host, &catalog.join("tea-at-the-ferry"))?;
+        assert_eq!(
+            host.handle(&Action::Exit, Page::InSession),
+            Some(Page::Menu)
+        );
         let returned = host.view(Page::Menu);
         for title in titles {
             assert!(
@@ -130,7 +136,10 @@ fn hong_kong_chinese_uses_traditional_ui_and_scenario_text() -> Result<(), Box<d
     let menu = host.view(Page::Menu);
     assert_eq!(menu.title, "往事錄");
     assert!(menu.lines.iter().any(|line| line == "選擇官方劇本或模組。"));
-    assert!(menu.actions.iter().any(|(label, _)| label == "模組工坊"));
+    assert_eq!(
+        menu.actions.iter().any(|(label, _)| label == "模組工坊"),
+        cfg!(feature = "workshop")
+    );
     assert!(
         menu.actions
             .iter()
@@ -145,8 +154,7 @@ fn hong_kong_chinese_uses_traditional_ui_and_scenario_text() -> Result<(), Box<d
     let loading = host.view(Page::Loading);
     assert_eq!(loading.lines, ["正在載入內容…"]);
 
-    let mut next = NextState::default();
-    open_and_wait(&mut host, &mut next, &catalog.join("tea-at-the-ferry"))?;
+    open_and_wait(&mut host, &catalog.join("tea-at-the-ferry"))?;
     let session = host.view(Page::InSession);
     assert_eq!(session.title, "渡口茶棚");
     assert!(
@@ -174,10 +182,17 @@ fn regional_english_preferences_share_the_english_ui() -> Result<(), Box<dyn Err
                 .iter()
                 .any(|line| line == "Choose an official scenario or a mod.")
         );
-        assert!(
+        assert_eq!(
             menu.actions
                 .iter()
-                .any(|(label, _)| label == "Mod workshop")
+                .any(|(label, _)| label == "Mod workshop"),
+            cfg!(feature = "workshop")
+        );
+        assert_eq!(
+            menu.actions
+                .iter()
+                .any(|(label, _)| label.starts_with("Edit mod")),
+            cfg!(feature = "workshop")
         );
         assert!(
             menu.actions
@@ -185,22 +200,6 @@ fn regional_english_preferences_share_the_english_ui() -> Result<(), Box<dyn Err
                 .any(|(label, _)| label.contains("Tea at the Ferry"))
         );
     }
-    Ok(())
-}
-
-#[test]
-fn failed_workshop_preview_returns_to_the_editor_with_diagnostic() -> Result<(), Box<dyn Error>> {
-    let (sender, receiver) = mpsc::sync_channel(1);
-    let mut host = Host::new(LocalScenarios::new(None), "zh-Hans".to_owned(), false);
-    host.pending = Some(Pending {
-        receiver,
-        canceled: false,
-    });
-    host.preview.active = true;
-    sender.send(Err("预览剧本读取失败".to_owned()))?;
-    assert_eq!(host.finish_pending(), Some(Page::Workshop));
-    assert_eq!(host.error.as_deref(), Some("预览剧本读取失败"));
-    assert!(!host.preview.active);
     Ok(())
 }
 
@@ -233,20 +232,19 @@ fn reopening_reads_updates_and_retains_last_usable_scenario_on_error() -> Result
         host.publish(scan_catalog(&host.source, false, &[], host.ui_locale()))?,
         Page::Menu
     );
-    let mut next = NextState::default();
-    open_and_wait(&mut host, &mut next, &root)?;
+    open_and_wait(&mut host, &root)?;
     assert_eq!(host.view(Page::InSession).title, "渡口茶棚");
-    host.handle(&Action::Exit, Page::InSession, &mut next);
+    host.handle(&Action::Exit, Page::InSession);
 
     let locale = root.join("locales/zh-Hans.toml");
     let updated = fs::read_to_string(&locale)?.replace("渡口茶棚", "河边茶棚");
     fs::write(locale, updated)?;
-    open_and_wait(&mut host, &mut next, &root)?;
+    open_and_wait(&mut host, &root)?;
     assert_eq!(host.view(Page::InSession).title, "河边茶棚");
-    host.handle(&Action::Exit, Page::InSession, &mut next);
+    host.handle(&Action::Exit, Page::InSession);
 
     fs::write(root.join("main.luau"), "local =")?;
-    open_and_wait(&mut host, &mut next, &root)?;
+    open_and_wait(&mut host, &root)?;
     assert_eq!(host.view(Page::InSession).title, "河边茶棚");
     assert!(
         host.error
@@ -311,17 +309,10 @@ fn refresh_retains_only_previous_packages_still_available_without_a_conflict()
     Ok(())
 }
 
-fn open_and_wait(
-    host: &mut Host,
-    next: &mut NextState<Page>,
-    root: &Path,
-) -> Result<(), Box<dyn Error>> {
-    let root = root.canonicalize()?;
-    host.open(root, next)?;
-    let pending = host.pending.take().ok_or("未启动加载")?;
-    let result = pending.receiver.recv_timeout(Duration::from_secs(10))??;
-    assert_eq!(host.publish(result)?, Page::InSession);
-    Ok(())
+fn open_and_wait(host: &mut Host, root: &Path) -> Result<(), Box<dyn Error>> {
+    let action = Action::Open(root.canonicalize()?);
+    assert_eq!(host.handle(&action, Page::Menu), Some(Page::Loading));
+    wait_for_host(host, Page::InSession)
 }
 
 #[test]
@@ -332,8 +323,7 @@ fn clock_stops_on_choice_and_language_reprojects_the_same_snapshot() -> Result<(
         "zh-Hans".to_owned(),
         false,
     );
-    let mut next = NextState::default();
-    open_and_wait(&mut host, &mut next, &catalog.join("tea-at-the-ferry"))?;
+    open_and_wait(&mut host, &catalog.join("tea-at-the-ferry"))?;
     let revision = host.revision();
     host.advance_clock(Duration::from_secs(6));
     assert_eq!(host.revision(), revision);
@@ -346,7 +336,7 @@ fn clock_stops_on_choice_and_language_reprojects_the_same_snapshot() -> Result<(
             .minute,
         Minute(1)
     );
-    host.handle(&Action::TogglePause, Page::InSession, &mut next);
+    host.handle(&Action::TogglePause, Page::InSession);
     host.advance_clock(Duration::from_secs(60));
     assert_eq!(
         host.active
@@ -357,8 +347,8 @@ fn clock_stops_on_choice_and_language_reprojects_the_same_snapshot() -> Result<(
             .minute,
         Minute(1)
     );
-    host.handle(&Action::Rate(120), Page::InSession, &mut next);
-    host.handle(&Action::TogglePause, Page::InSession, &mut next);
+    host.handle(&Action::Rate(120), Page::InSession);
+    host.handle(&Action::TogglePause, Page::InSession);
     host.advance_clock(Duration::from_secs(6));
     let before = host
         .active
@@ -369,9 +359,9 @@ fn clock_stops_on_choice_and_language_reprojects_the_same_snapshot() -> Result<(
         .clone();
     assert_eq!(before.minute, Minute(5));
     assert!(matches!(before.phase, Phase::AwaitingChoice { .. }));
-    host.handle(&Action::Advance(Minute(5)), Page::InSession, &mut next);
+    host.handle(&Action::Advance(Minute(5)), Page::InSession);
     assert!(host.error.is_none());
-    host.handle(&Action::Language("en"), Page::InSession, &mut next);
+    host.handle(&Action::Language("en"), Page::InSession);
     let view = host.view(Page::InSession);
     assert_eq!(view.title, "Tea at the Ferry");
     assert!(
@@ -391,6 +381,7 @@ fn clock_stops_on_choice_and_language_reprojects_the_same_snapshot() -> Result<(
     Ok(())
 }
 
+#[cfg(feature = "workshop")]
 #[test]
 fn workshop_trace_reports_a_rolled_back_intent() -> Result<(), Box<dyn Error>> {
     let path = PathBuf::from(concat!(
@@ -398,13 +389,8 @@ fn workshop_trace_reports_a_rolled_back_intent() -> Result<(), Box<dyn Error>> {
         "/../../tests/luau/fixtures/positive/packages/rollback"
     ));
     let mut host = Host::new(LocalScenarios::new(None), "en".to_owned(), false);
-    let mut next = NextState::default();
-    host.preview_prepared(Arc::new(load(&path)?), &mut next)?;
-    host.handle(
-        &Action::AdvanceTo("4".to_owned()),
-        Page::InSession,
-        &mut next,
-    );
+    host.preview_prepared(Arc::new(load(&path)?), false)?;
+    host.handle(&Action::AdvanceTo("4".to_owned()), Page::InSession);
     assert!(
         host.preview
             .trace
@@ -433,19 +419,21 @@ fn host_saves_and_restores_a_pending_choice_from_a_slot() -> Result<(), Box<dyn 
     let source = LocalScenarios::new(Some(empty));
     let mut host = Host::new(source.clone(), "en".to_owned(), false);
     host.save.storage = Some(storage.clone());
-    let mut next = NextState::default();
-    open_and_wait(&mut host, &mut next, &catalog.join("town-letter"))?;
-    host.handle(&Action::Advance(Minute(480)), Page::InSession, &mut next);
+    open_and_wait(&mut host, &catalog.join("town-letter"))?;
+    host.handle(&Action::Advance(Minute(480)), Page::InSession);
     let before = host.active.as_ref().ok_or("没有会话")?.session.checkpoint();
-    host.handle(&Action::InspectSave(Slot::Two), Page::InSession, &mut next);
+    host.handle(&Action::InspectSave(Slot::Two), Page::InSession);
     wait_for_host(&mut host, Page::InSession)?;
     assert!(host.save.confirmation.is_some());
-    host.handle(&Action::ConfirmSave, Page::InSession, &mut next);
+    host.handle(&Action::ConfirmSave, Page::InSession);
     wait_for_host(&mut host, Page::InSession)?;
     assert!(host.save.notice.is_some());
     let mut reopened = Host::new(source, "zh-Hant".to_owned(), false);
     reopened.save.storage = Some(storage);
-    reopened.handle(&Action::LoadSlot(Slot::Two), Page::Menu, &mut next);
+    assert_eq!(
+        reopened.handle(&Action::LoadSlot(Slot::Two), Page::Menu),
+        Some(Page::Loading)
+    );
     wait_for_host(&mut reopened, Page::InSession)?;
     let session = &reopened.active.as_ref().ok_or("没有恢复的会话")?.session;
     assert_eq!(session.checkpoint(), before);
@@ -496,8 +484,7 @@ fn restore_slot_reports_localized_error_for_empty_slot() -> Result<(), Box<dyn E
     ] {
         let mut host = Host::new(source.clone(), language.to_owned(), false);
         host.save.storage = Some(storage.clone());
-        let mut next = NextState::default();
-        host.handle(&Action::LoadSlot(Slot::One), Page::Menu, &mut next);
+        host.handle(&Action::LoadSlot(Slot::One), Page::Menu);
         let pending = host.pending.take().ok_or("未启动读档任务")?;
         let error = pending
             .receiver
@@ -512,6 +499,7 @@ fn restore_slot_reports_localized_error_for_empty_slot() -> Result<(), Box<dyn E
     Ok(())
 }
 
+#[cfg(feature = "workshop")]
 #[test]
 fn workshop_preview_rejects_saving_to_slot() -> Result<(), Box<dyn Error>> {
     let root = PathBuf::from(concat!(
@@ -521,10 +509,9 @@ fn workshop_preview_rejects_saving_to_slot() -> Result<(), Box<dyn Error>> {
     let sandbox = Scratch::new("historia-preview-no-save")?;
     let mut host = Host::new(LocalScenarios::new(None), "zh-Hans".to_owned(), false);
     host.save.storage = Some(Storage::new(sandbox.0.clone()));
-    let mut next = NextState::default();
-    host.preview_prepared(Arc::new(load(&root)?), &mut next)?;
+    host.preview_prepared(Arc::new(load(&root)?), false)?;
 
-    host.handle(&Action::InspectSave(Slot::One), Page::InSession, &mut next);
+    host.handle(&Action::InspectSave(Slot::One), Page::InSession);
     assert!(host.pending.is_none());
     assert_eq!(host.error.as_deref(), Some("当前无法保存会话"));
     Ok(())
@@ -563,8 +550,7 @@ fn restore_slot_rejects_missing_scenario_and_filters_relative_source_hint()
 
     let mut host = Host::new(source, "zh-Hans".to_owned(), false);
     host.save.storage = Some(storage);
-    let mut next = NextState::default();
-    host.handle(&Action::LoadSlot(Slot::One), Page::Menu, &mut next);
+    host.handle(&Action::LoadSlot(Slot::One), Page::Menu);
     let pending = host.pending.take().ok_or("未启动读档任务")?;
     let error = pending
         .receiver
@@ -589,11 +575,10 @@ fn restore_slot_rejects_scenario_when_content_digest_differs() -> Result<(), Box
 
     let mut host = Host::new(source.clone(), "zh-Hans".to_owned(), false);
     host.save.storage = Some(storage.clone());
-    let mut next = NextState::default();
-    open_and_wait(&mut host, &mut next, &copied)?;
-    host.handle(&Action::InspectSave(Slot::One), Page::InSession, &mut next);
+    open_and_wait(&mut host, &copied)?;
+    host.handle(&Action::InspectSave(Slot::One), Page::InSession);
     wait_for_host(&mut host, Page::InSession)?;
-    host.handle(&Action::ConfirmSave, Page::InSession, &mut next);
+    host.handle(&Action::ConfirmSave, Page::InSession);
     wait_for_host(&mut host, Page::InSession)?;
 
     // 修改剧本正文使内容摘要发生变化。
@@ -603,7 +588,7 @@ fn restore_slot_rejects_scenario_when_content_digest_differs() -> Result<(), Box
 
     let mut reopened = Host::new(source, "zh-Hans".to_owned(), false);
     reopened.save.storage = Some(storage);
-    reopened.handle(&Action::LoadSlot(Slot::One), Page::Menu, &mut next);
+    reopened.handle(&Action::LoadSlot(Slot::One), Page::Menu);
     let pending = reopened.pending.take().ok_or("未启动读档任务")?;
     let error = pending
         .receiver
@@ -614,85 +599,5 @@ fn restore_slot_rejects_scenario_when_content_digest_differs() -> Result<(), Box
         error.contains("内容不匹配"),
         "预期返回摘要不匹配错误，实际为 {error:?}"
     );
-    Ok(())
-}
-
-#[test]
-fn editor_updates_hands_off_preview_console_and_rescan_across_pages() -> Result<(), Box<dyn Error>>
-{
-    let root = PathBuf::from(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../scenarios/tea-at-the-ferry"
-    ));
-    let scenario = Arc::new(load(&root)?);
-
-    let mut app = App::new();
-    let mut feedback = WorkshopFeedback::default();
-    feedback.set_console_open(true);
-    app.init_resource::<WorkshopOpenRequest>()
-        .insert_resource(WorkshopCommand {
-            prepared_preview: Some(scenario),
-            rescan: false,
-        })
-        .init_resource::<PreviewStatus>()
-        .insert_resource(feedback)
-        .insert_resource(State::new(Page::Workshop))
-        .insert_resource(NextState::<Page>::Unchanged)
-        .insert_non_send(Host::new(
-            LocalScenarios::new(None),
-            "zh-Hans".to_owned(),
-            false,
-        ))
-        .add_systems(Update, editor_updates);
-
-    // 1. 工坊页提交已准备试玩，宿主切入会话并同步控制台状态与试玩轨迹。
-    app.update();
-    assert!(
-        app.world()
-            .resource::<WorkshopCommand>()
-            .prepared_preview
-            .is_none()
-    );
-    assert!(matches!(
-        *app.world().resource::<NextState<Page>>(),
-        NextState::Pending(Page::InSession)
-    ));
-    let status = app.world().resource::<PreviewStatus>();
-    assert!(status.active);
-    assert!(
-        status
-            .trace_lines
-            .first()
-            .is_some_and(|line| line.starts_with("#1 · seed ")),
-        "试玩启动后应同步初始轨迹行，实际为 {:?}",
-        status.trace_lines
-    );
-    assert!(app.world().non_send::<Host>().preview.console_open);
-
-    // 2. 试玩态在会话中关闭控制台，editor_updates 将状态回写到 WorkshopFeedback。
-    app.insert_resource(State::new(Page::InSession));
-    app.insert_resource(NextState::<Page>::Unchanged);
-    {
-        let mut next = NextState::default();
-        app.world_mut().non_send_mut::<Host>().handle(
-            &Action::ToggleConsole,
-            Page::InSession,
-            &mut next,
-        );
-    }
-    app.update();
-    assert!(!app.world().resource::<WorkshopFeedback>().console_open());
-
-    // 3. 回到菜单页并收到 rescan 命令时，触发后台目录重扫并切入加载页。
-    app.insert_resource(State::new(Page::Menu));
-    app.insert_resource(NextState::<Page>::Unchanged);
-    app.world_mut().resource_mut::<WorkshopCommand>().rescan = true;
-    app.update();
-    assert!(!app.world().resource::<WorkshopCommand>().rescan);
-    assert!(matches!(
-        *app.world().resource::<NextState<Page>>(),
-        NextState::Pending(Page::Loading)
-    ));
-    assert!(app.world().non_send::<Host>().pending.is_some());
     Ok(())
 }

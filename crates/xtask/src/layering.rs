@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 
+use crate::command;
 use crate::metadata::{
     self, DeclaredDependency, WorkspaceMetadata, required_array, required_string,
 };
@@ -19,6 +20,8 @@ struct Layer {
     allowed: &'static [&'static str],
 }
 
+const BEVY_ADAPTERS: &[&str] = &["historia-bevy"];
+
 // 与 ai-docs/standards/layering.md 的允许边一同维护。
 const LAYERS: &[Layer] = &[
     Layer {
@@ -32,13 +35,18 @@ const LAYERS: &[Layer] = &[
         allowed: &["historia-core"],
     },
     Layer {
-        package: "historia-bevy",
+        package: "historia-workshop",
         rank: 3,
         allowed: &["historia-core", "historia-luau"],
     },
     Layer {
-        package: "xtask",
+        package: "historia-bevy",
         rank: 4,
+        allowed: &["historia-core", "historia-luau", "historia-workshop"],
+    },
+    Layer {
+        package: "xtask",
+        rank: 5,
         allowed: &["historia-luau"],
     },
 ];
@@ -56,6 +64,38 @@ pub(crate) fn check(project: &Project) -> crate::Result {
     if validate_declared_edges(&members).map_err(validate)? {
         let resolved = metadata::load_raw(project, "--all-features")?;
         validate_resolved_edges(&members, &resolved).map_err(validate)?;
+    }
+    if members
+        .values()
+        .any(|member| member.layer.package == "historia-bevy")
+    {
+        validate_default_desktop(project)?;
+    }
+    Ok(())
+}
+
+fn validate_default_desktop(project: &Project) -> crate::Result {
+    let output = command::output(project.cargo().args([
+        "tree",
+        "--locked",
+        "--color",
+        "never",
+        "--package",
+        "historia-bevy",
+        "--edges",
+        "normal,build",
+        "--prefix",
+        "none",
+        "--format",
+        "{p}",
+        "--target",
+        "all",
+    ]))?;
+    if String::from_utf8(output.stdout)?
+        .lines()
+        .any(|line| line.split_whitespace().next() == Some("historia-workshop"))
+    {
+        return Err("Cargo 分层检查失败：默认桌面依赖图包含 historia-workshop".into());
     }
     Ok(())
 }
@@ -103,6 +143,10 @@ fn validate_declared_edges(members: &BTreeMap<String, Member<'_>>) -> Result<boo
     for source in members.values() {
         for dependency in &source.dependencies {
             // Cargo 的 name 是实际包名，重命名只记录在 rename 字段。
+            if let Some(violation) = direct_dependency_violation(source.layer, dependency) {
+                violations.push(violation);
+                continue;
+            }
             let Some(destination) = members
                 .values()
                 .find(|member| member.layer.package == dependency.name)
@@ -181,6 +225,33 @@ fn validate_resolved_edges(
     }
 }
 
+fn direct_dependency_violation(source: &Layer, dependency: &DeclaredDependency) -> Option<String> {
+    let destination = dependency.name.as_str();
+    let reason = if (destination == "bevy" || destination.starts_with("bevy_"))
+        && !BEVY_ADAPTERS.contains(&source.package)
+    {
+        "只有登记的 Bevy 适配器可直接依赖 Bevy"
+    } else if source.package.starts_with("aoidos-") && destination.starts_with("historia-") {
+        "aoidos-* crate 不得依赖 historia-* crate"
+    } else if source.package == "historia-bevy"
+        && destination == "historia-workshop"
+        && (!dependency.optional || dependency.kind.is_some())
+    {
+        "桌面的工坊依赖必须是可选普通依赖"
+    } else {
+        return None;
+    };
+    let description = dependency_description(
+        dependency.kind.as_deref(),
+        dependency.target.as_deref(),
+        Some(dependency),
+    );
+    Some(format!(
+        "禁止的直接依赖：{} (L{}) -> {destination}（{description}）：{reason}",
+        source.package, source.rank,
+    ))
+}
+
 fn edge_violation(
     source: &Layer,
     destination: &Layer,
@@ -195,6 +266,18 @@ fn edge_violation(
     } else {
         return None;
     };
+    let description = dependency_description(kind, target, declaration);
+    Some(format!(
+        "禁止的 workspace 依赖边：{} (L{}) -> {} (L{})（{description}）：{reason}",
+        source.package, source.rank, destination.package, destination.rank,
+    ))
+}
+
+fn dependency_description(
+    kind: Option<&str>,
+    target: Option<&str>,
+    declaration: Option<&DeclaredDependency>,
+) -> String {
     let mut description = kind.unwrap_or("normal").to_owned();
     if declaration.is_some_and(|value| value.optional) {
         description.push_str(", optional");
@@ -207,8 +290,5 @@ fn edge_violation(
         description.push_str(", rename = ");
         description.push_str(alias);
     }
-    Some(format!(
-        "禁止的 workspace 依赖边：{} (L{}) -> {} (L{})（{description}）：{reason}",
-        source.package, source.rank, destination.package, destination.rank,
-    ))
+    description
 }

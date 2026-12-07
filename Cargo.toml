@@ -1,5 +1,11 @@
 [workspace]
-members = ["crates/historia-core", "crates/historia-luau", "crates/historia-bevy", "crates/xtask"]
+members = [
+    "crates/historia-core",
+    "crates/historia-luau",
+    "crates/historia-workshop",
+    "crates/historia-bevy",
+    "crates/xtask",
+]
 default-members = ["crates/historia-bevy"]
 resolver = "3"
 

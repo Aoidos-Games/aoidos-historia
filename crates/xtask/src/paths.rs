@@ -10,12 +10,14 @@ use std::process::Command;
 use crate::{Result, command};
 
 pub(crate) const MIRI_PACKAGES: [&str; 2] = ["historia-core", "xtask"];
-pub(crate) const ASAN_PACKAGES: [&str; 3] = ["historia-core", "historia-luau", "xtask"];
-pub(crate) const LUAU_SOURCE_ROOTS: [&str; 3] = [
-    "scenarios",
-    "tests/luau/fixtures",
-    "crates/historia-luau/src/workshop",
+pub(crate) const ASAN_PACKAGES: [&str; 4] = [
+    "historia-core",
+    "historia-luau",
+    "historia-workshop",
+    "xtask",
 ];
+pub(crate) const LUAU_SOURCE_ROOTS: [&str; 3] =
+    ["scenarios", "tests/luau/fixtures", WORKSHOP_LUAU_DIR];
 pub(crate) const LUAU_DEFINITIONS: &str = "crates/historia-luau/types/historia.d.luau";
 pub(crate) const NEGATIVE_FIXTURES: &str = "tests/luau/fixtures/negative";
 pub(crate) const NEGATIVE_PACKAGES_DIR: &str = "tests/luau/fixtures/negative/packages/";
@@ -24,8 +26,8 @@ pub(crate) const POSITIVE_PACKAGE_ROOTS: [&str; 2] =
 pub(crate) const SCRIPT_API_FIXTURE: &str = "tests/luau/fixtures/positive/script-api.luau";
 pub(crate) const TOOLCHAIN_DEFINITIONS_DIR: &str = "tests/luau/definitions/";
 pub(crate) const TOOLCHAIN_POSITIVE_DIR: &str = "tests/luau/fixtures/positive/toolchain/";
-pub(crate) const WORKSHOP_LUAU_DIR: &str = "crates/historia-luau/src/workshop/";
-pub(crate) const WORKSHOP_TEMPLATE: &str = "crates/historia-luau/src/workshop/template.luau";
+pub(crate) const WORKSHOP_LUAU_DIR: &str = "crates/historia-workshop/src/workshop";
+pub(crate) const WORKSHOP_TEMPLATE: &str = "crates/historia-workshop/src/workshop/template.luau";
 
 /// 判断相对路径是否属于受检的正向 `.luau` 源码（排除负向夹具和 `.d.luau` 声明）。
 pub(crate) fn is_luau_source_relative(relative: &Path) -> bool {
@@ -162,7 +164,9 @@ mod tests {
             "scenarios/tea-at-the-ferry/main.luau",
             "tests/luau/fixtures/positive/script-api.luau",
             "tests/luau/fixtures/positive/packages/rollback/main.luau",
-            "crates/historia-luau/src/workshop/template.luau",
+            "crates/historia-workshop/src/workshop/template.luau",
+            "crates/historia-workshop/src/workshop/template-legacy-schema-1.luau",
+            "crates/historia-workshop/src/workshop/fixtures/schema-1-package/main.luau",
         ] {
             assert!(
                 is_luau_source_relative(Path::new(accepted)),

@@ -50,17 +50,113 @@ fn resolved_edge(source: &Value, target: &Value, name: &str, declaration: &Value
 fn accepts_each_registered_downward_edge() {
     let mut alias = dependency("historia-luau");
     alias["rename"] = json!("script_host");
+    let mut workshop = dependency("historia-workshop");
+    workshop["optional"] = json!(true);
     let graph = metadata(&[
         member("historia-core", &[]),
         member("historia-luau", &[dependency("historia-core")]),
         member(
-            "historia-bevy",
+            "historia-workshop",
             &[dependency("historia-core"), dependency("historia-luau")],
+        ),
+        member(
+            "historia-bevy",
+            &[
+                dependency("historia-core"),
+                dependency("historia-luau"),
+                workshop,
+            ],
         ),
         member("xtask", &[alias]),
     ]);
 
     assert_eq!(validate_cargo_metadata(&graph, LAYERS), Ok(false));
+}
+
+#[test]
+fn allows_bevy_only_in_registered_adapters_and_matches_real_package_names() {
+    let registry_bevy = json!({ "name": "bevy", "rename": "display" });
+    let bevy_ui = dependency("bevy_ui");
+    let named_bevy = json!({ "name": "serde", "rename": "bevy" });
+    let graph = metadata(&[
+        member("historia-core", &[named_bevy]),
+        member("historia-bevy", &[registry_bevy.clone(), bevy_ui.clone()]),
+    ]);
+    assert_eq!(validate_cargo_metadata(&graph, LAYERS), Ok(false));
+
+    let mut windows_build = bevy_ui.clone();
+    windows_build["kind"] = json!("build");
+    windows_build["optional"] = json!(true);
+    windows_build["target"] = json!("cfg(windows)");
+    windows_build["rename"] = json!("display-ui");
+    let mut dev = bevy_ui;
+    dev["kind"] = json!("dev");
+    let graph = metadata(&[
+        member("historia-core", &[registry_bevy]),
+        member("historia-workshop", &[windows_build]),
+        member("xtask", &[dev]),
+    ]);
+
+    let error = validate_cargo_metadata(&graph, LAYERS).expect_err("应拒绝适配器之外的 Bevy 依赖");
+    for diagnostic in [
+        "historia-core (L1) -> bevy（normal, rename = display）",
+        "historia-workshop (L3) -> bevy_ui（build, optional, target = cfg(windows), rename = display-ui）",
+        "xtask (L5) -> bevy_ui（dev）",
+    ] {
+        assert!(
+            error.contains(diagnostic),
+            "缺少 {diagnostic}，实际：{error}"
+        );
+    }
+}
+
+#[test]
+fn rejects_aoidos_to_historia_even_if_registered_or_external() {
+    let layers = &[
+        Layer {
+            package: "historia-core",
+            rank: 1,
+            allowed: &[],
+        },
+        Layer {
+            package: "aoidos-game",
+            rank: 2,
+            allowed: &["historia-core"],
+        },
+    ];
+    let local = dependency("historia-core");
+    let mut external = local.clone();
+    external["path"] = json!("/elsewhere/historia-core");
+    external["kind"] = json!("build");
+    external["optional"] = json!(true);
+    external["target"] = json!("cfg(unix)");
+    let registry = json!({"name": "historia-script", "kind": "dev", "rename": "script"});
+    let graph = metadata(&[
+        member("historia-core", &[]),
+        member("aoidos-game", &[local, external, registry]),
+    ]);
+
+    let error = validate_cargo_metadata(&graph, layers).expect_err("应拒绝旧命名空间对新包的依赖");
+    assert!(error.contains("aoidos-game (L2) -> historia-core（normal）"));
+    assert!(
+        error.contains("aoidos-game (L2) -> historia-core（build, optional, target = cfg(unix)）")
+    );
+    assert!(error.contains("aoidos-game (L2) -> historia-script（dev, rename = script）"));
+}
+
+#[test]
+fn requires_optional_desktop_workshop_dependency_and_rejects_other_consumers() {
+    let graph = metadata(&[
+        member("historia-workshop", &[]),
+        member("historia-bevy", &[dependency("historia-workshop")]),
+        member("xtask", &[dependency("historia-workshop")]),
+    ]);
+
+    let error = validate_cargo_metadata(&graph, LAYERS).expect_err("应拒绝未登记或必选的工坊依赖");
+    assert!(error.contains(
+        "historia-bevy (L4) -> historia-workshop（normal）：桌面的工坊依赖必须是可选普通依赖"
+    ));
+    assert!(error.contains("xtask (L5) -> historia-workshop (L3)（normal）：依赖边未登记"));
 }
 
 #[test]
@@ -104,7 +200,7 @@ fn rejects_a_registry_declaration_patched_to_a_workspace_member() {
     assert_eq!(validate_declared_edges(&members), Ok(true));
     let error =
         validate_resolved_edges(&members, &resolved).expect_err("应拒绝经补丁引入的反向依赖");
-    assert!(error.contains("historia-core (L1) -> historia-bevy (L3)"));
+    assert!(error.contains("historia-core (L1) -> historia-bevy (L4)"));
     assert!(error.contains("build, optional, target = cfg(windows), rename = display-engine"));
 }
 
@@ -134,7 +230,7 @@ fn rejects_optional_platform_dependency() {
     ]);
 
     let error = validate_cargo_metadata(&graph, LAYERS).expect_err("应拒绝可选平台依赖");
-    assert!(error.contains("historia-luau (L2) -> historia-bevy (L3)"));
+    assert!(error.contains("historia-luau (L2) -> historia-bevy (L4)"));
     assert!(error.contains("normal, optional, target = cfg(windows)"));
 }
 
@@ -145,7 +241,7 @@ fn rejects_unlisted_downward_build_dependency() {
     let graph = metadata(&[member("historia-core", &[]), member("xtask", &[build])]);
 
     let error = validate_cargo_metadata(&graph, LAYERS).expect_err("应拒绝未登记的下行边");
-    assert!(error.contains("xtask (L4) -> historia-core (L1)"));
+    assert!(error.contains("xtask (L5) -> historia-core (L1)"));
     assert!(error.contains("build"));
     assert!(error.contains("依赖边未登记"));
 }
@@ -191,7 +287,7 @@ fn rejects_multi_member_cycle() {
     ]);
 
     let error = validate_cargo_metadata(&graph, LAYERS).expect_err("应拒绝多节点环");
-    assert!(error.contains("historia-core (L1) -> xtask (L4)"));
+    assert!(error.contains("historia-core (L1) -> xtask (L5)"));
 }
 
 #[test]

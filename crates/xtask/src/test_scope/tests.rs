@@ -50,8 +50,20 @@ fn sample_packages(root: &Path) -> Packages {
             ),
         ),
         (
+            "historia-workshop".to_owned(),
+            package(
+                "historia-workshop",
+                &[],
+                &["historia-core", "historia-luau"],
+            ),
+        ),
+        (
             "historia-bevy".to_owned(),
-            package("historia-bevy", &[], &["historia-core", "historia-luau"]),
+            package(
+                "historia-bevy",
+                &[],
+                &["historia-core", "historia-luau", "historia-workshop"],
+            ),
         ),
         (
             "xtask".to_owned(),
@@ -196,6 +208,7 @@ fn core_crate_change_triggers_full_downstream_and_diagnostics() {
         BTreeSet::from([
             "historia-luau".to_owned(),
             "historia-bevy".to_owned(),
+            "historia-workshop".to_owned(),
             "xtask".to_owned()
         ])
     );
@@ -210,7 +223,7 @@ fn core_crate_change_triggers_full_downstream_and_diagnostics() {
 }
 
 #[test]
-fn luau_crate_change_propagates_to_bevy_and_xtask() {
+fn luau_crate_change_propagates_to_workshop_bevy_and_xtask() {
     let root = Path::new("/repo");
     let packages = sample_packages(root);
 
@@ -235,7 +248,11 @@ fn luau_crate_change_propagates_to_bevy_and_xtask() {
     );
     assert_eq!(
         luau.packages_l2,
-        BTreeSet::from(["historia-bevy".to_owned(), "xtask".to_owned()])
+        BTreeSet::from([
+            "historia-bevy".to_owned(),
+            "historia-workshop".to_owned(),
+            "xtask".to_owned(),
+        ])
     );
 }
 
@@ -480,7 +497,7 @@ fn scenario_luau_and_manifest_files_route_to_runtime_and_scenario_checks() {
     );
     assert_eq!(
         scenario_luau.packages_l2,
-        BTreeSet::from(["xtask".to_owned()])
+        BTreeSet::from(["historia-workshop".to_owned(), "xtask".to_owned()])
     );
     assert!(
         scenario_luau.rust_lint_packages.is_empty(),
@@ -507,7 +524,7 @@ fn scenario_luau_and_manifest_files_route_to_runtime_and_scenario_checks() {
 }
 
 #[test]
-fn luau_crate_type_definitions_and_templates_route_without_rust_lint() {
+fn luau_type_definitions_and_workshop_templates_route_without_rust_lint() {
     let root = Path::new("/repo");
     let packages = sample_packages(root);
 
@@ -538,11 +555,7 @@ fn luau_crate_type_definitions_and_templates_route_without_rust_lint() {
         decl.rust_lint_packages
     );
 
-    let template = make_plan_with_packages(
-        &["crates/historia-luau/src/workshop/template.luau".to_owned()],
-        root,
-        &packages,
-    );
+    let template = make_plan_with_packages(&[WORKSHOP_TEMPLATE.to_owned()], root, &packages);
     assert_flags(
         "workshop/template.luau 变更",
         &[
@@ -551,6 +564,13 @@ fn luau_crate_type_definitions_and_templates_route_without_rust_lint() {
             ("scenarios", template.scenarios, true),
             ("rust", template.rust, true),
             ("format", template.format, true),
+            (
+                "needs_desktop_prereqs",
+                template.needs_desktop_prereqs,
+                true,
+            ),
+            ("sanitize_asan", template.sanitize_asan, true),
+            ("full", template.full, false),
         ],
     );
     assert!(
@@ -560,7 +580,36 @@ fn luau_crate_type_definitions_and_templates_route_without_rust_lint() {
     );
     assert_eq!(
         template.packages_l1,
-        BTreeSet::from(["historia-luau".to_owned()])
+        BTreeSet::from(["historia-workshop".to_owned()])
+    );
+    assert_eq!(
+        template.packages_l2,
+        BTreeSet::from(["historia-bevy".to_owned()])
+    );
+}
+
+#[test]
+fn workshop_legacy_fixture_routes_to_workshop_tests_and_luau_lint() {
+    let root = Path::new("/repo");
+    let packages = sample_packages(root);
+    let fixture = format!("{WORKSHOP_LUAU_DIR}/fixtures/schema-1-package/main.luau");
+    let plan = make_plan_with_packages(&[fixture], root, &packages);
+    assert_flags(
+        "工坊旧版 Luau 夹具变更",
+        &[
+            ("luau_format", plan.luau_format, true),
+            ("luau_lint", plan.luau_lint, true),
+            ("rust", plan.rust, true),
+            ("full", plan.full, false),
+        ],
+    );
+    assert_eq!(
+        plan.packages_l1,
+        BTreeSet::from(["historia-workshop".to_owned()])
+    );
+    assert_eq!(
+        plan.packages_l2,
+        BTreeSet::from(["historia-bevy".to_owned()])
     );
 }
 
@@ -938,8 +987,8 @@ fn root_configs_and_unregistered_paths_fall_back_to_full_scope() {
                 ("needs_desktop_prereqs", plan.needs_desktop_prereqs, true),
             ],
         );
-        assert_eq!(plan.packages().len(), 4, "{fallback}");
-        assert_eq!(plan.rust_lint_packages.len(), 4, "{fallback}");
+        assert_eq!(plan.packages().len(), packages.len(), "{fallback}");
+        assert_eq!(plan.rust_lint_packages.len(), packages.len(), "{fallback}");
     }
 }
 
@@ -958,7 +1007,7 @@ fn empty_ci_output_sets_full_scope_and_all_fields() -> Result {
             ("code", empty_plan.code, true),
         ],
     );
-    assert_eq!(empty_plan.packages().len(), 4);
+    assert_eq!(empty_plan.packages().len(), packages.len());
 
     let mut ci_outputs = Vec::new();
     write_plan_output(&empty_plan, &[], true, &mut ci_outputs)?;
@@ -1308,6 +1357,7 @@ fn workspace_metadata_plan_matches_core_reverse_dependency_closure() -> Result {
             "historia-core".to_owned(),
             "historia-luau".to_owned(),
             "historia-bevy".to_owned(),
+            "historia-workshop".to_owned(),
             "xtask".to_owned(),
         ])
     );

@@ -150,6 +150,8 @@ fn run_llvm_cov(project: &Project, toolchain: &str, tool: &Path, report_path: &P
                 "llvm-cov",
                 "--locked",
                 "--workspace",
+                "--features",
+                "historia-bevy/workshop",
                 "--json",
                 "--summary-only",
             ])

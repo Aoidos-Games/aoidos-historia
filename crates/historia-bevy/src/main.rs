@@ -1,6 +1,8 @@
 //! 桌面启动入口与会话插件装配。
 
+mod desktop_host;
 mod desktop_smoke;
+#[cfg(feature = "workshop")]
 mod handoff;
 mod navigation;
 mod scenario_source;
@@ -12,6 +14,7 @@ mod storage;
 mod test_support;
 mod theme;
 mod ui;
+#[cfg(feature = "workshop")]
 mod workshop;
 
 use std::env;
@@ -121,24 +124,26 @@ fn run(launch: Launch) -> AppExit {
         .init_state::<Page>()
         .init_resource::<ui::Actions>()
         .insert_non_send(host)
-        .insert_resource(session_host::StartupScenario(scenario))
-        .add_plugins(workshop::WorkshopPlugin)
-        .add_systems(PreStartup, theme::load_font)
-        .add_systems(Startup, (ui::camera, session_host::begin))
+        .insert_resource(desktop_host::StartupScenario(scenario));
+    #[cfg(feature = "workshop")]
+    app.add_plugins(workshop::WorkshopPlugin);
+    app.add_systems(PreStartup, theme::load_font)
+        .add_systems(Startup, (ui::camera, desktop_host::begin))
         .add_systems(
             Update,
             (
                 ui::scroll,
-                session_host::tick,
+                desktop_host::tick,
                 ui::input,
-                // 紧随 ui::input 之后在同帧将 Host::pending_workshop_open 刷入 WorkshopOpenRequest，
+                // 紧随 ui::input 之后在同帧将宿主的打开请求写入 WorkshopOpen，
                 // 确保下一帧 OnEnter(Page::Workshop) 读取到最新的工坊打开参数与已清理的诊断。
-                session_host::editor_updates,
-                session_host::poll,
-                session_host::sync_window_title,
+                #[cfg(feature = "workshop")]
+                desktop_host::editor_updates,
+                desktop_host::poll,
+                desktop_host::sync_window_title,
                 ui::render,
                 ui::update_clock_label,
-                session_host::smoke,
+                desktop_host::smoke,
             )
                 .chain(),
         )

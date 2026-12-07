@@ -7,11 +7,12 @@ mod script;
 #[cfg(test)]
 mod test_support;
 mod verification;
-pub mod workshop;
 
 pub use locale::{locale_preferences, normalize_locale};
 pub use package::{
-    PackageError, Scenario, ScenarioSummary, TomlError, choice_key, discover, load, option_key,
+    LOCALE_DIR, MANIFEST_FILE, MAX_TEXT_BYTES, PackageError, PackageSources, SCENE_FILE,
+    SCHEMA_VERSION, STAGING_DIR, Scenario, ScenarioSummary, TomlError, WORLD_FILE, choice_key,
+    discover, load, load_with_sources, option_key, source_digest,
 };
 pub use scene::{Placement, Prefab, Scene};
 pub use script::{Script, ScriptError, ScriptPhase};

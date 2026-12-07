@@ -63,7 +63,7 @@ fn package(parent: &Path) -> PathBuf {
     fs::create_dir_all(root.join("locales")).expect("create locales");
     fs::create_dir_all(root.join("script files")).expect("create scripts");
     fs::write(
-        root.join(MANIFEST),
+        root.join(MANIFEST_FILE),
         manifest("1.0.0", "./script files/main.luau"),
     )
     .expect("write manifest");
@@ -107,12 +107,29 @@ fn loads_nested_entry_and_resolves_catalogs() {
 }
 
 #[test]
+fn all_package_readers_preserve_the_digest_used_by_existing_saves() {
+    let scratch = new_scratch();
+    let root = package(&scratch.0);
+    // 以工坊拆分前的夹具内容和摘要算法计算，验证已有存档中的内容摘要。
+    let expected = "7ec8ae63bee2b74285e878ccc4ec4241b34715a2d4fb643e52aa36506bcfc6ad";
+    let scenario = load(&root).expect("load runtime package");
+    let (authoring, _) = load_with_sources(&root).expect("load authoring sources");
+    assert_eq!(scenario.content_digest(), expected, "正常游戏加载摘要");
+    assert_eq!(authoring.content_digest(), expected, "工坊源文件加载摘要");
+    assert_eq!(
+        source_digest(&root).expect("hash source files"),
+        expected,
+        "来源摘要"
+    );
+}
+
+#[test]
 fn normalizes_locale_aliases_for_manifest_catalogs_and_lookup() {
     let scratch = new_scratch();
     let root = package(&scratch.0);
-    let manifest = fs::read_to_string(root.join(MANIFEST)).expect("read manifest");
+    let manifest = fs::read_to_string(root.join(MANIFEST_FILE)).expect("read manifest");
     fs::write(
-        root.join(MANIFEST),
+        root.join(MANIFEST_FILE),
         manifest.replace(
             "default_locale = \"zh-Hans\"",
             "default_locale = \"ZH_hans\"",
@@ -299,7 +316,7 @@ fn discovers_manifests_without_reading_package_content_and_isolates_errors() {
         } else {
             manifest
         };
-        fs::write(root.join(MANIFEST), manifest).expect("write manifest");
+        fs::write(root.join(MANIFEST_FILE), manifest).expect("write manifest");
     }
     fs::write(scratch.0.join("README.md"), "ignored").expect("write unrelated file");
 
@@ -331,7 +348,7 @@ fn discovers_manifests_without_reading_package_content_and_isolates_errors() {
 fn rejects_invalid_manifest_and_non_utf8_entry() {
     let scratch = new_scratch();
     let root = package(&scratch.0);
-    let manifest_path = root.join(MANIFEST);
+    let manifest_path = root.join(MANIFEST_FILE);
     for (manifest, detail) in [
         (manifest("1.0.0", "../escape.luau"), "relative .luau"),
         (manifest("1.0.0", "/absolute.luau"), "relative .luau"),
@@ -345,7 +362,7 @@ fn rejects_invalid_manifest_and_non_utf8_entry() {
         fs::write(&manifest_path, manifest).expect("write invalid manifest");
         assert!(
             matches!(load(&root), Err(PackageError::Invalid { path, detail: actual })
-            if path.ends_with(MANIFEST) && actual.contains(detail))
+            if path.ends_with(MANIFEST_FILE) && actual.contains(detail))
         );
     }
     fs::write(

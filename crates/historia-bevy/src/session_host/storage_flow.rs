@@ -6,7 +6,6 @@ use crate::scenario_source::LocalScenarios;
 use crate::storage::{
     LoadedSave, SaveIdentity, SaveRequest, SaveSummary, SessionId, Slot, Storage,
 };
-use bevy::prelude::NextState;
 use historia_core::Session;
 use historia_luau::{Scenario, Script, load};
 use std::path::{Path, PathBuf};
@@ -20,7 +19,7 @@ pub(super) struct SaveConfirmation {
 impl Host {
     pub(super) fn inspect_slot(&mut self, slot: Slot) -> Result<(), String> {
         let locale = self.ui_locale();
-        if self.preview.active || self.active.is_none() {
+        if self.is_preview() || self.active.is_none() {
             return Err(locale.cannot_save_session_error());
         }
         let storage = self.storage()?;
@@ -69,15 +68,11 @@ impl Host {
         })
     }
 
-    pub(super) fn restore_slot(
-        &mut self,
-        slot: Slot,
-        next: &mut NextState<Page>,
-    ) -> Result<(), String> {
+    pub(super) fn restore_slot(&mut self, slot: Slot) -> Result<Page, String> {
         let locale = self.ui_locale();
         let storage = self.storage()?;
         let source = self.source.clone();
-        self.start(next, move || {
+        self.start(move || {
             let saved = storage
                 .load(slot)
                 .map_err(|error| error.to_string())?
@@ -111,7 +106,7 @@ impl Host {
             session_id: Some(saved.summary.session_id),
             source_hint,
         });
-        self.started(0);
+        self.started();
         self.clock.stop_and_clear();
         Ok(Page::InSession)
     }
