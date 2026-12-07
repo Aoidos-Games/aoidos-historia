@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::package::{self, STAGING_DIR};
+use historia_luau::{STAGING_DIR, load_with_sources};
 
 use super::{WorkshopError, invalid, io_error};
 
@@ -135,11 +135,11 @@ fn is_abandoned_stage(path: &Path) -> Result<bool, WorkshopError> {
     {
         return Ok(true);
     }
-    let Ok(scenario) = package::load(path) else {
+    let Ok((_, sources)) = load_with_sources(path) else {
         return Ok(false);
     };
-    let expected = scenario
-        .loaded_paths()
+    let expected = sources
+        .paths()
         .iter()
         .map(|relative| path.join(relative))
         .collect::<BTreeSet<_>>();

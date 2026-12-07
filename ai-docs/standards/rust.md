@@ -4,7 +4,7 @@
 
 ## crate 与模块
 
-- 仓库使用 Rust 2024。`historia-core` 和 `historia-luau` 用具名入口 `src/core.rs`、`src/luau.rs`，在 `[lib] path` 显式指定。仅执行的 crate 使用 `src/main.rs`。`lib.rs` 保留给采用 Cargo 默认入口更清楚的情况。
+- 仓库使用 Rust 2024。现有库 crate 用具名入口 `src/core.rs`、`src/luau.rs`、`src/workshop.rs`，在 `[lib] path` 显式指定。仅执行的 crate 使用 `src/main.rs`。`lib.rs` 保留给采用 Cargo 默认入口更清楚的情况。
 - 模块使用 `module.rs` 声明和同级 `module/` 子目录。语义明确的模块可以独立拆分，优先保持私有可见性。共享函数因共同规则或职责复用，避免将无关功能集中到通用 `utils`。私有单测、根集成测试和夹具见[测试规范](testing.md)。[模块文件命名](https://doc.rust-lang.org/reference/items/modules.html#module-source-filenames)、[Cargo targets](https://doc.rust-lang.org/cargo/reference/cargo-targets.html)
 - 模块和函数用 `snake_case`，类型和 trait 用 `PascalCase`。公开类型服务实际跨 crate 消费者，按需收窄到 `pub(crate)` 或模块私有。跨层变化同步检查工具和测试依赖边。
 

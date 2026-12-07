@@ -7,7 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use historia_luau::Scenario;
-use historia_luau::workshop::{
+use historia_workshop::{
     Draft, SourceCheck, SourceFingerprint, VerifiedSource, WorkshopError, check_source,
     source_fingerprint,
 };

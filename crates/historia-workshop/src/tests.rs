@@ -1,14 +1,34 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use historia_core::{Intent, Phase, Session};
+use historia_luau::{Placement, Prefab, STAGING_DIR};
+
 use super::staging::STAGE_MARKER;
 use super::template::generated_script;
 use super::*;
-use crate::package::STAGING_DIR;
-use crate::test_support::Scratch;
-use historia_core::{Intent, Phase, Session};
+
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
 
 fn new_scratch() -> Scratch {
-    Scratch::new("historia-workshop").expect("create scratch")
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    loop {
+        let nonce = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path =
+            std::env::temp_dir().join(format!("historia-workshop-{}-{nonce}", std::process::id()));
+        match fs::create_dir(&path) {
+            Ok(()) => return Scratch(path),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => panic!("create scratch {}: {error}", path.display()),
+        }
+    }
 }
 
 #[test]
@@ -18,8 +38,8 @@ fn publish_reopen_and_keep_revisions() {
     let draft = Draft::default();
     let path = draft.publish(&catalog).expect("publish");
     assert_eq!(path.file_name().unwrap(), "my-story-0.1.0");
-    let loaded = package::load(&path).expect("load published package");
-    assert_eq!(loaded.editor_schema, Some(EDITOR_SCHEMA));
+    let (loaded, sources) = load_with_sources(&path).expect("load published package");
+    assert_eq!(sources.editor_schema(), Some(EDITOR_SCHEMA));
     assert_eq!(loaded.scene, draft.scene);
     let reopened = Draft::open(&path).expect("reopen template");
     assert_eq!(reopened.title, draft.title);
@@ -35,7 +55,7 @@ fn publish_reopen_and_keep_revisions() {
     assert!(catalog.join("my-story-0.1.0").exists());
     let abandoned = unique_stage(&catalog.join(STAGING_DIR)).expect("simulate abandoned stage");
     write_package(&draft, &abandoned.0.join("package")).expect("write unpublished duplicate");
-    let entries = package::discover(&catalog).expect("discover only published versions");
+    let entries = discover(&catalog).expect("discover only published versions");
     assert_eq!(entries.len(), 2);
     assert!(entries.iter().all(Result::is_ok));
 }
@@ -56,8 +76,8 @@ fn checked_in_schema_one_template_remains_editable_and_republishes_current_templ
     let next = reopened
         .publish(&scratch.0)
         .expect("publish migrated template");
-    let loaded = package::load(&next).expect("load migrated package");
-    assert_eq!(loaded.editor_schema, Some(EDITOR_SCHEMA));
+    let (loaded, sources) = load_with_sources(&next).expect("load migrated package");
+    assert_eq!(sources.editor_schema(), Some(EDITOR_SCHEMA));
     assert_eq!(loaded.text("zh-Hans", "scene.title"), Some("兼容旧模板"));
     assert_eq!(loaded.source, generated_script());
 }
@@ -127,14 +147,14 @@ fn updating_layout_preserves_a_multiline_handwritten_title() {
     let mut draft = Draft::open(&first).expect("open edited package");
     assert!(!draft.can_edit_story());
     draft.version = "0.2.0".to_owned();
-    draft.scene = Scene::village();
+    draft.scene = village_scene();
     let next = draft.publish(&catalog).expect("publish updated layout");
-    let scenario = package::load(&next).expect("load updated package");
+    let scenario = load(&next).expect("load updated package");
     assert_eq!(
         scenario.text("zh-Hans", "scene.title"),
         Some("第一章\n渡口")
     );
-    assert_eq!(scenario.scene, Scene::village());
+    assert_eq!(scenario.scene, village_scene());
 }
 
 #[test]
@@ -194,7 +214,7 @@ fn source_validation_tracks_nested_entries_and_layers_only_edited_fields() {
         panic!("fixed source should verify");
     };
     let mut draft = original.draft().clone();
-    draft.scene = Scene::village();
+    draft.scene = village_scene();
     draft.version = "0.2.0".to_owned();
     assert!(matches!(
         original.publish(original.draft(), &draft, &scratch.0, None, &path),
@@ -211,7 +231,7 @@ fn source_validation_tracks_nested_entries_and_layers_only_edited_fields() {
         preview.text("zh-Hans", "scene.title"),
         Some("外部编辑的标题")
     );
-    assert_eq!(preview.scene, Scene::village());
+    assert_eq!(preview.scene, village_scene());
 }
 
 #[test]
@@ -240,7 +260,7 @@ fn preserves_other_locales_and_existing_choice_prompt() {
     let second = reopened.publish(&catalog).expect("publish fork");
     assert!(second.join("locales/en_US.toml").is_file());
     assert!(!second.join("locales/en-US.toml").exists());
-    let loaded = package::load(&second).expect("load fork");
+    let loaded = load(&second).expect("load fork");
     assert_eq!(
         loaded.text("zh-Hans", "choice.reply"),
         Some("你愿意如何选择？")
@@ -252,7 +272,7 @@ fn preserves_other_locales_and_existing_choice_prompt() {
 fn generated_script_produces_both_endings() {
     let scratch = new_scratch();
     let scenario_path = Draft::default().publish(&scratch.0).expect("publish");
-    let scenario = package::load(&scenario_path).expect("load");
+    let scenario = load(&scenario_path).expect("load");
     for (choice, ending) in [("left", "ending.left"), ("right", "ending.right")] {
         let mut session = Session::new(scenario.world.clone()).expect("session");
         let mut script = Script::new(&scenario).expect("script");
@@ -371,12 +391,12 @@ fn package_mode_edits_title_and_scene_without_changing_lua_or_world() {
     let mut draft = Draft::open(&official).expect("open regular package");
     assert!(!draft.can_edit_story());
     draft.title = "修改后的标题".to_owned();
-    draft.scene = Scene::village();
+    draft.scene = village_scene();
     draft.version = "0.2.0".to_owned();
     let fork = draft
         .publish(&scratch.0.join("mods"))
         .expect("publish fork");
-    let loaded = package::load(&fork).expect("load fork");
+    let loaded = load(&fork).expect("load fork");
     assert_eq!(loaded.source, script);
     assert_eq!(loaded.entry_path, PathBuf::from("script files/main.luau"));
     assert!(fork.join("script files/main.luau").is_file());
@@ -385,7 +405,7 @@ fn package_mode_edits_title_and_scene_without_changing_lua_or_world() {
         original_world
     );
     assert_eq!(loaded.text("zh-Hans", "scene.title"), Some("修改后的标题"));
-    assert_eq!(loaded.scene, Scene::village());
+    assert_eq!(loaded.scene, village_scene());
     let mut same_version = Draft::open(&official).expect("reopen official package");
     same_version.version = "0.1.0".to_owned();
     assert!(matches!(
@@ -411,14 +431,15 @@ fn package_mode_preserves_locale_filename_aliases_when_republishing() {
     .expect("make package mode necessary");
     let default_catalog =
         fs::read_to_string(published.join("locales/zh-Hans.toml")).expect("read default catalog");
-    fs::write(published.join("locales/en.toml"), default_catalog).expect("add English catalog");
+    let english = format!("# Handwritten translation notes\n{default_catalog}");
+    fs::write(published.join("locales/en.toml"), &english).expect("add English catalog");
     fs::rename(
         published.join("locales/en.toml"),
         published.join("locales/en_US.toml"),
     )
     .expect("rename English catalog");
 
-    let loaded = package::load(&published).expect("load aliased locale filename");
+    let loaded = load(&published).expect("load aliased locale filename");
     assert_eq!(loaded.text("en-US", "scene.title"), Some("一个新的故事"));
     let mut draft = Draft::open(&published).expect("open package mode");
     draft.version = "0.2.0".to_owned();
@@ -428,9 +449,11 @@ fn package_mode_preserves_locale_filename_aliases_when_republishing() {
     assert!(fork.join("locales/en_US.toml").is_file());
     assert!(!fork.join("locales/en-US.toml").exists());
     assert_eq!(
-        package::load(&fork)
-            .expect("load fork")
-            .text("en-US", "scene.title"),
+        fs::read_to_string(fork.join("locales/en_US.toml")).expect("read copied locale"),
+        english
+    );
+    assert_eq!(
+        load(&fork).expect("load fork").text("en-US", "scene.title"),
         Some("一个新的故事")
     );
 }
@@ -445,7 +468,7 @@ fn package_scene_rejects_paths_outside_package() {
     fs::write(&outside, "objects = []\n").expect("outside file");
     std::os::unix::fs::symlink(outside, published.join("scene.toml")).expect("scene symlink");
     assert!(matches!(
-        package::load(&published),
+        load(&published),
         Err(PackageError::Invalid { path, detail })
         if path.ends_with("scene.toml") && detail.contains("outside")
     ));

@@ -2524,6 +2524,7 @@ dependencies = [
  "bevy",
  "historia-core",
  "historia-luau",
+ "historia-workshop",
  "rusqlite",
  "serde_json",
 ]
@@ -2544,6 +2545,14 @@ dependencies = [
  "serde",
  "sha2",
  "toml",
+]
+
+[[package]]
+name = "historia-workshop"
+version = "0.1.0"
+dependencies = [
+ "historia-core",
+ "historia-luau",
 ]
 
 [[package]]

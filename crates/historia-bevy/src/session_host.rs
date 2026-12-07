@@ -1,26 +1,29 @@
 //! 在主线程装配会话，在后台读取剧本目录，只发布当前请求的结果。
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use bevy::prelude::*;
-use bevy::window::{AppLifecycle, PrimaryWindow, WindowFocused};
-use historia_core::{ChoiceInstance, Event, Id, Intent, Minute, Phase, Session, TraceStep};
+use historia_core::{ChoiceInstance, Id, Intent, Minute, Phase, Session};
 use historia_luau::{Scenario, ScenarioSummary, Scene, Script, load, locale_preferences};
 
-use crate::handoff::{PreviewStatus, WorkshopCommand, WorkshopFeedback};
-use crate::navigation::{Page, WorkshopOpenRequest};
+use crate::navigation::Page;
+#[cfg(feature = "workshop")]
+use crate::navigation::WorkshopOpenRequest;
 use crate::scenario_source::LocalScenarios;
-use crate::session_clock::{ForegroundClock, SessionClock};
+use crate::session_clock::SessionClock;
 use crate::storage::{LoadedSave, SaveSummary, SessionId, Slot, Storage};
 
+#[cfg(feature = "workshop")]
+mod preview;
 mod storage_flow;
 mod view;
+#[cfg(feature = "workshop")]
+use preview::PreviewConsole;
 use storage_flow::SaveConfirmation;
 use view::format_minute;
 
@@ -40,6 +43,7 @@ pub(super) enum Action {
     TogglePause,
     Rate(u16),
     Language(&'static str),
+    #[cfg(feature = "workshop")]
     ToggleConsole,
     OlderHistory,
     NewerHistory,
@@ -48,6 +52,7 @@ pub(super) enum Action {
     CancelSave,
     LoadSlot(Slot),
     Choose(ChoiceInstance, Id),
+    #[cfg(feature = "workshop")]
     Edit(Option<PathBuf>, bool),
 }
 
@@ -194,8 +199,11 @@ impl UiLocale {
     }
 }
 
-#[derive(Resource)]
-pub(super) struct StartupScenario(pub Option<PathBuf>);
+pub(super) struct SmokeSession<'a> {
+    pub scenario: &'a Id,
+    pub minute: Minute,
+    pub moments: usize,
+}
 
 struct Entry {
     summary: ScenarioSummary,
@@ -224,7 +232,6 @@ enum Loaded {
         candidate: Result<Arc<Scenario>, String>,
         previous: Option<Arc<Scenario>>,
     },
-    Preview(Arc<Scenario>),
     Restored {
         scenario: Arc<Scenario>,
         saved: Box<LoadedSave>,
@@ -297,98 +304,12 @@ impl SaveState {
     }
 }
 
-#[derive(Default)]
-struct PreviewConsole {
-    active: bool,
-    console_open: bool,
-    trace: VecDeque<String>,
-    trace_changed: bool,
-    serial: u64,
-}
-
-impl PreviewConsole {
-    fn leave(&mut self) -> Page {
-        if std::mem::take(&mut self.active) {
-            self.trace_changed = true;
-            Page::Workshop
-        } else {
-            Page::Menu
-        }
-    }
-
-    fn start_run(&mut self, seed: u64) {
-        if self.active {
-            self.serial = self.serial.wrapping_add(1);
-            self.trace.clear();
-            self.push_trace(format!("#{} · seed {seed}", self.serial));
-        }
-    }
-
-    fn push_trace(&mut self, mut line: String) {
-        const MAX_LINES: usize = 96;
-        const MAX_CHARACTERS: usize = 1_024;
-        if self.trace.len() == MAX_LINES {
-            // 第一行保存试玩序号和种子，回看时始终可用。
-            let _ = self.trace.remove(1);
-        }
-        if let Some((end, _)) = line.char_indices().nth(MAX_CHARACTERS) {
-            line.truncate(end);
-            line.push('…');
-        }
-        self.trace.push_back(line);
-        self.trace_changed = true;
-    }
-
-    fn take_trace_update(&mut self) -> Option<Vec<String>> {
-        std::mem::take(&mut self.trace_changed).then(|| self.trace.iter().cloned().collect())
-    }
-
-    fn record_trace(&mut self, locale: UiLocale, trace: &[TraceStep], error: Option<&str>) {
-        if !self.active {
-            return;
-        }
-        let label = if error.is_none() {
-            locale.label("提交", "提交", "Committed")
-        } else {
-            locale.label("回滚", "復原", "Rolled back")
-        };
-        for step in trace {
-            let (event, minute, source, choice) = match &step.event {
-                Event::ScheduledEvent {
-                    event,
-                    minute,
-                    source,
-                } => (event, minute, source, None),
-                Event::ChoiceMade {
-                    event,
-                    minute,
-                    source,
-                    choice,
-                    option,
-                } => (event, minute, source, Some((choice, option))),
-            };
-            let source = source.as_ref().map_or("–", Id::as_str);
-            self.push_trace(format!("{} · {event} ← {source} · {label}", minute.0));
-            if let Some((choice, option)) = choice {
-                self.push_trace(format!("  {choice} → {option}"));
-            }
-            if let Some(commands) = &step.commands {
-                for (index, command) in commands.iter().enumerate() {
-                    self.push_trace(format!("  {} {command:?}", index + 1));
-                }
-            }
-        }
-        if let Some(error) = error {
-            self.push_trace(format!("{label} · {error}"));
-        }
-    }
-}
-
 pub(super) struct Host {
     source: LocalScenarios,
     language: String,
     catalog: CatalogState,
     pending: Option<Pending>,
+    #[cfg(feature = "workshop")]
     pending_workshop_open: Option<WorkshopOpenRequest>,
     active: Option<Active>,
     error: Option<String>,
@@ -396,6 +317,7 @@ pub(super) struct Host {
     smoke: bool,
     clock: SessionClock,
     save: SaveState,
+    #[cfg(feature = "workshop")]
     preview: PreviewConsole,
     seed: u64,
     history_page: usize,
@@ -409,6 +331,7 @@ impl Host {
             language,
             catalog: CatalogState::default(),
             pending: None,
+            #[cfg(feature = "workshop")]
             pending_workshop_open: None,
             active: None,
             error: None,
@@ -416,6 +339,7 @@ impl Host {
             smoke,
             clock: SessionClock::default(),
             save: SaveState::new(smoke),
+            #[cfg(feature = "workshop")]
             preview: PreviewConsole::default(),
             seed: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -448,23 +372,34 @@ impl Host {
         Some((minute, format_minute(self.ui_locale(), minute)))
     }
 
-    fn build_workshop_open_request(
-        &self,
-        path: Option<PathBuf>,
-        copy: bool,
-    ) -> WorkshopOpenRequest {
-        WorkshopOpenRequest {
-            catalog: self.source.workshop_catalog(),
-            official_catalog: self.source.official_catalog().map(Path::to_path_buf),
-            open: path,
-            copy,
-            fresh: true,
+    pub fn smoke_status(&self) -> Option<Result<SmokeSession<'_>, &str>> {
+        if !self.smoke {
+            return None;
         }
+        if let Some(error) = self.error.as_deref() {
+            return Some(Err(error));
+        }
+        let active = self.active.as_ref()?;
+        let session = active.session.snapshot();
+        Some(Ok(SmokeSession {
+            scenario: &active.scenario.id,
+            minute: session.minute,
+            moments: session.timeline.len(),
+        }))
     }
 
-    pub fn handle(&mut self, action: &Action, page: Page, next: &mut NextState<Page>) {
+    pub fn begin(&mut self, selection: Option<PathBuf>) -> Option<Page> {
+        let result = match selection {
+            Some(path) => self.open(path),
+            None => self.scan(false),
+        };
+        self.transition(result.map(Some))
+    }
+
+    /// 处理当前页面的动作，并返回调用方需要切换到的页面。
+    pub fn handle(&mut self, action: &Action, page: Page) -> Option<Page> {
         if page == Page::InSession && self.pending.is_some() {
-            return;
+            return None;
         }
         if let (Page::InSession, Action::Advance(minute)) = (page, action)
             && !self.active.as_ref().is_some_and(|active| {
@@ -472,56 +407,53 @@ impl Host {
                     && active.session.next_event_minute() == Some(*minute)
             })
         {
-            return;
+            return None;
         }
         let result = match (page, action) {
-            (Page::Menu, Action::Open(path)) => self.open(path.clone(), next),
-            (Page::Menu, Action::Rescan) => self.scan(true, next),
-            (Page::Menu, Action::LoadSlot(slot)) => self.restore_slot(*slot, next),
+            (Page::Menu, Action::Open(path)) => self.open(path.clone()).map(Some),
+            (Page::Menu, Action::Rescan) => self.scan(true).map(Some),
+            (Page::Menu, Action::LoadSlot(slot)) => self.restore_slot(*slot).map(Some),
+            #[cfg(feature = "workshop")]
             (Page::Menu, Action::Edit(path, copy)) => {
-                self.pending_workshop_open =
-                    Some(self.build_workshop_open_request(path.clone(), *copy));
-                next.set(Page::Workshop);
-                Ok(())
+                self.request_workshop(path.clone(), *copy);
+                Ok(Some(Page::Workshop))
             }
             (Page::Loading, Action::Cancel) => {
                 if let Some(pending) = &mut self.pending {
                     pending.canceled = true;
                 }
-                next.set(self.after_preview());
-                Ok(())
+                Ok(Some(self.after_preview()))
             }
             (Page::InSession, Action::Exit) => {
                 self.active = None;
                 self.save.clear_session();
-                if self.preview.active {
-                    next.set(self.after_preview());
-                    Ok(())
+                if self.is_preview() {
+                    Ok(Some(self.after_preview()))
                 } else if self.catalog.is_empty() {
-                    self.scan(false, next)
+                    self.scan(false).map(Some)
                 } else {
-                    next.set(Page::Menu);
-                    Ok(())
+                    Ok(Some(Page::Menu))
                 }
             }
             (Page::InSession, Action::Advance(_) | Action::AdvanceTo(_) | Action::Choose(..)) => {
-                self.advance(action)
+                self.advance(action).map(|()| None)
             }
             (Page::InSession, Action::TogglePause) => {
                 self.clock.set_paused(!self.clock.paused());
-                Ok(())
+                Ok(None)
             }
             (Page::InSession, Action::Rate(rate)) => {
                 self.clock.set_rate(*rate);
-                Ok(())
+                Ok(None)
             }
             (Page::InSession, Action::Language(language)) => {
                 self.language = (*language).to_owned();
-                Ok(())
+                Ok(None)
             }
+            #[cfg(feature = "workshop")]
             (Page::InSession, Action::ToggleConsole) if self.preview.active => {
                 self.preview.console_open = !self.preview.console_open;
-                Ok(())
+                Ok(None)
             }
             (Page::InSession, Action::OlderHistory) => {
                 if let Some(active) = &self.active {
@@ -529,55 +461,66 @@ impl Host {
                         / HISTORY_PAGE_SIZE;
                     self.history_page = self.history_page.saturating_add(1).min(last);
                 }
-                Ok(())
+                Ok(None)
             }
             (Page::InSession, Action::NewerHistory) => {
                 self.history_page = self.history_page.saturating_sub(1);
-                Ok(())
+                Ok(None)
             }
-            (Page::InSession, Action::InspectSave(slot)) => self.inspect_slot(*slot),
-            (Page::InSession, Action::ConfirmSave) => self.confirm_save(),
+            (Page::InSession, Action::InspectSave(slot)) => self.inspect_slot(*slot).map(|()| None),
+            (Page::InSession, Action::ConfirmSave) => self.confirm_save().map(|()| None),
             (Page::InSession, Action::CancelSave) => {
                 self.save.confirmation = None;
-                Ok(())
+                Ok(None)
             }
-            _ => return,
+            _ => return None,
         };
-        self.error = result.err();
         self.revision = self.revision.wrapping_add(1);
+        self.transition(result)
+    }
+
+    fn transition(&mut self, result: Result<Option<Page>, String>) -> Option<Page> {
+        match result {
+            Ok(next) => {
+                self.error = None;
+                next
+            }
+            Err(error) => {
+                self.error = Some(error);
+                None
+            }
+        }
+    }
+
+    fn is_preview(&self) -> bool {
+        #[cfg(feature = "workshop")]
+        {
+            self.preview.active
+        }
+        #[cfg(not(feature = "workshop"))]
+        {
+            false
+        }
     }
 
     fn after_preview(&mut self) -> Page {
-        self.preview.leave()
+        #[cfg(feature = "workshop")]
+        {
+            self.preview.leave()
+        }
+        #[cfg(not(feature = "workshop"))]
+        {
+            Page::Menu
+        }
     }
 
-    fn preview_prepared(
-        &mut self,
-        scenario: Arc<Scenario>,
-        next: &mut NextState<Page>,
-    ) -> Result<(), String> {
-        if self.pending.is_some() {
-            return Err(self.ui_locale().busy_loading_error());
-        }
-        self.preview.active = true;
-        match self.publish(Loaded::Preview(scenario)) {
-            Ok(page) => next.set(page),
-            Err(error) => {
-                self.preview.active = false;
-                return Err(error);
-            }
-        }
-        self.revision = self.revision.wrapping_add(1);
-        Ok(())
-    }
-
-    fn open(&mut self, path: PathBuf, next: &mut NextState<Page>) -> Result<(), String> {
+    fn open(&mut self, path: PathBuf) -> Result<Page, String> {
         let selected = self.catalog.find(&path);
         let expected =
             selected.map(|entry| (entry.summary.id.clone(), entry.summary.version.clone()));
         let previous = selected.and_then(|entry| entry.verified.clone());
         let locale = self.ui_locale();
-        self.start(next, move || {
+        self.start(move || {
             let identity = expected
                 .as_ref()
                 .map(|(id, version)| (id, version.as_str()));
@@ -591,23 +534,19 @@ impl Host {
         })
     }
 
-    fn scan(&mut self, refreshed: bool, next: &mut NextState<Page>) -> Result<(), String> {
+    fn scan(&mut self, refreshed: bool) -> Result<Page, String> {
         let source = self.source.clone();
         let known = self.catalog.verified_roots();
         let locale = self.ui_locale();
-        self.start(next, move || {
-            Ok(scan_catalog(&source, refreshed, &known, locale))
-        })
+        self.start(move || Ok(scan_catalog(&source, refreshed, &known, locale)))
     }
 
     fn start(
         &mut self,
-        next: &mut NextState<Page>,
         work: impl FnOnce() -> Result<Loaded, String> + Send + 'static,
-    ) -> Result<(), String> {
+    ) -> Result<Page, String> {
         self.spawn(work)?;
-        next.set(Page::Loading);
-        Ok(())
+        Ok(Page::Loading)
     }
 
     fn spawn(
@@ -647,12 +586,6 @@ impl Host {
                 candidate,
                 previous,
             } => self.publish_scenario(path, source_hint, candidate, previous),
-            Loaded::Preview(scenario) => {
-                let seed = self.next_seed();
-                self.active = Some(prepare(scenario, seed)?);
-                self.started(seed);
-                Ok(Page::InSession)
-            }
             Loaded::Restored {
                 scenario,
                 saved,
@@ -722,7 +655,7 @@ impl Host {
         }
         active.source_hint = source_hint;
         self.active = Some(active);
-        self.started(seed);
+        self.started();
         if self.smoke {
             let minute = self
                 .active
@@ -740,17 +673,14 @@ impl Host {
         }
         self.save.notice = Some(format!(
             "{} {}",
-            UiLocale::for_language(&self.language).label(
-                "已保存到槽位",
-                "已儲存至欄位",
-                "Saved to slot"
-            ),
+            self.ui_locale()
+                .label("已保存到槽位", "已儲存至欄位", "Saved to slot"),
             slot.number()
         ));
         Page::InSession
     }
 
-    fn finish_pending(&mut self) -> Option<Page> {
+    pub fn finish_pending(&mut self) -> Option<Page> {
         let pending = self.pending.as_ref()?;
         let result = match pending.receiver.try_recv() {
             Ok(result) => result,
@@ -783,11 +713,10 @@ impl Host {
         if self.smoke { 0 } else { self.seed }
     }
 
-    fn started(&mut self, seed: u64) {
+    fn started(&mut self) {
         self.clock = SessionClock::default();
         self.save.notice = None;
         self.history_page = 0;
-        self.preview.start_run(seed);
     }
 
     fn advance(&mut self, action: &Action) -> Result<(), String> {
@@ -795,7 +724,7 @@ impl Host {
             Action::Advance(minute) => Intent::AdvanceTo(*minute),
             Action::AdvanceTo(value) => {
                 let minute = value.trim().parse().map_err(|_| {
-                    UiLocale::for_language(&self.language).label(
+                    self.ui_locale().label(
                         "请输入有效的模拟分钟",
                         "請輸入有效的模擬分鐘",
                         "Enter a valid simulation minute.",
@@ -820,21 +749,17 @@ impl Host {
             .active
             .as_mut()
             .ok_or_else(|| locale.no_active_session_error())?;
-        let mut trace = Vec::new();
-        let result = if self.preview.active {
-            active
-                .session
-                .apply_traced(intent, &mut active.script, &mut trace)
-        } else {
-            active.session.apply(intent, &mut active.script)
+        #[cfg(feature = "workshop")]
+        if self.preview.active {
+            return self.preview.apply_intent(active, intent, locale);
         }
-        .map_err(|error| error.to_string());
-        self.preview
-            .record_trace(locale, &trace, result.as_ref().err().map(String::as_str));
-        result
+        active
+            .session
+            .apply(intent, &mut active.script)
+            .map_err(|error| error.to_string())
     }
 
-    fn advance_clock(&mut self, elapsed: Duration) {
+    pub fn advance_clock(&mut self, elapsed: Duration) {
         if self.smoke || self.pending.is_some() || self.save.confirmation.is_some() {
             return;
         }
@@ -953,133 +878,5 @@ fn scan_catalog(
         refreshed,
         conflicts,
         retained,
-    }
-}
-
-pub(super) fn begin(
-    mut host: NonSendMut<Host>,
-    mut selection: ResMut<StartupScenario>,
-    mut next: ResMut<NextState<Page>>,
-) {
-    let result = match selection.0.take() {
-        Some(path) => host.open(path, &mut next),
-        None => host.scan(false, &mut next),
-    };
-    host.error = result.err();
-}
-
-pub(super) fn editor_updates(
-    mut host: NonSendMut<Host>,
-    mut open_workshop: ResMut<WorkshopOpenRequest>,
-    mut command: ResMut<WorkshopCommand>,
-    mut preview_status: ResMut<PreviewStatus>,
-    mut feedback: ResMut<WorkshopFeedback>,
-    page: Res<State<Page>>,
-    mut next: ResMut<NextState<Page>>,
-) {
-    if let Some(request) = host.pending_workshop_open.take() {
-        *open_workshop = request;
-        feedback.clear_diagnostic();
-    }
-    match *page.get() {
-        Page::Workshop => {
-            if let Some(scenario) = command.prepared_preview.take() {
-                host.preview.console_open = feedback.console_open();
-                feedback.replace_diagnostic(host.preview_prepared(scenario, &mut next).err());
-            }
-        }
-        Page::InSession if host.preview.active => {
-            feedback.set_console_open(host.preview.console_open);
-        }
-        Page::Menu
-            if command.rescan
-                && host.pending.is_none()
-                && matches!(*next, NextState::Unchanged) =>
-        {
-            command.rescan = false;
-            host.handle(&Action::Rescan, Page::Menu, &mut next);
-        }
-        _ => {}
-    }
-    if let Some(lines) = host.preview.take_trace_update() {
-        preview_status.trace_lines = lines;
-    }
-    preview_status.active = host.preview.active;
-}
-
-pub(super) fn tick(
-    mut host: NonSendMut<Host>,
-    page: Res<State<Page>>,
-    time: Res<Time<Real>>,
-    windows: Query<(Entity, &Window), With<PrimaryWindow>>,
-    mut focused_events: MessageReader<WindowFocused>,
-    mut lifecycle: MessageReader<AppLifecycle>,
-    mut foreground: Local<ForegroundClock>,
-) {
-    let window = windows.single().ok();
-    let focused = window.is_some_and(|(_, window)| window.focused);
-    let mut changed = false;
-    for event in focused_events.read() {
-        changed |= window.is_some_and(|(id, _)| id == event.window);
-    }
-    let running = lifecycle
-        .read()
-        .last()
-        .map(|event| *event == AppLifecycle::Running);
-    let elapsed = foreground.sample(focused, changed, running, time.delta());
-    if *page.get() == Page::InSession && !elapsed.is_zero() {
-        host.advance_clock(elapsed);
-    }
-}
-
-pub(super) fn sync_window_title(
-    host: NonSend<Host>,
-    mut windows: Query<&mut Window, With<PrimaryWindow>>,
-) {
-    if let Ok(mut window) = windows.single_mut() {
-        let title = UiLocale::for_language(&host.language).window_title();
-        if window.title != title {
-            window.title = title.to_owned();
-        }
-    }
-}
-
-pub(super) fn poll(
-    mut host: NonSendMut<Host>,
-    mut feedback: ResMut<WorkshopFeedback>,
-    mut next: ResMut<NextState<Page>>,
-) {
-    if let Some(page) = host.finish_pending() {
-        if page == Page::Workshop {
-            feedback.replace_diagnostic(host.error.take());
-        }
-        next.set(page);
-    }
-}
-
-pub(super) fn smoke(
-    host: NonSend<Host>,
-    time: Res<Time>,
-    mut visible_since: Local<Option<f64>>,
-    mut exit: MessageWriter<AppExit>,
-) {
-    if !host.smoke {
-        return;
-    }
-    if let Some(error) = &host.error {
-        eprintln!("{error}");
-        exit.write(AppExit::error());
-    } else if let Some(active) = &host.active {
-        let start = visible_since.get_or_insert(time.elapsed_secs_f64());
-        if time.elapsed_secs_f64() - *start >= 0.5 {
-            let session = active.session.snapshot();
-            println!(
-                "Desktop smoke: {} minute {}, {} moments",
-                active.scenario.id,
-                session.minute.0,
-                session.timeline.len()
-            );
-            exit.write(AppExit::Success);
-        }
     }
 }

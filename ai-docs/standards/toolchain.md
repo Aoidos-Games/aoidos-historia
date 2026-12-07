@@ -3,7 +3,7 @@
 ## Workspace
 
 - 在根目录使用 Rust 2024、显式 `resolver = "3"`、共享 lint 和一份 `Cargo.lock`。用 `rust-toolchain.toml` 固定 Rust、rustfmt 和 Clippy。先验证默认工具链、目标系统和锁文件，再公布可支持的 MSRV。[Cargo resolver](https://doc.rust-lang.org/edition-guide/rust-2024/cargo-resolver.html)
-- 默认成员是 `historia-bevy`，binary 名为 `aoidos-historia`，从根目录使用 `cargo run --locked`。全量检查显式写 `--workspace`。依赖供给和检查流程由 Rust 调度。
+- 默认成员是 `historia-bevy`，binary 名为 `aoidos-historia`，从根目录使用 `cargo run --locked`。创作入口见[工坊](../architecture/scenarios/workshop.md)。全量检查显式写 `--workspace`。依赖供给和检查流程由 Rust 调度。
 - 根 `.cargo/config.toml` 以别名分发到同一个 Rust `xtask`。Runner 使用 `std::process::Command` 和参数数组，从仓库根启动子进程并透传 stdout、stderr 和失败状态。路径用 `Path`，测试覆盖带空格和 Unicode 的路径。工具缺失、空测试范围、未知选项和执行失败给出可定位结果。[Cargo 配置和别名](https://doc.rust-lang.org/cargo/reference/config.html#alias)
 
 ## Cargo 入口
@@ -14,23 +14,24 @@
 | --- | --- |
 | `cargo bootstrap [all\|stylua\|luau-lsp]` | 用 Rust runner 统一安装全部或指定脚本工具，复用[锁定供给约定](dependencies.md#工具供给与主机前置)。 |
 | `cargo format [--check] [--changed]` | 只读或就地运行 `cargo fmt` 与 StyLua；`--changed` 仅检查变更包与变更 `.luau` 源码。 |
-| `cargo lint [clippy\|luau\|layering\|scenarios\|negative-luau] --check [--changed]` | 分域或全量运行分层、`cargo clippy --locked --all-targets -- -D warnings`、Luau 类型检查、剧本包校验与负向夹具。 |
+| `cargo lint [clippy\|luau\|layering\|scenarios\|negative-luau] --check [--changed]` | 分域或全量运行分层、Clippy、Luau 类型检查、剧本包校验与负向夹具。Clippy 检查选中包的所有目标，涉及桌面时追加工坊配置。 |
 | `cargo scenario check <path>` | 对指定目录执行与桌面应用同源的包校验与脚本入口装配。 |
 | `cargo scenario run <path> [--seed <整数>] [--choice <选项 ID>]... [--expect-ending <词条键>]` | 用正式会话无窗口试跑，输出包含摘要、实际种子、完整选择序列、事件和停止状态的 JSON。执行失败、排程提前耗尽或结局断言失败时返回非零状态。 |
-| `cargo test --locked --workspace` | 运行全量 Rust 测试，并通过嵌入 Luau 验证运行时行为。 |
-| `cargo quality` | 依次运行只读格式、lint、内置和正向夹具的包校验、全量 Rust 测试及预期失败的 Luau 夹具。 |
+| `cargo test --locked --workspace` | 运行默认配置的 workspace Rust 测试，含独立工坊与嵌入 Luau 测试。 |
+| `cargo test --locked -p historia-bevy --features workshop` | 验证启用工坊时的桌面创作与试玩流程。 |
+| `cargo quality` | 运行只读格式、lint、内置和正向夹具的包校验，以及默认 workspace 和启用工坊的桌面 Rust 测试。 |
 | `cargo test-plan [--ci \| --base <ref>]` | 打印按改动文件和反向依赖计算的检查计划；`--ci` 从标准输入读取路径并输出 CI 变量。 |
 | `cargo test-scope [l1\|l2\|all] [--base <ref>]` | 执行直接受影响（`l1`）、反向消费者（`l2`）或合并范围（`all`）的测试与受影响剧本验证。 |
 | `cargo verify-changed [--base <ref>]` | 对当前工作树变更依次执行增量格式、增量静态检查、受影响测试及钩子构建验证。 |
 | `cargo ub-check` | 使用固定 nightly 的 Miri 检查 `historia-core` 与 `xtask` 的纯 Rust 单元测试。需要宿主进程或文件锁的测试仍由原生入口运行。 |
-| `cargo sanitize` | 使用固定 nightly 的 AddressSanitizer 运行 `historia-core`、`historia-luau` 和 `xtask` 的测试，包含实际 Luau 回调。Nightly 在 Linux x64 执行。 |
-| `cargo coverage` | 使用锁定的 `cargo-llvm-cov` 生成 Rust 覆盖率基线，报告写入 `target/rust-coverage/`。 |
+| `cargo sanitize` | 使用固定 nightly 的 AddressSanitizer 运行 `historia-core`、`historia-luau`、`historia-workshop` 和 `xtask` 的测试，包含实际 Luau 回调。Nightly 在 Linux x64 执行。 |
+| `cargo coverage` | 使用锁定的 `cargo-llvm-cov` 生成 Rust 覆盖率基线，覆盖启用工坊的桌面，报告写入 `target/rust-coverage/`。 |
 | `cargo luau-coverage` | 执行工具链正向夹具和嵌入 VM 的内置剧本用例。报告写入 `target/luau-coverage/`，有效可执行行覆盖率低于 85% 时失败。 |
 | `cargo performance [--samples <次数>]` | 用锁定的 release 构建分段测量固定内置剧本的包校验、Luau 装配和规则执行。报告含样本数、最小值、中位数和 P95。 |
 | `cargo dependency-audit` | 按需安装锁定的 cargo-deny，对 `Cargo.lock` 执行 RustSec 公告、许可证、依赖约束和来源检查。 |
 | `cargo hooks install` | 编译并启用[本地 Git hooks](commits.md#本地-git-hooks)。 |
 
-Luau 检查（StyLua 与 Luau LSP）同时读取 `scenarios/`、`tests/luau/fixtures/` 与 `crates/historia-luau/src/workshop/` 下的 `.luau` 脚本（排除 `.d.luau` 声明与负向夹具）。负向夹具放在 `tests/luau/fixtures/negative/`，由 `cargo quality` 中的检查与测试核对预期结果。Luau LSP 加载 `crates/historia-luau/types/historia.d.luau` 并开启 `LuauSolverV2`，使声明支持只读字段。
+Luau 检查（StyLua 与 Luau LSP）同时读取 `scenarios/`、`tests/luau/fixtures/` 与 `crates/historia-workshop/src/workshop/` 下的 `.luau` 脚本（排除 `.d.luau` 声明与负向夹具）。负向夹具放在 `tests/luau/fixtures/negative/`，由 `cargo quality` 中的检查与测试核对预期结果。Luau LSP 加载 `crates/historia-luau/types/historia.d.luau` 并开启 `LuauSolverV2`，使声明支持只读字段。
 
 从仓库根目录打开 VS Code 时，[工作区设置](../../.vscode/settings.json)加载同一份 Luau 声明。仓库使用 standard 平台，关闭 Rojo 源映射和 Roblox Studio 插件。其他编辑器需要为 Luau LSP 配置该声明文件和新求解器。[Luau LSP 编辑器设置](https://github.com/JohnnyMorganz/luau-lsp/tree/1.70.1/editors/code)
 

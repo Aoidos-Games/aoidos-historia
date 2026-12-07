@@ -4,7 +4,8 @@ use bevy::input_focus::tab_navigation::TabIndex;
 use bevy::prelude::*;
 use bevy::text::EditableText;
 use bevy::ui_widgets::{Button, ScrollArea, TextInput, observe};
-use historia_luau::workshop::{Draft, Prefab};
+use historia_luau::Prefab;
+use historia_workshop::Draft;
 
 use crate::handoff::WorkshopFeedback;
 use crate::scene_view::{self, SceneGridStyle};

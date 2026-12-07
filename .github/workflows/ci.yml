@@ -431,7 +431,7 @@ jobs:
 
       - name: Run full workspace Rust tests on main push
         shell: bash
-        run: cargo test --locked --workspace
+        run: cargo run --quiet --locked --package xtask -- test-rust --workspace
 
       - if: success()
         uses: ./.github/actions/rust-deps-cache

@@ -37,3 +37,4 @@
 | 013 | [无窗口剧本试跑](task/013-headless-scenario-runs.md) | `done` | 011 | 用固定种子和选择序列跑出可复现的事件顺序与结局，支持作者本机和 CI 验证 |
 | 014 | [桌面打包与受控发布](task/014-desktop-release-delivery.md) | `ready` | 006 | 三平台便携包、下载产物验收、审核后发布及失败重试 |
 | 015 | [分阶段剧本性能基准](task/015-scenario-performance-baseline.md) | `done` | 011、013 | 同一内置包的校验、Luau VM 装配与两条固定事件链的可复验耗时 |
+| 016 | [可复用引擎边界与工坊隔离](task/016-reusable-engine-boundaries.md) | `implemented` | 002、005、012 | 纯 Rust 会话宿主、显式启用的独立工坊、依赖门禁与拆仓路线 |

@@ -113,6 +113,7 @@ fn honors_explicit_catalog_override() {
         override_root.join("tea-at-the-ferry")
     );
     assert!(source.player.is_none());
+    #[cfg(feature = "workshop")]
     assert_eq!(
         source.workshop_catalog().as_deref(),
         Some(override_root.as_path())

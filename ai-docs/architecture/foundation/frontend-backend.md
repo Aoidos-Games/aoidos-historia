@@ -4,11 +4,12 @@
 
 ```text
 crates/
-├── historia-bevy/     # 启动入口、Bevy UI、workshop、scenario_source、session_host、desktop_smoke 与 storage 适配器
-├── historia-core/     # 纯 Rust 领域会话、时钟、事件、命令与阶段
-├── historia-luau/     # 剧本目录加载、语言路由（locale）、mlua 宿主、工坊模块（workshop）、覆盖率验证与脚本 API 类型声明
-└── xtask/            # Cargo 开发调度器
-scenarios/            # 随项目交付的剧本源码与数据
+├── historia-bevy/      # Bevy 界面与系统、会话宿主、桌面目录和存档
+├── historia-core/      # 纯 Rust 领域会话、时钟、事件、命令与阶段
+├── historia-luau/      # 剧本加载、语言路由、Luau 宿主与脚本 API 声明
+├── historia-workshop/  # 工坊创作、验证与发布
+└── xtask/             # Cargo 开发调度器
+scenarios/             # 随项目交付的剧本源码与数据
 ```
 
 | 路径 | 示例 |
@@ -18,4 +19,4 @@ scenarios/            # 随项目交付的剧本源码与数据
 | 模拟 ↔ Luau | `Session` 通过规则接口输入事件与只读字段，获取待验证的命令。 |
 | 存读档 | UI 发起请求，宿主调用 `storage` 保存或加载 DTO。恢复成功才切换会话。 |
 
-`historia-bevy::ui` 通过 `session_host` 走同一入口。`storage` 模块使用 Rust 与 SQLite API。无窗口试跑直接驱动核心和脚本适配器。[分层和依赖方向](layering.md)
+`historia-bevy::ui` 通过 `session_host` 走同一入口。`storage` 模块使用 Rust 与 SQLite API。宿主测试可直接提交动作和时间样本，无窗口剧本试跑直接驱动核心和脚本适配器。[分层和依赖方向](layering.md)

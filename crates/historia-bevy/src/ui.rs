@@ -68,8 +68,10 @@ pub(super) fn input(
     page: Res<State<Page>>,
     mut next: ResMut<NextState<Page>>,
 ) {
-    if let Some(action) = actions.0.take() {
-        host.handle(&action, *page.get(), &mut next);
+    if let Some(action) = actions.0.take()
+        && let Some(page) = host.handle(&action, *page.get())
+    {
+        next.set(page);
     }
 }
 
@@ -124,6 +126,7 @@ pub(super) fn render(
     for (entity, _) in &roots {
         commands.entity(entity).despawn();
     }
+    #[cfg(feature = "workshop")]
     if key.0 == Page::Workshop {
         return;
     }
@@ -308,14 +311,19 @@ fn button_color() -> BackgroundColor {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "workshop")]
     use std::path::PathBuf;
 
     use super::*;
-    use crate::handoff::{PreviewStatus, WorkshopCommand, WorkshopFeedback};
+    #[cfg(feature = "workshop")]
+    use crate::desktop_host;
+    #[cfg(feature = "workshop")]
+    use crate::handoff::{PreviewStatus, WorkshopCommand, WorkshopFeedback, WorkshopOpen};
+    #[cfg(feature = "workshop")]
     use crate::navigation::WorkshopOpenRequest;
     use crate::scenario_source::LocalScenarios;
-    use crate::session_host;
 
+    #[cfg(feature = "workshop")]
     #[test]
     fn menu_edit_action_populates_editor_request_and_transitions_to_workshop() {
         let mut app = App::new();
@@ -324,19 +332,19 @@ mod tests {
         let mut feedback = WorkshopFeedback::default();
         feedback.set_diagnostic("旧诊断");
         app.insert_resource(Actions(Some(Action::Edit(Some(target.clone()), true))))
-            .init_resource::<WorkshopOpenRequest>()
+            .init_resource::<WorkshopOpen>()
             .init_resource::<WorkshopCommand>()
             .init_resource::<PreviewStatus>()
             .insert_resource(feedback)
             .insert_resource(State::new(Page::Menu))
             .insert_resource(NextState::<Page>::Unchanged)
             .insert_non_send(Host::new(source, "zh-Hans".to_owned(), false))
-            .add_systems(Update, (input, session_host::editor_updates).chain());
+            .add_systems(Update, (input, desktop_host::editor_updates).chain());
 
         app.update();
 
         assert!(app.world().resource::<Actions>().0.is_none());
-        let request = app.world().resource::<WorkshopOpenRequest>();
+        let request = app.world().resource::<WorkshopOpen>();
         assert!(request.fresh);
         assert!(request.copy);
         assert_eq!(request.open.as_ref(), Some(&target));
@@ -352,6 +360,7 @@ mod tests {
         ));
     }
 
+    #[cfg(feature = "workshop")]
     #[test]
     fn edit_action_outside_menu_does_not_overwrite_editor_request() {
         let mut app = App::new();
@@ -362,21 +371,21 @@ mod tests {
             Some(PathBuf::from("scenarios/ignored")),
             true,
         ))))
-        .insert_resource(WorkshopOpenRequest {
+        .insert_resource(WorkshopOpen(WorkshopOpenRequest {
             open: Some(existing.clone()),
             ..default()
-        })
+        }))
         .init_resource::<WorkshopCommand>()
         .init_resource::<PreviewStatus>()
         .insert_resource(feedback)
         .insert_resource(State::new(Page::InSession))
         .insert_resource(NextState::<Page>::Unchanged)
         .insert_non_send(Host::new(LocalScenarios::new(None), "en".to_owned(), false))
-        .add_systems(Update, (input, session_host::editor_updates).chain());
+        .add_systems(Update, (input, desktop_host::editor_updates).chain());
 
         app.update();
 
-        let request = app.world().resource::<WorkshopOpenRequest>();
+        let request = app.world().resource::<WorkshopOpen>();
         assert_eq!(request.open.as_ref(), Some(&existing));
         assert_eq!(
             app.world().resource::<WorkshopFeedback>().diagnostic(),

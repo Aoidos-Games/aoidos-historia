@@ -5,6 +5,12 @@ use std::sync::Arc;
 use bevy::prelude::*;
 use historia_luau::Scenario;
 
+use crate::navigation::WorkshopOpenRequest;
+
+/// 工坊页面接收的打开请求。
+#[derive(Default, Deref, DerefMut, Resource)]
+pub(crate) struct WorkshopOpen(pub(crate) WorkshopOpenRequest);
+
 /// 工坊发往会话宿主的单向命令。
 #[derive(Default, Resource)]
 pub(crate) struct WorkshopCommand {

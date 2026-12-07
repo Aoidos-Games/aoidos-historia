@@ -9,15 +9,18 @@ use std::sync::Arc;
 
 use historia_core::Id;
 
-use crate::package::{self, PackageError, Scenario};
-use crate::{Script, ScriptError};
+use historia_luau::{
+    MAX_TEXT_BYTES, PackageError, PackageSources, Scenario, Scene, Script, ScriptError, discover,
+    load, load_with_sources,
+};
 
+mod layouts;
 mod serializer;
 mod source;
 mod staging;
 mod template;
 
-pub use crate::scene::{Placement, Prefab, Scene};
+pub use layouts::{ferry_scene, village_scene};
 pub use source::{
     SourceCheck, SourceFingerprint, VerifiedSource, check_source, source_fingerprint,
 };
@@ -49,7 +52,10 @@ pub struct Draft {
 #[derive(Clone, Debug)]
 enum DraftMode {
     Template,
-    Package(Arc<Scenario>),
+    Package {
+        scenario: Arc<Scenario>,
+        sources: Arc<PackageSources>,
+    },
 }
 
 impl Default for Draft {
@@ -63,7 +69,7 @@ impl Default for Draft {
             right_option: "继续向前走".to_owned(),
             left_ending: "你选择留下，这段相遇有了新的结局。".to_owned(),
             right_ending: "你选择离开，故事在前方继续。".to_owned(),
-            scene: Scene::ferry(),
+            scene: ferry_scene(),
             preserved_catalogs: BTreeMap::new(),
             catalog_paths: BTreeMap::new(),
             mode: DraftMode::Template,
@@ -130,11 +136,12 @@ impl Draft {
     /// # Errors
     /// 包内容无法加载或受支持文件无法安全读取时返回错误。
     pub fn open(path: &Path) -> Result<Self, WorkshopError> {
-        Ok(Self::from_scenario(Arc::new(package::load(path)?)))
+        let (scenario, sources) = load_with_sources(path)?;
+        Ok(Self::from_scenario(Arc::new(scenario), sources))
     }
 
-    fn from_scenario(scenario: Arc<Scenario>) -> Self {
-        let template_compatible = ensure_template(&scenario).is_ok();
+    fn from_scenario(scenario: Arc<Scenario>, sources: PackageSources) -> Self {
+        let template_compatible = ensure_template(&scenario, sources.editor_schema()).is_ok();
         let text = |key: &str| {
             scenario
                 .text(&scenario.default_locale, key)
@@ -158,14 +165,20 @@ impl Draft {
                 BTreeMap::new()
             },
             catalog_paths: if template_compatible {
-                scenario.catalog_paths.clone()
+                sources
+                    .catalogs()
+                    .map(|(locale, path, _)| (locale.to_owned(), path.to_path_buf()))
+                    .collect()
             } else {
                 BTreeMap::new()
             },
             mode: if template_compatible {
                 DraftMode::Template
             } else {
-                DraftMode::Package(scenario)
+                DraftMode::Package {
+                    scenario,
+                    sources: Arc::new(sources),
+                }
             },
         }
     }
@@ -256,20 +269,18 @@ fn conflicting_package(
     if !root.try_exists().map_err(|source| io_error(root, source))? {
         return Ok(None);
     }
-    Ok(package::discover(root)?
-        .into_iter()
-        .find_map(|result| match result {
-            Ok(summary) if summary.id.as_str() == id && summary.version == version => {
-                Some(summary.root)
-            }
-            Err(PackageError::DuplicateVersion {
-                id: occupied_id,
-                version: occupied_version,
-                path,
-                ..
-            }) if occupied_id.as_str() == id && occupied_version == version => Some(path),
-            _ => None,
-        }))
+    Ok(discover(root)?.into_iter().find_map(|result| match result {
+        Ok(summary) if summary.id.as_str() == id && summary.version == version => {
+            Some(summary.root)
+        }
+        Err(PackageError::DuplicateVersion {
+            id: occupied_id,
+            version: occupied_version,
+            path,
+            ..
+        }) if occupied_id.as_str() == id && occupied_version == version => Some(path),
+        _ => None,
+    }))
 }
 
 fn validate_draft(draft: &Draft) -> Result<(), WorkshopError> {
@@ -302,7 +313,7 @@ fn validate_draft_contents(draft: &Draft, path: &Path) -> Result<(), WorkshopErr
         ]);
     }
     for (name, value) in texts {
-        if value.trim().is_empty() || value.len() > package::MAX_TEXT_BYTES {
+        if value.trim().is_empty() || value.len() > MAX_TEXT_BYTES {
             return Err(invalid(
                 path,
                 format!("{name} must be non-empty text (max 1 MiB)"),
@@ -316,7 +327,7 @@ fn validate_draft_contents(draft: &Draft, path: &Path) -> Result<(), WorkshopErr
 }
 
 fn validation_candidate(path: &Path) -> Result<Scenario, WorkshopError> {
-    let scenario = package::load(path)?;
+    let scenario = load(path)?;
     validate_entry_and_session(&scenario, path)?;
     Ok(scenario)
 }

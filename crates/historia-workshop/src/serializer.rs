@@ -4,21 +4,21 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use crate::scene::Prefab;
+use historia_luau::{LOCALE_DIR, MANIFEST_FILE, Prefab, SCENE_FILE, SCHEMA_VERSION, WORLD_FILE};
 
 use super::template::{TEMPLATE, generated_script};
 use super::{Draft, DraftMode, EDITOR_SCHEMA, WorkshopError, io_error};
 
 /// 将工作坊草稿写出为目标目录下的完整剧本包文件。
 pub(super) fn write_package(draft: &Draft, root: &Path) -> Result<(), WorkshopError> {
-    fs::create_dir(root.join("locales"))
-        .map_err(|source| io_error(&root.join("locales"), source))?;
-    if let DraftMode::Package(scenario) = &draft.mode {
-        let schema = scenario
-            .editor_schema
+    let locale_directory = root.join(LOCALE_DIR);
+    fs::create_dir(&locale_directory).map_err(|source| io_error(&locale_directory, source))?;
+    if let DraftMode::Package { scenario, sources } = &draft.mode {
+        let schema = sources
+            .editor_schema()
             .map_or_else(String::new, |schema| format!("editor_schema = {schema}\n"));
         let manifest = format!(
-            "id = {}\nversion = {}\nschema_version = 1\napi_version = {}\n{}default_locale = {}\ntitle_key = {}\nentry = {}\n",
+            "id = {}\nversion = {}\nschema_version = {SCHEMA_VERSION}\napi_version = {}\n{}default_locale = {}\ntitle_key = {}\nentry = {}\n",
             quoted(&draft.id),
             quoted(&draft.version),
             scenario.api_version,
@@ -27,30 +27,25 @@ pub(super) fn write_package(draft: &Draft, root: &Path) -> Result<(), WorkshopEr
             quoted(&scenario.title_key),
             quoted(&manifest_entry(&scenario.entry_path))
         );
-        write_file(root, "scenario.toml", &manifest)?;
-        write_file(root, "world.toml", &scenario.world_source)?;
+        write_file(root, MANIFEST_FILE, &manifest)?;
+        write_file(root, WORLD_FILE, sources.world())?;
         write_file(root, &scenario.entry_path, &scenario.source)?;
-        for (locale, contents) in &scenario.catalog_sources {
-            let relative = scenario
-                .catalog_paths
-                .get(locale)
-                .cloned()
-                .unwrap_or_else(|| PathBuf::from("locales").join(format!("{locale}.toml")));
-            if locale == &scenario.default_locale
+        for (locale, relative, contents) in sources.catalogs() {
+            if locale == scenario.default_locale
                 && scenario.text(locale, &scenario.title_key) != Some(draft.title.as_str())
             {
                 let mut messages = scenario.catalogs[locale].clone();
                 messages.insert(scenario.title_key.clone(), draft.title.clone());
-                write_file(root, &relative, &catalog_toml(&messages))?;
+                write_file(root, relative, &catalog_toml(&messages))?;
             } else {
-                write_file(root, &relative, contents)?;
+                write_file(root, relative, contents)?;
             }
         }
         return write_scene(draft, root);
     }
 
     let manifest = format!(
-        "id = {}\nversion = {}\nschema_version = 1\napi_version = {}\neditor_schema = {}\ndefault_locale = {}\ntitle_key = {}\nentry = {}\n",
+        "id = {}\nversion = {}\nschema_version = {SCHEMA_VERSION}\napi_version = {}\neditor_schema = {}\ndefault_locale = {}\ntitle_key = {}\nentry = {}\n",
         quoted(&draft.id),
         quoted(&draft.version),
         TEMPLATE.api_version,
@@ -59,8 +54,8 @@ pub(super) fn write_package(draft: &Draft, root: &Path) -> Result<(), WorkshopEr
         quoted(TEMPLATE.title_key),
         quoted(TEMPLATE.entry),
     );
-    write_file(root, "scenario.toml", &manifest)?;
-    write_file(root, "world.toml", &TEMPLATE.world_toml())?;
+    write_file(root, MANIFEST_FILE, &manifest)?;
+    write_file(root, WORLD_FILE, &TEMPLATE.world_toml())?;
     write_file(root, TEMPLATE.entry, generated_script())?;
     let mut catalogs = draft.preserved_catalogs.clone();
     let default = catalogs
@@ -84,7 +79,7 @@ pub(super) fn write_package(draft: &Draft, root: &Path) -> Result<(), WorkshopEr
             .catalog_paths
             .get(&locale)
             .cloned()
-            .unwrap_or_else(|| PathBuf::from("locales").join(format!("{locale}.toml")));
+            .unwrap_or_else(|| PathBuf::from(LOCALE_DIR).join(format!("{locale}.toml")));
         write_file(root, relative, &catalog_toml(&messages))?;
     }
     write_scene(draft, root)
@@ -126,7 +121,7 @@ fn write_scene(draft: &Draft, root: &Path) -> Result<(), WorkshopError> {
             object.y
         ));
     }
-    write_file(root, "scene.toml", &output)
+    write_file(root, SCENE_FILE, &output)
 }
 
 fn write_file(

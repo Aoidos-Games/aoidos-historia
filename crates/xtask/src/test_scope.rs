@@ -460,7 +460,7 @@ impl<'a> ScopeCollector<'a> {
         false
     }
 
-    /// 分类位于工作区或 `historia-luau` 内部的 Luau 声明、模板与编辑器配置。
+    /// 分类 Luau 声明、工坊模板与编辑器配置。
     fn classify_luau_assets(&mut self, path: &str) -> bool {
         if path == ".vscode/settings.json" {
             self.plan.luau_lint = true;
@@ -476,19 +476,14 @@ impl<'a> ScopeCollector<'a> {
             self.mark_changed("historia-luau");
             return true;
         }
-        if path == WORKSHOP_TEMPLATE {
-            self.plan.luau_format = true;
-            self.plan.luau_lint = true;
-            self.plan.scenarios = true;
+        let relative = Path::new(path);
+        if relative.starts_with(WORKSHOP_LUAU_DIR) && path.ends_with(".luau") {
+            let is_source = paths::is_luau_source_relative(relative);
+            self.plan.luau_format |= is_source;
+            self.plan.luau_lint |= is_source;
+            self.plan.scenarios |= path == WORKSHOP_TEMPLATE;
             self.plan.rust = true;
-            self.mark_changed("historia-luau");
-            return true;
-        }
-        if path.starts_with(WORKSHOP_LUAU_DIR) && path.ends_with(".luau") {
-            self.plan.luau_format = true;
-            self.plan.luau_lint = true;
-            self.plan.rust = true;
-            self.mark_changed("historia-luau");
+            self.mark_changed("historia-workshop");
             return true;
         }
         false

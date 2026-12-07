@@ -18,14 +18,20 @@ use serde::{Deserialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 
 /// 工作坊临时暂存子目录名，包发现阶段会忽略该目录。
-pub(crate) const STAGING_DIR: &str = ".workshop";
-const MANIFEST: &str = "scenario.toml";
-const WORLD_FILE: &str = "world.toml";
-const SCENE_FILE: &str = "scene.toml";
-const SCHEMA_VERSION: u32 = 1;
+pub const STAGING_DIR: &str = ".workshop";
+/// 受管剧本包的清单文件名。
+pub const MANIFEST_FILE: &str = "scenario.toml";
+/// 受管剧本包的世界数据文件名。
+pub const WORLD_FILE: &str = "world.toml";
+/// 受管剧本包的可选场景文件名。
+pub const SCENE_FILE: &str = "scene.toml";
+/// 受管剧本包的词表子目录名。
+pub const LOCALE_DIR: &str = "locales";
+/// 受支持的包清单格式版本。
+pub const SCHEMA_VERSION: u32 = 1;
 const API_VERSION: u32 = 2;
-// 清单、世界数据、入口源码和词表的单个 UTF-8 文件大小上限为 1 MiB。
-pub(super) const MAX_TEXT_BYTES: usize = 1024 * 1024;
+/// 包中单个 UTF-8 文件的读取上限。
+pub const MAX_TEXT_BYTES: usize = 1024 * 1024;
 
 /// 已校验的剧本数据、词表与入口源码。
 #[derive(Clone, Debug)]
@@ -38,15 +44,43 @@ pub struct Scenario {
     pub world: World,
     pub triggers: TriggerRules,
     pub catalogs: BTreeMap<String, BTreeMap<String, String>>,
-    pub(crate) catalog_paths: BTreeMap<String, PathBuf>,
-    pub(crate) world_source: String,
-    pub(crate) catalog_sources: BTreeMap<String, String>,
     pub entry_path: PathBuf,
     pub source: String,
     pub scene: Scene,
-    pub editor_schema: Option<u32>,
-    loaded_paths: Vec<PathBuf>,
     digest: String,
+}
+
+/// 与已校验剧本来自同一次读取的源文件内容和路径。
+#[derive(Debug)]
+pub struct PackageSources {
+    editor_schema: Option<u32>,
+    paths: Vec<PathBuf>,
+    world: String,
+    catalogs: BTreeMap<String, (PathBuf, String)>,
+}
+
+impl PackageSources {
+    /// 返回清单声明的可选编辑模板版本。
+    pub fn editor_schema(&self) -> Option<u32> {
+        self.editor_schema
+    }
+
+    /// 返回包加载阶段校验过的受管相对文件路径清单。
+    pub fn paths(&self) -> &[PathBuf] {
+        &self.paths
+    }
+
+    /// 返回世界数据的原始 TOML 文本。
+    pub fn world(&self) -> &str {
+        &self.world
+    }
+
+    /// 依次提供语言、受管相对路径和原始词表文本。
+    pub fn catalogs(&self) -> impl Iterator<Item = (&str, &Path, &str)> {
+        self.catalogs
+            .iter()
+            .map(|(locale, (path, text))| (locale.as_str(), path.as_path(), text.as_str()))
+    }
 }
 
 impl Scenario {
@@ -60,11 +94,6 @@ impl Scenario {
     /// 返回实际校验和加载的文件内容摘要。
     pub fn content_digest(&self) -> &str {
         &self.digest
-    }
-
-    /// 返回本包加载阶段校验过的受管相对文件路径清单。
-    pub(crate) fn loaded_paths(&self) -> &[PathBuf] {
-        &self.loaded_paths
     }
 
     /// 用本包的初始世界、事件规则和种子创建会话。
@@ -203,9 +232,45 @@ pub fn load(path: &Path) -> Result<Scenario, PackageError> {
     let root = canonical_directory(path)?;
     let mut files = PackageFiles::new(&root);
     let layout = collect_layout(&mut files)?;
-    let loaded_paths = layout.managed_paths();
+    let (scenario, _) = read_scenario(&mut files, layout)?;
+    Ok(scenario)
+}
+
+/// 加载剧本并保留作者重写包时所需的受管路径和原始文本。
+///
+/// # Errors
+/// 与 [`load`] 相同。
+pub fn load_with_sources(path: &Path) -> Result<(Scenario, PackageSources), PackageError> {
+    let root = canonical_directory(path)?;
+    let mut files = PackageFiles::new(&root);
+    let layout = collect_layout(&mut files)?;
+    let paths = layout.managed_paths();
+    let editor_schema = layout.manifest.editor_schema;
+    let (scenario, catalog_paths) = read_scenario(&mut files, layout)?;
+    let world = files.take_text(Path::new(WORLD_FILE))?;
+    let catalogs = catalog_paths
+        .into_iter()
+        .map(|(locale, path)| {
+            let text = files.take_text(&path)?;
+            Ok((locale, (path, text)))
+        })
+        .collect::<Result<_, PackageError>>()?;
+    let sources = PackageSources {
+        editor_schema,
+        paths,
+        world,
+        catalogs,
+    };
+    Ok((scenario, sources))
+}
+
+fn read_scenario(
+    files: &mut PackageFiles<'_>,
+    layout: PackageLayout,
+) -> Result<(Scenario, BTreeMap<String, PathBuf>), PackageError> {
+    let root = files.root;
     let loaded_catalogs = catalogs::load(
-        &mut files,
+        files,
         layout.locale_files,
         &layout.manifest.default_locale,
         &layout.manifest.title_key,
@@ -213,34 +278,29 @@ pub fn load(path: &Path) -> Result<Scenario, PackageError> {
     let catalogs = loaded_catalogs.messages;
     let catalog_paths = loaded_catalogs.paths;
     let (world, triggers) = world::load(
-        &mut files,
+        files,
         catalogs[&layout.manifest.default_locale].keys().cloned(),
     )?;
     if layout.manifest.api_version < 2 && triggers != TriggerRules::default() {
         return Err(invalid(
-            &root.join(MANIFEST),
+            &root.join(MANIFEST_FILE),
             "conditional and random events require api_version = 2",
         ));
     }
     catalogs::validate_choice_keys(
-        &root,
+        root,
         &catalog_paths,
         &layout.manifest.default_locale,
         &world,
     )?;
     let source = files.text(&layout.manifest.entry_path)?.to_owned();
     let scene = if layout.has_scene {
-        load_scene(&mut files)?
+        load_scene(files)?
     } else {
         Scene::default()
     };
     let digest = files.digest();
-    let world_source = files.take_text(Path::new(WORLD_FILE))?;
-    let catalog_sources = catalog_paths
-        .iter()
-        .map(|(locale, path)| Ok((locale.clone(), files.take_text(path)?)))
-        .collect::<Result<_, PackageError>>()?;
-    Ok(Scenario {
+    let scenario = Scenario {
         id: layout.manifest.id,
         version: layout.manifest.version,
         api_version: layout.manifest.api_version,
@@ -249,16 +309,12 @@ pub fn load(path: &Path) -> Result<Scenario, PackageError> {
         world,
         triggers,
         catalogs,
-        catalog_paths,
-        world_source,
-        catalog_sources,
         entry_path: layout.manifest.entry_path,
         source,
         scene,
-        editor_schema: layout.manifest.editor_schema,
-        loaded_paths,
         digest,
-    })
+    };
+    Ok((scenario, catalog_paths))
 }
 
 /// 按目录路径顺序发现直接子目录的清单，并隔离各包的发现错误。
@@ -409,8 +465,8 @@ struct ManifestData {
 
 impl Manifest {
     fn load(root: &Path) -> Result<Self, PackageError> {
-        let data: ManifestData = read_toml(root, Path::new(MANIFEST))?;
-        Self::validate(root.join(MANIFEST), data)
+        let data: ManifestData = read_toml(root, Path::new(MANIFEST_FILE))?;
+        Self::validate(root.join(MANIFEST_FILE), data)
     }
 
     fn validate(path: PathBuf, data: ManifestData) -> Result<Self, PackageError> {
@@ -596,7 +652,7 @@ struct PackageLayout {
 impl PackageLayout {
     fn managed_paths(&self) -> Vec<PathBuf> {
         let mut paths = Vec::with_capacity(self.locale_files.len() + 4);
-        paths.push(PathBuf::from(MANIFEST));
+        paths.push(PathBuf::from(MANIFEST_FILE));
         paths.extend(self.locale_files.iter().map(|file| file.relative.clone()));
         paths.push(PathBuf::from(WORLD_FILE));
         paths.push(self.manifest.entry_path.clone());
@@ -609,7 +665,10 @@ impl PackageLayout {
 
 fn collect_layout(files: &mut PackageFiles<'_>) -> Result<PackageLayout, PackageError> {
     let root = files.root;
-    let manifest = Manifest::validate(root.join(MANIFEST), files.toml(Path::new(MANIFEST))?)?;
+    let manifest = Manifest::validate(
+        root.join(MANIFEST_FILE),
+        files.toml(Path::new(MANIFEST_FILE))?,
+    )?;
     let locales = catalogs::locale_files(root)?;
     if let Some(error) = locales.diagnostics.into_iter().next() {
         return Err(error);
@@ -627,7 +686,11 @@ fn collect_layout(files: &mut PackageFiles<'_>) -> Result<PackageLayout, Package
     })
 }
 
-pub(super) fn source_digest(path: &Path) -> Result<String, PackageError> {
+/// 读取并计算包受管文件内容的摘要，可与 [`Scenario::content_digest`] 比较。
+///
+/// # Errors
+/// 清单无效、受管布局非法或文件无法读取时返回带来源路径的诊断。
+pub fn source_digest(path: &Path) -> Result<String, PackageError> {
     let root = canonical_directory(path)?;
     let mut files = PackageFiles::new(&root);
     let layout = collect_layout(&mut files)?;
