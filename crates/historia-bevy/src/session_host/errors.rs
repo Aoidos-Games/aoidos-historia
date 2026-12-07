@@ -386,6 +386,7 @@ impl UiLocale {
                 other,
                 id,
                 version,
+                scene,
             } => {
                 let label = self.label(
                     "剧本版本冲突",
@@ -393,7 +394,7 @@ impl UiLocale {
                     "Conflicting scenario versions",
                 );
                 return format!(
-                    "{label} · {id} {version} · {} · {}",
+                    "{label} · {id} {scene} {version} · {} · {}",
                     path.display(),
                     other.display()
                 );

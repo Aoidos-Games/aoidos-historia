@@ -9,7 +9,7 @@ use serde::Deserialize;
 use crate::anchors::{Anchor, AnchorProgram, InvalidPolicy};
 
 use super::world::{ConditionData, decode_conditions};
-use super::{ANCHORS_API_VERSION, ANCHORS_FILE, PackageError, PackageFiles, invalid, parse_id};
+use super::{ANCHORS_API_VERSION, PackageError, PackageFiles, invalid, parse_id};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -84,11 +84,12 @@ enum EvidenceStatus {
 
 pub(super) fn load(
     files: &mut PackageFiles<'_>,
+    anchors_file: &Path,
     world: &mut World,
     triggers: &TriggerRules,
 ) -> Result<AnchorProgram, PackageError> {
-    let path = files.root.join(ANCHORS_FILE);
-    let data: AnchorFile = files.toml(Path::new(ANCHORS_FILE))?;
+    let path = files.root.join(anchors_file);
+    let data: AnchorFile = files.toml(anchors_file)?;
     let authored = world
         .people
         .iter()

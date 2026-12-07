@@ -618,7 +618,7 @@ fn an_outcome_reserves_one_command_for_the_anchor_stage() -> Result<(), Box<dyn 
     let maximum = MAX_COMMANDS_PER_EVENT - 1;
     for count in [maximum, maximum + 1] {
         fs::write(
-            scratch.0.join("main.luau"),
+            scratch.0.join("scenes/main/main.luau"),
             format!(
                 "return function(event)\n\
                  if event.event == \"approve-permit\" then\n\
@@ -662,24 +662,31 @@ impl ScratchPackage {
                 Err(error) => return Err(error),
             }
         };
-        fs::create_dir(package.0.join("locales"))?;
-        for file in [
-            "scenario.toml",
-            "world.toml",
-            "anchors.toml",
-            "main.luau",
-            "locales/en.toml",
-            "locales/zh-Hans.toml",
-            "locales/zh-Hant.toml",
-        ] {
-            fs::copy(fixture().join(file), package.0.join(file))?;
-        }
+        copy_dir(fixture(), &package.0)?;
         Ok(package)
     }
 
     fn replace(&self, file: &str, original: &str, replacement: &str) -> io::Result<()> {
-        text_edit::replace_once(&self.0.join(file), original, replacement)
+        text_edit::replace_once(
+            &self.0.join("scenes/main").join(file),
+            original,
+            replacement,
+        )
     }
+}
+
+fn copy_dir(source: &Path, destination: &Path) -> io::Result<()> {
+    fs::create_dir_all(destination)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let target = destination.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
 }
 
 impl Drop for ScratchPackage {

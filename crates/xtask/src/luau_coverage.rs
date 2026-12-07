@@ -153,14 +153,16 @@ fn embedded_coverage(project: &Project) -> Result<BTreeMap<String, BTreeMap<u32,
     let toulon_paths = toulon_routes::ROUTES.map(|route| (toulon_routes::SEED, route.choices()));
     for entry in historia_luau::discover(&project.root().join("scenarios"))? {
         let entry = entry?;
-        let scenario = historia_luau::load(&entry.root)?;
-        let paths: &[(u64, &[&str])] = match scenario.id.as_str() {
-            "tea-at-the-ferry" => &[(0, &["stay"]), (0, &["leave"])],
-            "market-at-dawn" => &[(0, &["left"]), (0, &["right"])],
-            "town-letter" => &[(0, &["deliver"]), (1, &["deliver"]), (0, &["ask-neighbor"])],
-            "at-the-town-gate" => &[(0, &["porter"]), (0, &["scribe"])],
-            "toulon-1793" => &toulon_paths,
-            other => return Err(format!("内置剧本 {other} 缺少覆盖率选择序列").into()),
+        let scenario = historia_luau::load_scene(&entry.root, Some(&entry.scene_id))?;
+        let paths: &[(u64, &[&str])] = match (scenario.id.as_str(), scenario.scene_id.as_str()) {
+            ("verification", "ferry") => &[(0, &["stay"]), (0, &["leave"])],
+            ("verification", "letter") => {
+                &[(0, &["deliver"]), (1, &["deliver"]), (0, &["ask-neighbor"])]
+            }
+            ("napoleon", "toulon") => &toulon_paths,
+            (package, scene) => {
+                return Err(format!("内置剧本 {package} 场景 {scene} 缺少覆盖率选择序列").into());
+            }
         };
         let source = entry.root.join(&scenario.entry_path);
         let source = source

@@ -15,8 +15,8 @@
 | `cargo bootstrap [all\|stylua\|luau-lsp]` | 用 Rust runner 统一安装全部或指定脚本工具，复用[锁定供给约定](dependencies.md#工具供给与主机前置)。 |
 | `cargo format [--check] [--changed]` | 只读或就地运行 `cargo fmt` 与 StyLua；`--changed` 仅检查变更包与变更 `.luau` 源码。 |
 | `cargo lint [clippy\|luau\|layering\|scenarios\|negative-luau] --check [--changed]` | 分域或全量运行分层、Clippy、Luau 类型检查、剧本包校验与负向夹具。Clippy 检查选中包的所有目标，涉及桌面时追加工坊配置。 |
-| `cargo scenario check <path>` | 对指定目录执行与桌面应用同源的包校验与脚本入口装配。 |
-| `cargo scenario run <path> [--seed <整数>] [--choice <选项 ID>]... [--expect-ending <词条键>]` | 用正式会话无窗口试跑，输出包含摘要、实际种子、完整选择序列、事件和停止状态的 JSON。执行失败、排程提前耗尽或结局断言失败时返回非零状态。 |
+| `cargo scenario check <path>` | 对指定目录执行与桌面应用同源的包校验，并装配每一个已声明场景的脚本入口。 |
+| `cargo scenario run <path> [--scene <场景>] [--seed <整数>] [--choice <选项 ID>]... [--expect-ending <词条键>]` | 用正式会话无窗口试跑一个场景。省略 `--scene` 时打开 `default_scene`。输出包含摘要、实际种子、完整选择序列、事件和停止状态的 JSON。执行失败、排程提前耗尽或结局断言失败时返回非零状态。 |
 | `cargo test --locked --workspace` | 运行默认配置的 workspace Rust 测试，含独立工坊与嵌入 Luau 测试。 |
 | `cargo test --locked -p historia-bevy --features workshop` | 验证启用工坊时的桌面创作与试玩流程。 |
 | `cargo test --locked -p historia-bevy --all-features` | 验证可选桌面目标，包括工坊流程与灰盒的空间触发和适配。 |
@@ -28,7 +28,7 @@
 | `cargo sanitize` | 使用固定 nightly 的 AddressSanitizer 运行 `historia-core`、`historia-luau`、`historia-workshop` 和 `xtask` 的测试，包含实际 Luau 回调。Nightly 在 Linux x64 执行。 |
 | `cargo coverage` | 使用锁定的 `cargo-llvm-cov` 生成 Rust 覆盖率基线，覆盖启用工坊的桌面，报告写入 `target/rust-coverage/`。 |
 | `cargo luau-coverage` | 执行工具链正向夹具和嵌入 VM 的内置剧本用例。报告写入 `target/luau-coverage/`，有效可执行行覆盖率低于 85% 时失败。 |
-| `cargo performance [--samples <次数>]` | 用锁定的 release 构建分段测量固定内置剧本的包校验、Luau 装配和规则执行。报告含样本数、最小值、中位数和 P95。 |
+| `cargo performance [--samples <次数>]` | 用锁定的 release 构建分段测量验证剧本场景 `letter` 的包校验、Luau 装配和规则执行。报告含样本数、最小值、中位数和 P95。 |
 | `cargo dependency-audit` | 按需安装锁定的 cargo-deny，对全 feature 下的锁定依赖执行 RustSec 公告、许可证、依赖约束和来源检查。 |
 | `cargo hooks install` | 编译并启用[本地 Git hooks](commits.md#本地-git-hooks)。 |
 

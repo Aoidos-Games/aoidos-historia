@@ -4,4 +4,9 @@ schema_version = 99
 api_version = 1
 default_locale = "en"
 title_key = "scene.title"
-entry = "main.luau"
+default_scene = "main"
+
+[[scenes]]
+id = "main"
+title_key = "scene.title"
+entry = "scenes/main/main.luau"

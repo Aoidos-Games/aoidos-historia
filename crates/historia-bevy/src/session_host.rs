@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use historia_core::{ChoiceInstance, Id, Intent, Minute, Phase, Session};
 use historia_luau::{
-    PackageError, Scenario, ScenarioSummary, Scene, Script, load, locale_preferences,
+    PackageError, Scenario, ScenarioSummary, Scene, Script, load_scene, locale_preferences,
 };
 
 use crate::navigation::Page;
@@ -38,7 +38,10 @@ mod tests;
 
 #[derive(Clone)]
 pub(super) enum Action {
-    Open(PathBuf),
+    Open {
+        root: PathBuf,
+        scene: Option<Id>,
+    },
     Rescan,
     Cancel,
     Exit,
@@ -57,7 +60,11 @@ pub(super) enum Action {
     LoadSlot(Slot),
     Choose(ChoiceInstance, Id),
     #[cfg(feature = "workshop")]
-    Edit(Option<PathBuf>, bool),
+    Edit {
+        root: Option<PathBuf>,
+        scene: Option<Id>,
+        copy: bool,
+    },
 }
 
 pub(super) struct View {
@@ -174,11 +181,15 @@ impl UiLocale {
         )
     }
 
-    pub(super) fn missing_saved_scenario_error(self, id: &Id, version: &str) -> String {
+    pub(super) fn missing_saved_scenario_error(self, id: &Id, version: &str, scene: &Id) -> String {
         match self {
-            Self::SimplifiedChinese => format!("缺少存档所需的剧本 {id} {version}"),
-            Self::TraditionalChinese => format!("缺少存檔所需的劇本 {id} {version}"),
-            Self::English => format!("Missing scenario {id} {version} required by this save."),
+            Self::SimplifiedChinese => format!("缺少存档所需的剧本 {id} 场景 {scene} {version}"),
+            Self::TraditionalChinese => format!("缺少存檔所需的劇本 {id} 場景 {scene} {version}"),
+            Self::English => {
+                format!(
+                    "Missing scenario {id} scene {scene} version {version} required by this save."
+                )
+            }
         }
     }
 
@@ -186,18 +197,21 @@ impl UiLocale {
         self,
         id: &Id,
         version: &str,
+        scene: &Id,
         path: &Path,
     ) -> String {
         let display = path.display();
         match self {
             Self::SimplifiedChinese => {
-                format!("存档的剧本 {id} {version} 与 {display} 的内容不匹配")
+                format!("存档的剧本 {id} 场景 {scene} {version} 与 {display} 的内容不匹配")
             }
             Self::TraditionalChinese => {
-                format!("存檔的劇本 {id} {version} 與 {display} 的內容不符")
+                format!("存檔的劇本 {id} 場景 {scene} {version} 與 {display} 的內容不符")
             }
             Self::English => {
-                format!("Saved scenario {id} {version} does not match the contents of {display}.")
+                format!(
+                    "Saved scenario {id} scene {scene} version {version} does not match the contents of {display}."
+                )
             }
         }
     }
@@ -205,6 +219,7 @@ impl UiLocale {
 
 pub(super) struct SmokeSession<'a> {
     pub scenario: &'a Id,
+    pub scene: &'a Id,
     pub minute: Minute,
     pub moments: usize,
 }
@@ -227,11 +242,12 @@ enum Loaded {
         entries: Vec<Entry>,
         diagnostics: Vec<CatalogDiagnostic>,
         refreshed: bool,
-        conflicts: BTreeSet<(Id, String)>,
+        conflicts: BTreeSet<(Id, String, Id)>,
         retained: BTreeSet<PathBuf>,
     },
     Scenario {
         path: PathBuf,
+        scene: Option<Id>,
         source_hint: Option<PathBuf>,
         candidate: Result<Arc<Scenario>, CatalogDiagnostic>,
         previous: Option<Arc<Scenario>>,
@@ -290,14 +306,16 @@ impl CatalogState {
         self.entries.is_empty() && self.diagnostics.is_empty()
     }
 
-    fn find(&self, root: &Path) -> Option<&Entry> {
-        self.entries.iter().find(|entry| entry.summary.root == root)
+    fn find(&self, root: &Path, scene: &Id) -> Option<&Entry> {
+        self.entries
+            .iter()
+            .find(|entry| entry.summary.root == root && entry.summary.scene_id == *scene)
     }
 
-    fn find_mut(&mut self, root: &Path) -> Option<&mut Entry> {
+    fn find_mut(&mut self, root: &Path, scene: &Id) -> Option<&mut Entry> {
         self.entries
             .iter_mut()
-            .find(|entry| entry.summary.root == root)
+            .find(|entry| entry.summary.root == root && entry.summary.scene_id == *scene)
     }
 
     fn verified_roots(&self) -> Vec<PathBuf> {
@@ -413,14 +431,15 @@ impl Host {
         let session = active.session.snapshot();
         Some(Ok(SmokeSession {
             scenario: &active.scenario.id,
+            scene: &active.scenario.scene_id,
             minute: session.minute,
             moments: session.timeline.len(),
         }))
     }
 
-    pub fn begin(&mut self, selection: Option<PathBuf>) -> Option<Page> {
+    pub fn begin(&mut self, selection: Option<PathBuf>, scene: Option<Id>) -> Option<Page> {
         let result = match selection {
-            Some(path) => self.open(path),
+            Some(path) => self.open(path, scene),
             None => self.scan(false),
         };
         self.transition(result.map(Some))
@@ -440,12 +459,14 @@ impl Host {
             return None;
         }
         let result = match (page, action) {
-            (Page::Menu, Action::Open(path)) => self.open(path.clone()).map(Some),
+            (Page::Menu, Action::Open { root, scene }) => {
+                self.open(root.clone(), scene.clone()).map(Some)
+            }
             (Page::Menu, Action::Rescan) => self.scan(true).map(Some),
             (Page::Menu, Action::LoadSlot(slot)) => self.restore_slot(*slot).map(Some),
             #[cfg(feature = "workshop")]
-            (Page::Menu, Action::Edit(path, copy)) => {
-                self.request_workshop(path.clone(), *copy);
+            (Page::Menu, Action::Edit { root, scene, copy }) => {
+                self.request_workshop(root.clone(), scene.clone(), *copy);
                 Ok(Some(Page::Workshop))
             }
             (Page::Loading, Action::Cancel) => {
@@ -544,8 +565,10 @@ impl Host {
         }
     }
 
-    fn open(&mut self, path: PathBuf) -> Result<Page, String> {
-        let selected = self.catalog.find(&path);
+    fn open(&mut self, path: PathBuf, scene: Option<Id>) -> Result<Page, String> {
+        let selected = scene
+            .as_ref()
+            .and_then(|scene| self.catalog.find(&path, scene));
         let expected =
             selected.map(|entry| (entry.summary.id.clone(), entry.summary.version.clone()));
         let previous = selected.and_then(|entry| entry.verified.clone());
@@ -553,10 +576,11 @@ impl Host {
             let identity = expected
                 .as_ref()
                 .map(|(id, version)| (id, version.as_str()));
-            let candidate = load_selected(&path, identity).map(Arc::new);
+            let candidate = load_selected(&path, scene.as_ref(), identity).map(Arc::new);
             Ok(Loaded::Scenario {
                 source_hint: path.canonicalize().ok(),
                 path,
+                scene,
                 candidate,
                 previous,
             })
@@ -617,10 +641,11 @@ impl Host {
             } => Ok(self.publish_catalog(entries, diagnostics, refreshed, conflicts, retained)),
             Loaded::Scenario {
                 path,
+                scene,
                 source_hint,
                 candidate,
                 previous,
-            } => self.publish_scenario(path, source_hint, candidate, previous),
+            } => self.publish_scenario(path, scene, source_hint, candidate, previous),
             Loaded::Restored {
                 scenario,
                 saved,
@@ -639,19 +664,23 @@ impl Host {
         mut entries: Vec<Entry>,
         diagnostics: Vec<CatalogDiagnostic>,
         refreshed: bool,
-        conflicts: BTreeSet<(Id, String)>,
+        conflicts: BTreeSet<(Id, String, Id)>,
         retained: BTreeSet<PathBuf>,
     ) -> Page {
         if refreshed && !diagnostics.is_empty() {
-            // 同一目录或身份验证失败时保留上次已装配的源码和数据。
+            // 同一场景验证失败时保留上次已装配的源码和数据。
             for entry in self.catalog.entries.drain(..) {
                 let duplicate = entries.iter().any(|new| {
-                    new.summary.root == entry.summary.root
-                        || (new.summary.id == entry.summary.id
-                            && new.summary.version == entry.summary.version)
+                    new.summary.scene_id == entry.summary.scene_id
+                        && (new.summary.root == entry.summary.root
+                            || (new.summary.id == entry.summary.id
+                                && new.summary.version == entry.summary.version))
                 });
-                let conflicted =
-                    conflicts.contains(&(entry.summary.id.clone(), entry.summary.version.clone()));
+                let conflicted = conflicts.contains(&(
+                    entry.summary.id.clone(),
+                    entry.summary.version.clone(),
+                    entry.summary.scene_id.clone(),
+                ));
                 if entry.verified.is_some()
                     && retained.contains(&entry.summary.root)
                     && !conflicted
@@ -669,6 +698,7 @@ impl Host {
     fn publish_scenario(
         &mut self,
         path: PathBuf,
+        _scene: Option<Id>,
         source_hint: Option<PathBuf>,
         candidate: Result<Arc<Scenario>, CatalogDiagnostic>,
         previous: Option<Arc<Scenario>>,
@@ -689,7 +719,8 @@ impl Host {
                 active
             }
         };
-        if let Some(entry) = self.catalog.find_mut(&path) {
+        let loaded_scene = active.scenario.scene_id.clone();
+        if let Some(entry) = self.catalog.find_mut(&path, &loaded_scene) {
             entry.verified = Some(active.scenario.clone());
         }
         active.source_hint = source_hint;
@@ -857,12 +888,17 @@ fn prepare(scenario: Arc<Scenario>, seed: u64, locale: UiLocale) -> Result<Activ
 
 fn load_selected(
     path: &Path,
+    scene: Option<&Id>,
     identity: Option<(&Id, &str)>,
 ) -> Result<Scenario, CatalogDiagnostic> {
-    let scenario = load(path).map_err(|error| {
+    let scenario = load_scene(path, scene).map_err(|error| {
         tracing::warn!(%error, path = %path.display(), "scenario package could not be loaded");
         CatalogDiagnostic::Package(Box::new(error))
     })?;
+    if scene.is_some_and(|scene| scene != &scenario.scene_id) {
+        tracing::warn!(path = %path.display(), "scenario scene changed");
+        return Err(CatalogDiagnostic::IdentityChanged(path.to_path_buf()));
+    }
     if let Some((id, version)) = identity
         && (id != &scenario.id || version != scenario.version)
     {
@@ -892,7 +928,11 @@ fn scan_catalog(source: &LocalScenarios, refreshed: bool, known: &[PathBuf]) -> 
         }
         let result = (|| -> Result<Entry, CatalogDiagnostic> {
             let verified = if refreshed {
-                let scenario = load_selected(&summary.root, Some((&summary.id, &summary.version)))?;
+                let scenario = load_selected(
+                    &summary.root,
+                    Some(&summary.scene_id),
+                    Some((&summary.id, &summary.version)),
+                )?;
                 Script::new(&scenario).map_err(|error| {
                     tracing::warn!(%error, scenario = %scenario.id, "scenario script could not be initialized");
                     CatalogDiagnostic::Script(ScriptDiagnostic::from(&error))

@@ -4,10 +4,15 @@ use crate::session_host::Action as SessionAction;
 use crate::test_support::Scratch;
 use std::error::Error;
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 fn new_scratch() -> Result<Scratch, std::io::Error> {
     Scratch::new("aoidos-workshop-test")
+}
+
+fn story_file(package: &Path, name: &str) -> PathBuf {
+    package.join("scenes/story").join(name)
 }
 
 fn update_until(app: &mut App, ready: impl Fn(&World) -> bool) -> Result<(), Box<dyn Error>> {
@@ -244,14 +249,18 @@ fn handwritten_package_exposes_title_and_hides_template_fields()
 -> Result<(), Box<dyn std::error::Error>> {
     let source = std::path::Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../scenarios/tea-at-the-ferry"
+        "/../../scenarios/verification"
     ));
-    let draft = Draft::open(source)?;
+    let draft = Draft::open(source, None)?;
     let visible: Vec<_> = fields(&draft, UiLocale::English)
         .map(|(_, label, _)| label)
         .collect();
     assert_eq!(visible, ["ID", "Version", "Title"]);
     assert_eq!(fields(&Draft::default(), UiLocale::English).count(), 8);
+    let letter = historia_core::Id::new("letter")?;
+    let selected = Draft::open(source, Some(&letter))?;
+    assert_eq!(selected.scene_id, "letter");
+    assert_eq!(selected.title, "小镇来信");
     Ok(())
 }
 
@@ -260,7 +269,7 @@ fn preview_resume_keeps_draft_and_trace_but_fresh_menu_entry_reloads_package()
 -> Result<(), Box<dyn Error>> {
     let source = PathBuf::from(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../scenarios/tea-at-the-ferry"
+        "/../../scenarios/verification"
     ));
     let mut app = working_editor(WorkshopOpenRequest {
         open: Some(source.clone()),
@@ -306,7 +315,7 @@ fn preview_resume_keeps_draft_and_trace_but_fresh_menu_entry_reloads_package()
     request.fresh = true;
     open_editor(&mut app)?;
     let editor = app.world().resource::<Editor>();
-    assert_eq!(editor.draft.id, "tea-at-the-ferry-copy");
+    assert_eq!(editor.draft.id, "verification-copy");
     assert!(editor.published_path.is_none());
     Ok(())
 }
@@ -478,7 +487,7 @@ fn duplicate_save_reuses_the_published_path_without_starting_a_job() {
 fn save_uses_latest_source_and_refuses_to_publish_invalid_source() -> Result<(), Box<dyn Error>> {
     let scratch = new_scratch()?;
     let path = Draft::default().publish(&scratch.0)?;
-    let entry = path.join("main.luau");
+    let entry = story_file(&path, "main.luau");
     let script = fs::read_to_string(&entry)?;
     fs::write(&entry, format!("{script}\n-- 第一版手写规则\n"))?;
     let mut app = working_editor(WorkshopOpenRequest {
@@ -491,7 +500,7 @@ fn save_uses_latest_source_and_refuses_to_publish_invalid_source() -> Result<(),
 
     let updated = format!("{script}\n-- 第二版手写规则\n");
     fs::write(&entry, &updated)?;
-    let world_path = path.join("world.toml");
+    let world_path = story_file(&path, "world.toml");
     let edited_world = format!("{}\n# 外部世界数据编辑\n", fs::read_to_string(&world_path)?);
     fs::write(&world_path, &edited_world)?;
     {
@@ -512,7 +521,7 @@ fn save_uses_latest_source_and_refuses_to_publish_invalid_source() -> Result<(),
     );
     assert_eq!(scenario.scene, village_scene());
     assert_eq!(
-        fs::read_to_string(published.join("world.toml"))?,
+        fs::read_to_string(story_file(&published, "world.toml"))?,
         edited_world
     );
 
@@ -533,7 +542,8 @@ fn save_uses_latest_source_and_refuses_to_publish_invalid_source() -> Result<(),
         matches!(
             &source.status,
             SourceStatus::Invalid(super::source::SourceIssue::Validation(error))
-                if error.starts_with("my-story · main.luau") && error.contains("syntax error")
+                if error.starts_with("my-story · scenes/story/main.luau")
+                    && error.contains("syntax error")
         )
     }));
     assert!(!app.world().resource::<WorkshopCommand>().rescan);
@@ -590,7 +600,7 @@ fn watched_source_changes_only_future_previews_and_preserves_draft_edits()
 
     let scratch = new_scratch()?;
     let source = Draft::default().publish(&scratch.0)?;
-    let entry = source.join("main.luau");
+    let entry = story_file(&source, "main.luau");
     let original_script = fs::read_to_string(&entry)?;
     let first = format!("{original_script}\n-- 初始来源\n");
     fs::write(&entry, &first)?;
@@ -690,7 +700,7 @@ fn source_watcher_keeps_validating_during_workshop_preview() -> Result<(), Box<d
 
     let scratch = new_scratch()?;
     let path = Draft::default().publish(&scratch.0)?;
-    let entry = path.join("main.luau");
+    let entry = story_file(&path, "main.luau");
     let script = fs::read_to_string(&entry)?;
     fs::write(&entry, format!("{script}\n-- 手写来源\n"))?;
     let mut editor_app = working_editor(WorkshopOpenRequest {
@@ -811,7 +821,7 @@ fn source_changed_during_preview_and_publish_revalidates_and_retries() -> Result
 {
     let scratch = new_scratch()?;
     let source_dir = Draft::default().publish(&scratch.0)?;
-    let entry = source_dir.join("main.luau");
+    let entry = story_file(&source_dir, "main.luau");
     let script = fs::read_to_string(&entry)?;
     let updated_script = format!("{script}\n-- 重试后的最新来源\n");
 

@@ -5,7 +5,7 @@ mod world;
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
 use std::fs;
@@ -28,8 +28,10 @@ pub const MANIFEST_FILE: &str = "scenario.toml";
 pub const WORLD_FILE: &str = "world.toml";
 /// API v3 剧本包的可选锚点声明文件名。
 pub const ANCHORS_FILE: &str = "anchors.toml";
-/// 受管剧本包的可选场景文件名。
+/// 受管剧本包的可选布局文件名。它描述格子上的素材，不是叙事场景。
 pub const SCENE_FILE: &str = "scene.toml";
+/// 叙事场景目录名。每个子目录有自己的世界、入口和词表。
+pub const SCENES_DIR: &str = "scenes";
 /// 受管剧本包的词表子目录名。
 pub const LOCALE_DIR: &str = "locales";
 /// 受支持的包清单格式版本。
@@ -43,6 +45,8 @@ pub const MAX_TEXT_BYTES: usize = 1024 * 1024;
 #[derive(Clone, Debug)]
 pub struct Scenario {
     pub id: Id,
+    /// 本次加载的叙事场景。
+    pub scene_id: Id,
     pub version: String,
     pub api_version: u32,
     pub title_key: String,
@@ -142,6 +146,8 @@ pub fn option_key(option: &Id) -> String {
 pub struct ScenarioSummary {
     pub root: PathBuf,
     pub id: Id,
+    /// 这一条目录项对应的叙事场景。
+    pub scene_id: Id,
     pub version: String,
     pub title_key: String,
     pub default_locale: String,
@@ -200,6 +206,7 @@ pub enum PackageError {
         other: PathBuf,
         id: Id,
         version: String,
+        scene: Id,
     },
 }
 
@@ -225,9 +232,10 @@ impl fmt::Display for PackageError {
                 other,
                 id,
                 version,
+                scene,
             } => write!(
                 formatter,
-                "{}: duplicate scenario {id} version {version}, also at {}",
+                "{}: duplicate scenario {id} scene {scene} version {version}, also at {}",
                 path.display(),
                 other.display()
             ),
@@ -246,33 +254,79 @@ impl Error for PackageError {
     }
 }
 
-/// 校验包目录并读取 UTF-8 入口。在脚本宿主中编译入口。
+/// 校验包目录并读取 `default_scene` 的 UTF-8 入口。
 ///
 /// # Errors
 /// 文件无法读取、版本不受支持或数据校验失败时返回带来源路径的诊断。
 pub fn load(path: &Path) -> Result<Scenario, PackageError> {
-    let root = canonical_directory(path)?;
-    let mut files = PackageFiles::new(&root);
-    let layout = collect_layout(&mut files)?;
-    let (scenario, _) = read_scenario(&mut files, layout)?;
+    load_scene(path, None)
+}
+
+/// 读取指定叙事场景。`scene` 为空时与 [`load`] 相同。
+///
+/// # Errors
+/// 与 [`load`] 相同。请求的场景未声明时返回 [`PackageError::Invalid`]。
+pub fn load_scene(path: &Path, scene: Option<&Id>) -> Result<Scenario, PackageError> {
+    let (scenario, _) = read_package(path, scene)?;
     Ok(scenario)
 }
 
-/// 加载剧本并保留作者重写包时所需的受管路径和原始文本。
+/// 按场景 ID 文本读取叙事场景。`scene` 为空时与 [`load`] 相同。
 ///
 /// # Errors
-/// 与 [`load`] 相同。
-pub fn load_with_sources(path: &Path) -> Result<(Scenario, PackageSources), PackageError> {
+/// 与 [`load_scene`] 相同。场景 ID 不合法时返回 [`PackageError::Invalid`]。
+pub fn load_scene_named(path: &Path, scene: Option<&str>) -> Result<Scenario, PackageError> {
+    let scene = scene
+        .map(|scene| parse_id(path, "scene", scene.to_owned()))
+        .transpose()?;
+    load_scene(path, scene.as_ref())
+}
+
+/// 读取包里的每个场景。
+///
+/// # Errors
+/// 与 [`load`] 相同。任一场景失败时不返回其余场景。
+pub fn load_all(path: &Path) -> Result<Vec<Scenario>, PackageError> {
     let root = canonical_directory(path)?;
     let mut files = PackageFiles::new(&root);
-    let layout = collect_layout(&mut files)?;
+    let manifest = Manifest::validate(
+        root.join(MANIFEST_FILE),
+        files.toml(Path::new(MANIFEST_FILE))?,
+    )?;
+    let scenes = manifest
+        .scenes
+        .iter()
+        .map(|scene| scene.id.clone())
+        .collect::<Vec<_>>();
+    drop(files);
+    scenes
+        .iter()
+        .map(|scene| load_scene(&root, Some(scene)))
+        .collect()
+}
+
+/// 加载指定场景，并保留作者重写包时所需的受管路径和原始文本。
+///
+/// `scene` 为空时加载 `default_scene`。
+///
+/// # Errors
+/// 与 [`load_scene`] 相同。
+pub fn load_with_sources(
+    path: &Path,
+    scene: Option<&Id>,
+) -> Result<(Scenario, PackageSources), PackageError> {
+    let root = canonical_directory(path)?;
+    let mut files = PackageFiles::new(&root);
+    let layout = collect_layout(&mut files, scene)?;
     let paths = layout.managed_paths();
     let editor_schema = layout.manifest.editor_schema;
     let has_anchors = layout.has_anchors;
+    let world_file = layout.world_file.clone();
+    let anchors_file = layout.anchors_file.clone();
     let (scenario, catalog_paths) = read_scenario(&mut files, layout)?;
-    let world = files.take_text(Path::new(WORLD_FILE))?;
+    let world = files.take_text(&world_file)?;
     let anchors = has_anchors
-        .then(|| files.take_text(Path::new(ANCHORS_FILE)))
+        .then(|| files.take_text(&anchors_file))
         .transpose()?;
     let catalogs = catalog_paths
         .into_iter()
@@ -291,21 +345,33 @@ pub fn load_with_sources(path: &Path) -> Result<(Scenario, PackageSources), Pack
     Ok((scenario, sources))
 }
 
+fn read_package(
+    path: &Path,
+    scene: Option<&Id>,
+) -> Result<(Scenario, BTreeMap<String, PathBuf>), PackageError> {
+    let root = canonical_directory(path)?;
+    let mut files = PackageFiles::new(&root);
+    let layout = collect_layout(&mut files, scene)?;
+    read_scenario(&mut files, layout)
+}
+
 fn read_scenario(
     files: &mut PackageFiles<'_>,
     layout: PackageLayout,
 ) -> Result<(Scenario, BTreeMap<String, PathBuf>), PackageError> {
     let root = files.root;
+    let title_key = layout.title_key.clone();
     let loaded_catalogs = catalogs::load(
         files,
         layout.locale_files,
         &layout.manifest.default_locale,
-        &layout.manifest.title_key,
+        &title_key,
     )?;
     let catalogs = loaded_catalogs.messages;
     let catalog_paths = loaded_catalogs.paths;
     let (mut world, triggers) = world::load(
         files,
+        &layout.world_file,
         catalogs[&layout.manifest.default_locale].keys().cloned(),
         layout.manifest.api_version,
     )?;
@@ -322,27 +388,28 @@ fn read_scenario(
         &world,
     )?;
     let anchors = if layout.has_anchors {
-        anchors::load(files, &mut world, &triggers)?
+        anchors::load(files, &layout.anchors_file, &mut world, &triggers)?
     } else {
         AnchorProgram::default()
     };
-    let source = files.text(&layout.manifest.entry_path)?.to_owned();
-    let scene = if layout.has_scene {
-        load_scene(files)?
+    let source = files.text(&layout.entry_path)?.to_owned();
+    let scene = if layout.has_layout {
+        load_layout(files, &layout.layout_file)?
     } else {
         Scene::default()
     };
     let digest = files.digest();
     let scenario = Scenario {
         id: layout.manifest.id,
+        scene_id: layout.scene_id,
         version: layout.manifest.version,
         api_version: layout.manifest.api_version,
-        title_key: layout.manifest.title_key,
+        title_key,
         default_locale: layout.manifest.default_locale,
         world,
         triggers,
         catalogs,
-        entry_path: layout.manifest.entry_path,
+        entry_path: layout.entry_path,
         source,
         scene,
         anchors: Arc::new(anchors),
@@ -365,23 +432,29 @@ pub fn discover(root: &Path) -> Result<Vec<Result<ScenarioSummary, PackageError>
         if path.file_name().is_some_and(|name| name == STAGING_DIR) {
             continue;
         }
-        let summary = match discover_one(&root, &path) {
-            Ok(Some(summary)) => summary,
+        let summaries = match discover_one(&root, &path) {
+            Ok(Some(summaries)) => summaries,
             Ok(None) => continue,
             Err(error) => {
                 results.push(Err(error));
                 continue;
             }
         };
-        versions
-            .entry((summary.id.clone(), summary.version.clone()))
-            .or_default()
-            .push((results.len(), path));
-        results.push(Ok(summary));
+        for summary in summaries {
+            versions
+                .entry((
+                    summary.id.clone(),
+                    summary.version.clone(),
+                    summary.scene_id.clone(),
+                ))
+                .or_default()
+                .push((results.len(), path.clone()));
+            results.push(Ok(summary));
+        }
     }
 
-    // 每一份重复清单都必须从可选集合移除，即使它最先被发现。
-    for ((id, version), copies) in versions {
+    // 同一包的不同场景不是重复版本。同一场景出现多份时，每一份都从可选集合移除。
+    for ((id, version, scene), copies) in versions {
         let [(_, first), (_, second), ..] = copies.as_slice() else {
             continue;
         };
@@ -392,13 +465,14 @@ pub fn discover(root: &Path) -> Result<Vec<Result<ScenarioSummary, PackageError>
                 other: other.clone(),
                 id: id.clone(),
                 version: version.clone(),
+                scene: scene.clone(),
             });
         }
     }
     Ok(results)
 }
 
-fn discover_one(root: &Path, path: &Path) -> Result<Option<ScenarioSummary>, PackageError> {
+fn discover_one(root: &Path, path: &Path) -> Result<Option<Vec<ScenarioSummary>>, PackageError> {
     let file_type = fs::symlink_metadata(path)
         .map_err(|source| io_error(path, source))?
         .file_type();
@@ -411,20 +485,35 @@ fn discover_one(root: &Path, path: &Path) -> Result<Option<ScenarioSummary>, Pac
         return Ok(None);
     }
     let manifest = Manifest::load(&target)?;
-    let (titles, title_diagnostics) = read_titles(&target, &manifest);
-    Ok(Some(ScenarioSummary {
-        root: path.to_path_buf(),
-        id: manifest.id,
-        version: manifest.version,
-        title_key: manifest.title_key,
-        default_locale: manifest.default_locale,
-        titles,
-        title_diagnostics,
-    }))
+    let mut summaries = Vec::with_capacity(manifest.scenes.len());
+    for scene in manifest.scenes {
+        let (titles, title_diagnostics) = read_titles(
+            &target,
+            &scene.title_key,
+            &manifest.default_locale,
+            &scene.directory.join(LOCALE_DIR),
+        );
+        summaries.push(ScenarioSummary {
+            root: path.to_path_buf(),
+            id: manifest.id.clone(),
+            scene_id: scene.id,
+            version: manifest.version.clone(),
+            title_key: scene.title_key,
+            default_locale: manifest.default_locale.clone(),
+            titles,
+            title_diagnostics,
+        });
+    }
+    Ok(Some(summaries))
 }
 
-fn read_titles(root: &Path, manifest: &Manifest) -> (BTreeMap<String, String>, Vec<String>) {
-    let locale_files = match catalogs::locale_files(root) {
+fn read_titles(
+    root: &Path,
+    title_key: &str,
+    default_locale: &str,
+    locale_dir: &Path,
+) -> (BTreeMap<String, String>, Vec<String>) {
+    let locale_files = match catalogs::locale_files(root, locale_dir) {
         Ok(files) => files,
         Err(error) => {
             return (BTreeMap::new(), vec![error.to_string()]);
@@ -439,7 +528,7 @@ fn read_titles(root: &Path, manifest: &Manifest) -> (BTreeMap<String, String>, V
     for catalogs::LocaleFile { locale, relative } in locale_files.files {
         match read_toml::<catalogs::CatalogData>(root, &relative) {
             Ok(catalog) if !locale_files.collisions.contains(&locale) => {
-                let Some(title) = catalog.messages.get(&manifest.title_key) else {
+                let Some(title) = catalog.messages.get(title_key) else {
                     continue;
                 };
                 titles.insert(locale, title.clone());
@@ -448,12 +537,10 @@ fn read_titles(root: &Path, manifest: &Manifest) -> (BTreeMap<String, String>, V
             Err(error) => diagnostics.push(error.to_string()),
         }
     }
-    if !titles.contains_key(&manifest.default_locale) {
+    if !titles.contains_key(default_locale) {
         diagnostics.push(format!(
-            "{}: missing title key {:?} for default locale {}",
-            root.join("locales").display(),
-            manifest.title_key,
-            manifest.default_locale,
+            "{}: missing title key {title_key:?} for default locale {default_locale}",
+            root.join(locale_dir).display(),
         ));
     }
     (titles, diagnostics)
@@ -473,14 +560,30 @@ fn directory_paths(directory: &Path) -> Result<(Vec<PathBuf>, Vec<PackageError>)
     Ok((paths, errors))
 }
 
+#[derive(Clone)]
+struct SceneDecl {
+    id: Id,
+    title_key: String,
+    entry_path: PathBuf,
+    directory: PathBuf,
+}
+
 struct Manifest {
     id: Id,
     version: String,
     api_version: u32,
     default_locale: String,
-    title_key: String,
-    entry_path: PathBuf,
+    scenes: Vec<SceneDecl>,
+    default_scene: Id,
     editor_schema: Option<u32>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SceneDeclData {
+    id: String,
+    title_key: String,
+    entry: String,
 }
 
 #[derive(Deserialize)]
@@ -492,7 +595,8 @@ struct ManifestData {
     api_version: u32,
     default_locale: String,
     title_key: String,
-    entry: String,
+    default_scene: String,
+    scenes: Vec<SceneDeclData>,
     #[serde(default)]
     editor_schema: Option<u32>,
 }
@@ -530,16 +634,76 @@ impl Manifest {
         }
         catalogs::validate_key(&path, &data.title_key)?;
         let default_locale = catalogs::validate_language(&path, &data.default_locale)?;
+        let root = path
+            .parent()
+            .map(Path::to_path_buf)
+            .ok_or_else(|| invalid(&path, "manifest has no directory"))?;
+        let (scenes, default_scene) =
+            scene_declarations(&path, &root, data.default_scene, data.scenes)?;
         Ok(Self {
             id: parse_id(&path, "id", data.id)?,
             version: data.version,
             api_version: data.api_version,
             default_locale,
-            title_key: data.title_key,
-            entry_path: entry_path(&path, &data.entry)?,
+            scenes,
+            default_scene,
             editor_schema: data.editor_schema,
         })
     }
+}
+
+fn scene_declarations(
+    manifest: &Path,
+    root: &Path,
+    default_scene: String,
+    scenes: Vec<SceneDeclData>,
+) -> Result<(Vec<SceneDecl>, Id), PackageError> {
+    if scenes.is_empty() {
+        return Err(invalid(manifest, "package requires [[scenes]]"));
+    }
+    if optional_file(&root.join(WORLD_FILE))? {
+        return Err(invalid(
+            &root.join(WORLD_FILE),
+            "move world.toml into each scene directory",
+        ));
+    }
+    if optional_file(&root.join(LOCALE_DIR))? {
+        return Err(invalid(
+            &root.join(LOCALE_DIR),
+            "move locales into each scene directory",
+        ));
+    }
+    let mut seen = BTreeSet::new();
+    let mut declared = Vec::with_capacity(scenes.len());
+    for scene in scenes {
+        catalogs::validate_key(manifest, &scene.title_key)?;
+        let id = parse_id(manifest, "scenes.id", scene.id)?;
+        if !seen.insert(id.clone()) {
+            return Err(invalid(manifest, format_args!("duplicate scene {id}")));
+        }
+        let directory = PathBuf::from(SCENES_DIR).join(id.as_str());
+        let entry_path = entry_path(manifest, &scene.entry)?;
+        if !entry_path.starts_with(&directory) {
+            return Err(invalid(
+                manifest,
+                format_args!("scene {id} entry must stay inside {}", directory.display()),
+            ));
+        }
+        declared.push(SceneDecl {
+            id,
+            title_key: scene.title_key,
+            entry_path,
+            directory,
+        });
+    }
+    let default_scene = parse_id(manifest, "default_scene", default_scene)?;
+    if !seen.contains(&default_scene) {
+        return Err(invalid(
+            manifest,
+            format_args!("default_scene {default_scene} is not declared"),
+        ));
+    }
+    Ok((declared, default_scene))
 }
 
 fn entry_path(manifest: &Path, value: &str) -> Result<PathBuf, PackageError> {
@@ -679,8 +843,14 @@ fn canonical_directory(path: &Path) -> Result<PathBuf, PackageError> {
 
 struct PackageLayout {
     manifest: Manifest,
+    scene_id: Id,
+    title_key: String,
+    entry_path: PathBuf,
+    world_file: PathBuf,
+    layout_file: PathBuf,
+    anchors_file: PathBuf,
     locale_files: Vec<catalogs::LocaleFile>,
-    has_scene: bool,
+    has_layout: bool,
     has_anchors: bool,
 }
 
@@ -689,37 +859,75 @@ impl PackageLayout {
         let mut paths = Vec::with_capacity(self.locale_files.len() + 5);
         paths.push(PathBuf::from(MANIFEST_FILE));
         paths.extend(self.locale_files.iter().map(|file| file.relative.clone()));
-        paths.push(PathBuf::from(WORLD_FILE));
-        paths.push(self.manifest.entry_path.clone());
-        if self.has_scene {
-            paths.push(PathBuf::from(SCENE_FILE));
+        paths.push(self.world_file.clone());
+        paths.push(self.entry_path.clone());
+        if self.has_layout {
+            paths.push(self.layout_file.clone());
         }
         if self.has_anchors {
-            paths.push(PathBuf::from(ANCHORS_FILE));
+            paths.push(self.anchors_file.clone());
         }
         paths
     }
 }
 
-fn collect_layout(files: &mut PackageFiles<'_>) -> Result<PackageLayout, PackageError> {
+fn collect_layout(
+    files: &mut PackageFiles<'_>,
+    requested: Option<&Id>,
+) -> Result<PackageLayout, PackageError> {
     let root = files.root;
     let manifest = Manifest::validate(
         root.join(MANIFEST_FILE),
         files.toml(Path::new(MANIFEST_FILE))?,
     )?;
-    let locales = catalogs::locale_files(root)?;
+    let (scene_id, title_key, directory, entry_path) = selected_scene(root, &manifest, requested)?;
+    let locale_dir = directory.join(LOCALE_DIR);
+    let locales = catalogs::locale_files(root, &locale_dir)?;
     if let Some(error) = locales.diagnostics.into_iter().next() {
         return Err(error);
     }
-    let has_scene = optional_file(&root.join(SCENE_FILE))?;
+    let world_file = directory.join(WORLD_FILE);
+    let layout_file = directory.join(SCENE_FILE);
+    let anchors_file = directory.join(ANCHORS_FILE);
+    let has_layout = optional_file(&root.join(&layout_file))?;
     let has_anchors =
-        manifest.api_version >= ANCHORS_API_VERSION && optional_file(&root.join(ANCHORS_FILE))?;
+        manifest.api_version >= ANCHORS_API_VERSION && optional_file(&root.join(&anchors_file))?;
     Ok(PackageLayout {
         manifest,
+        scene_id,
+        title_key,
+        entry_path,
+        world_file,
+        layout_file,
+        anchors_file,
         locale_files: locales.files,
-        has_scene,
+        has_layout,
         has_anchors,
     })
+}
+
+fn selected_scene(
+    root: &Path,
+    manifest: &Manifest,
+    requested: Option<&Id>,
+) -> Result<(Id, String, PathBuf, PathBuf), PackageError> {
+    let manifest_path = root.join(MANIFEST_FILE);
+    let manifest_path = manifest_path.as_path();
+    let scene_id = match requested {
+        Some(scene) => scene.clone(),
+        None => manifest.default_scene.clone(),
+    };
+    let scene = manifest
+        .scenes
+        .iter()
+        .find(|scene| scene.id == scene_id)
+        .ok_or_else(|| invalid(manifest_path, format_args!("unknown scene {scene_id}")))?;
+    Ok((
+        scene.id.clone(),
+        scene.title_key.clone(),
+        scene.directory.clone(),
+        scene.entry_path.clone(),
+    ))
 }
 
 fn optional_file(path: &Path) -> Result<bool, PackageError> {
@@ -730,14 +938,16 @@ fn optional_file(path: &Path) -> Result<bool, PackageError> {
     }
 }
 
-/// 读取并计算包受管文件内容的摘要，可与 [`Scenario::content_digest`] 比较。
+/// 读取并计算指定场景受管文件的摘要，可与 [`Scenario::content_digest`] 比较。
+///
+/// `scene` 为空时计算 `default_scene`。
 ///
 /// # Errors
 /// 清单无效、受管布局非法或文件无法读取时返回带来源路径的诊断。
-pub fn source_digest(path: &Path) -> Result<String, PackageError> {
+pub fn source_digest(path: &Path, scene: Option<&Id>) -> Result<String, PackageError> {
     let root = canonical_directory(path)?;
     let mut files = PackageFiles::new(&root);
-    let layout = collect_layout(&mut files)?;
+    let layout = collect_layout(&mut files, scene)?;
     for relative in layout.managed_paths() {
         files.text(&relative)?;
     }
@@ -754,11 +964,11 @@ pub(super) fn contained_path(root: &Path, path: &Path) -> Result<PathBuf, Packag
     Ok(target)
 }
 
-fn load_scene(files: &mut PackageFiles<'_>) -> Result<Scene, PackageError> {
-    let scene: Scene = files.toml(Path::new(SCENE_FILE))?;
+fn load_layout(files: &mut PackageFiles<'_>, layout_file: &Path) -> Result<Scene, PackageError> {
+    let scene: Scene = files.toml(layout_file)?;
     scene
         .validate()
-        .map_err(|detail| invalid(&files.root.join(SCENE_FILE), detail))?;
+        .map_err(|detail| invalid(&files.root.join(layout_file), detail))?;
     Ok(scene)
 }
 

@@ -343,16 +343,28 @@ fn test_desktop_features(project: &Project) -> Result {
 }
 
 pub(super) fn scenario(path: &Path) -> Result {
-    let scenario = historia_luau::load(path)?;
-    historia_luau::Script::new(&scenario)?;
-    println!("已校验剧本 {} {}", scenario.id, scenario.version);
+    let loaded = historia_luau::load_all(path)?;
+    if loaded.is_empty() {
+        return Err("没有可校验的场景".into());
+    }
+    for scenario in loaded {
+        historia_luau::Script::new(&scenario)?;
+        println!(
+            "已校验剧本 {} 场景 {} {}",
+            scenario.id, scenario.scene_id, scenario.version
+        );
+    }
     Ok(())
 }
 
 pub(super) fn scenarios(project: &Project) -> Result {
     for root in POSITIVE_PACKAGE_ROOTS {
+        let mut seen = BTreeSet::new();
         for package in historia_luau::discover(&project.root().join(root))? {
-            scenario(&package?.root)?;
+            let summary = package?;
+            if seen.insert(summary.root.clone()) {
+                scenario(&summary.root)?;
+            }
         }
     }
     Ok(())

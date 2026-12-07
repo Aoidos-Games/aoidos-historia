@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use historia_core::Id;
 use historia_luau::Scenario;
 use historia_workshop::{
     Draft, SourceCheck, SourceFingerprint, VerifiedSource, WorkshopError, check_source,
@@ -30,6 +31,7 @@ pub(super) enum SourceIssue {
 
 pub(super) struct SourceWatch {
     pub(super) path: PathBuf,
+    scene: Option<Id>,
     pub(super) opened: Option<Draft>,
     pub(super) status: SourceStatus,
     fingerprint: Option<SourceFingerprint>,
@@ -41,9 +43,10 @@ pub(super) struct SourceWatch {
 }
 
 impl SourceWatch {
-    pub(super) fn new(path: PathBuf) -> Self {
+    pub(super) fn new(path: PathBuf, scene: Option<Id>) -> Self {
         Self {
             path,
+            scene,
             opened: None,
             status: SourceStatus::Checking,
             fingerprint: None,
@@ -156,12 +159,13 @@ impl SourceWatch {
     fn spawn_check(&mut self) -> bool {
         let force = std::mem::take(&mut self.requested);
         let path = self.path.clone();
+        let scene = self.scene.clone();
         let previous = self.fingerprint.clone();
         let (sender, receiver) = mpsc::channel();
         match thread::Builder::new()
             .name("historia-workshop-validate".to_owned())
             .spawn(move || {
-                let result = check_source(&path, previous.as_ref(), force);
+                let result = check_source(&path, scene.as_ref(), previous.as_ref(), force);
                 let _ = sender.send(result);
             }) {
             Ok(_) => {
@@ -181,6 +185,7 @@ impl SourceWatch {
     pub(super) fn candidate(&self) -> Option<SourceCandidate> {
         Some(SourceCandidate {
             path: self.path.clone(),
+            scene: self.scene.clone(),
             fingerprint: self.fingerprint.clone()?,
             opened: self.opened.clone()?,
             verified: Arc::clone(self.verified.as_ref()?),
@@ -190,6 +195,7 @@ impl SourceWatch {
 
 pub(super) struct SourceCandidate {
     path: PathBuf,
+    scene: Option<Id>,
     fingerprint: SourceFingerprint,
     opened: Draft,
     verified: Arc<VerifiedSource>,
@@ -220,7 +226,7 @@ impl SourceCandidate {
             .verified
             .prepare_preview(&self.opened, draft)
             .map_err(WorkFailure::from);
-        if source_fingerprint(&self.path) != self.fingerprint {
+        if source_fingerprint(&self.path, self.scene.as_ref()) != self.fingerprint {
             WorkResult::SourceChanged
         } else {
             WorkResult::Complete(result)

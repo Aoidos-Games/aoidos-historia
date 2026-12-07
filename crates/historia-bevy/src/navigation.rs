@@ -3,6 +3,9 @@
 #[cfg(feature = "workshop")]
 use std::path::PathBuf;
 
+#[cfg(feature = "workshop")]
+use historia_core::Id;
+
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub(crate) enum Page {
     #[default]
@@ -13,13 +16,14 @@ pub(crate) enum Page {
     Workshop,
 }
 
-/// 菜单发往工坊的单向打开请求，仅携带目录与打开模式路径参数。
+/// 菜单发往工坊的单向打开请求。`scene` 指定要编辑的叙事场景，为空时打开包的 `default_scene`。
 #[cfg(feature = "workshop")]
 #[derive(Default)]
 pub(crate) struct WorkshopOpenRequest {
     pub catalog: Option<PathBuf>,
     pub official_catalog: Option<PathBuf>,
     pub open: Option<PathBuf>,
+    pub scene: Option<Id>,
     pub copy: bool,
     pub fresh: bool,
 }

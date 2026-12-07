@@ -1,8 +1,0 @@
-[messages]
-"scene.title" = "Market at Dawn"
-"event.opening" = "At first light, the market shutters open one by one. An herbalist is unloading a cart alone as the opening gong sounds at the far end of the lane."
-"choice.reply" = "How will you spend the morning?"
-"option.left" = "Help unload the cart"
-"option.right" = "Follow the gong into the market"
-"ending.left" = "You carry the last basket inside. The herbalist offers you a cup of hot tea and invites you back tomorrow."
-"ending.right" = "You reach the opening stalls in time to buy a warm flatbread. On your way back, you make a note of the herbalist's door number."

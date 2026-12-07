@@ -23,6 +23,8 @@ pub enum RunStop {
 #[derive(Debug, Serialize)]
 pub struct RunReport<'a> {
     pub package: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scene: Option<&'a str>,
     pub version: &'a str,
     pub digest: &'a str,
     #[serde(serialize_with = "serialize_seed")]
@@ -66,6 +68,7 @@ pub fn run_scenario<'a>(
 ) -> RunReport<'a> {
     let mut report = RunReport {
         package: scenario.id.as_str(),
+        scene: Some(scenario.scene_id.as_str()),
         version: &scenario.version,
         digest: scenario.content_digest(),
         seed,
@@ -242,7 +245,8 @@ mod tests {
     use crate::test_support::Scratch;
 
     fn write_test_package(root: &Path, entry_source: &str) -> Scenario {
-        fs::create_dir_all(root.join("locales")).expect("create locales");
+        let scene = root.join("scenes/main");
+        fs::create_dir_all(scene.join("locales")).expect("create locales");
         fs::write(
             root.join("scenario.toml"),
             r#"
@@ -252,12 +256,17 @@ schema_version = 1
 api_version = 2
 default_locale = "zh-Hans"
 title_key = "scene.title"
-entry = "main.luau"
+default_scene = "main"
+
+[[scenes]]
+id = "main"
+title_key = "scene.title"
+entry = "scenes/main/main.luau"
 "#,
         )
         .expect("write manifest");
         fs::write(
-            root.join("world.toml"),
+            scene.join("world.toml"),
             r#"
 protagonist = "player"
 people = ["player"]
@@ -273,7 +282,7 @@ minute = 0
         )
         .expect("write world");
         fs::write(
-            root.join("locales/zh-Hans.toml"),
+            scene.join("locales/zh-Hans.toml"),
             r#"
 [messages]
 "scene.title" = "试跑示例"
@@ -284,7 +293,7 @@ minute = 0
 "#,
         )
         .expect("write catalog");
-        fs::write(root.join("main.luau"), entry_source).expect("write entry");
+        fs::write(scene.join("main.luau"), entry_source).expect("write entry");
         load(root).expect("load test scenario")
     }
 

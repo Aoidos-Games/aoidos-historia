@@ -3,32 +3,41 @@
 内置与用户剧本共享目录格式、加载器与校验流程。运行一次经历时激活一个剧本包，已安装的其他包可单独新开。首版以目录作为分发单位。
 
 ```text
-town-letter/
+verification/
 ├── scenario.toml
-├── world.toml
-├── main.luau
-├── scene.toml
-└── locales/
-    ├── zh-Hans.toml
-    └── en.toml
+└── scenes/
+    ├── ferry/
+    │   ├── world.toml
+    │   ├── main.luau
+    │   ├── scene.toml
+    │   └── locales/
+    │       ├── zh-Hans.toml
+    │       └── en.toml
+    └── letter/
+        ├── world.toml
+        ├── main.luau
+        └── locales/
+            └── zh-Hans.toml
 ```
+
+每个包都要声明 `default_scene` 和至少一个 `[[scenes]]`。叙事文件放在 `scenes/<场景 ID>/`。包根不放 `world.toml` 或 `locales/`。一个包的 `api_version` 适用于其中每个场景。
 
 | 文件 | 内容 |
 | --- | --- |
-| `scenario.toml` | 稳定包 ID、内容版本、`schema_version`、`api_version`、默认语言、显示键和入口文件相对路径 |
-| `world.toml` | 人物与初始事实、关系、事件定义、选项 ID、初始排程及其本地化引用 |
-| `main.luau` | 规则入口函数。接受事件与只读上下文，返回有序命令数组 |
-| `anchors.toml` | 可选的历史锚点窗口、条件、结局和证据。由 API v3 加载 |
-| `scene.toml` | 可选的场景布局。每个 `[[objects]]` 指定一个内置素材 `kind` 和整数坐标 `x`、`y` |
-| `locales/` | 按[本地化契约](../i18n/message-catalogs.md)维护的剧本词条 |
+| `scenario.toml` | 稳定包 ID、内容版本、`schema_version`、`api_version`、默认语言、包级显示键、`default_scene`，以及每个场景的 ID、显示键和入口 |
+| `scenes/<id>/world.toml` | 该场景的人物与初始事实、关系、事件定义、选项 ID、初始排程及其本地化引用 |
+| `scenes/<id>/*.luau` | 该场景的规则入口。接受事件与只读上下文，返回有序命令数组。路径必须留在 `scenes/<id>/` 内 |
+| `scenes/<id>/anchors.toml` | 可选的历史锚点窗口、条件、结局和证据。由 API v3 加载 |
+| `scenes/<id>/scene.toml` | 可选的 8×6 布局。每个 `[[objects]]` 指定一个内置素材 `kind` 和整数坐标 `x`、`y` |
+| `scenes/<id>/locales/` | 按[本地化契约](../i18n/message-catalogs.md)维护的该场景词条 |
 
-`scenario.toml` 使用 `id`、`version`、`schema_version`、`api_version`、`default_locale`、`title_key` 和 `entry`。`world.toml` 使用 `protagonist` 与 `people` 声明人物，`events` 声明事件 ID，`[facts]` 记录初始值，`[relationships]` 记录主角对人物的初始关系，`[choices]` 把选择 ID 映射到可用选项，`[[schedule]]` 按 `event` 和 `minute` 描述初始排程。词表文件使用 `[messages]` 表。默认词表必须包含标题的 `title_key`、每个选择的 `choice.<ID>` 和每个选项的 `option.<ID>`。
+`scenario.toml` 使用 `id`、`version`、`schema_version`、`api_version`、`default_locale`、`title_key`、`default_scene` 和 `[[scenes]]`。每个场景声明 `id`、`title_key` 和 `entry`。包级 `title_key` 须是合法词条键；菜单标题使用各场景自己的 `title_key`。`world.toml` 使用 `protagonist` 与 `people` 声明人物，`events` 声明事件 ID，`[facts]` 记录初始值，`[relationships]` 记录主角对人物的初始关系，`[choices]` 把选择 ID 映射到可用选项，`[[schedule]]` 按 `event` 和 `minute` 描述初始排程。词表文件使用 `[messages]` 表。场景默认词表必须包含该场景标题的 `title_key`、每个选择的 `choice.<ID>` 和每个选项的 `option.<ID>`。
 
-`schema_version` 版本化数据格式，`api_version` 版本化宿主与脚本的交互，内容版本识别作者发布。包 ID 和局部 ID 使用稳定 ASCII 标识。语言文件名与 `default_locale` 按[语言选择与回退](../i18n/language-resolution.md)规范化，并保留所有子标签。多个文件解析到同一语言时拒绝完整包加载。工坊重新发布包时保留现有词表文件路径。包路径相对包根，由宿主规范化并确认仍在包内，报告重复 ID、无效引用、不兼容版本和路径错误。安装集合中同一包 ID 可以有多个已发布版本，同一 ID 和版本出现多份时报告冲突并停止加载该版本。存档按[兼容性规则](../storage/lifecycle.md)恢复。
+`schema_version` 版本化数据格式，`api_version` 版本化宿主与脚本的交互，内容版本识别作者发布。包 ID、场景 ID 和局部 ID 使用稳定 ASCII 标识。场景 ID 在包内唯一，`default_scene` 必须指向已声明的场景。未指定场景时加载 `default_scene`。语言文件名与 `default_locale` 按[语言选择与回退](../i18n/language-resolution.md)规范化，并保留所有子标签。多个文件解析到同一语言时拒绝该场景加载。工坊重新发布时保留场景目录内现有词表文件名。包路径相对包根，由宿主规范化并确认仍在包内，报告重复 ID、无效引用、不兼容版本和路径错误。安装集合中同一包 ID 可以有多个已发布版本。同一包 ID、版本和场景出现多份时，这些副本都从可选列表移除；同一包的其他场景仍可选择。内容摘要覆盖 `scenario.toml` 与本次加载场景的受管文件，因此同一包的两个场景摘要不同。存档按[兼容性规则](../storage/lifecycle.md)恢复。
 
 清单、世界数据、入口源码、锚点、布局和每份词表都必须是 UTF-8 文件，单个文件上限为 1 MiB。超出上限的诊断携带文件路径。
 
-布局的素材 ID 为 `Building`、`Tree`、`Wall`、`Boat`。零起点坐标范围为 `0 ≤ x < 8` 和 `0 ≤ y < 6`，每格最多一个物件。无布局或空布局的包可以照常游玩。可选的 `editor_schema` 标记工坊故事模板版本。运行时兼容仍由 `schema_version` 与 `api_version` 决定。[工坊契约](workshop.md)
+布局的素材 ID 为 `Building`、`Tree`、`Wall`、`Boat`。零起点坐标范围为 `0 ≤ x < 8` 和 `0 ≤ y < 6`，每格最多一个物件。无布局或空布局的场景可以照常游玩。可选的 `editor_schema` 标记工坊故事模板版本。运行时兼容仍由 `schema_version` 与 `api_version` 决定。[工坊契约](workshop.md)
 
 ## 条件规则与随机池
 
@@ -55,7 +64,7 @@ API v3 增加 `fact_at_least`（`fact`、`minimum`）、`fact_at_most`（`fact`�
 
 ## 历史锚点
 
-API v3 读取可选的 `anchors.toml` 并把原始文件字节计入内容摘要。API v1、v2 的内容摘要不受同名文件影响。
+API v3 读取场景目录中可选的 `anchors.toml`，并把原始文件字节计入该场景的内容摘要。API v1、v2 的内容摘要不受同名文件影响。
 
 ```toml
 [[anchor]]

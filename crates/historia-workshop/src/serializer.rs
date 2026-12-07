@@ -5,63 +5,76 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use historia_luau::{
-    ANCHORS_FILE, LOCALE_DIR, MANIFEST_FILE, Prefab, SCENE_FILE, SCHEMA_VERSION, WORLD_FILE,
+    ANCHORS_FILE, LOCALE_DIR, MANIFEST_FILE, Prefab, SCENE_FILE, SCENES_DIR, SCHEMA_VERSION,
+    WORLD_FILE,
 };
 
 use super::template::{TEMPLATE, generated_script};
 use super::{Draft, DraftMode, EDITOR_SCHEMA, WorkshopError, io_error};
 
-/// 将工作坊草稿写出为目标目录下的完整剧本包文件。
+/// 将工作坊草稿写出为只含一个叙事场景的剧本包。
 pub(super) fn write_package(draft: &Draft, root: &Path) -> Result<(), WorkshopError> {
-    let locale_directory = root.join(LOCALE_DIR);
-    fs::create_dir(&locale_directory).map_err(|source| io_error(&locale_directory, source))?;
+    let scene_id = &draft.scene_id;
     if let DraftMode::Package { scenario, sources } = &draft.mode {
         let schema = sources
             .editor_schema()
             .map_or_else(String::new, |schema| format!("editor_schema = {schema}\n"));
-        let manifest = format!(
-            "id = {}\nversion = {}\nschema_version = {SCHEMA_VERSION}\napi_version = {}\n{}default_locale = {}\ntitle_key = {}\nentry = {}\n",
-            quoted(&draft.id),
-            quoted(&draft.version),
-            scenario.api_version,
-            schema,
-            quoted(&scenario.default_locale),
-            quoted(&scenario.title_key),
-            quoted(&manifest_entry(&scenario.entry_path))
-        );
-        write_file(root, MANIFEST_FILE, &manifest)?;
-        write_file(root, WORLD_FILE, sources.world())?;
+        let entry = scene_file(scene_id, &scenario.entry_path);
+        write_file(
+            root,
+            MANIFEST_FILE,
+            &manifest(
+                draft,
+                scenario.api_version,
+                &schema,
+                &scenario.default_locale,
+                &scenario.title_key,
+                &entry,
+            ),
+        )?;
+        write_file(
+            root,
+            scene_file(scene_id, Path::new(WORLD_FILE)),
+            sources.world(),
+        )?;
         if let Some(anchors) = sources.anchors() {
-            write_file(root, ANCHORS_FILE, anchors)?;
+            write_file(root, scene_file(scene_id, Path::new(ANCHORS_FILE)), anchors)?;
         }
-        write_file(root, &scenario.entry_path, &scenario.source)?;
+        write_file(root, &entry, &scenario.source)?;
         for (locale, relative, contents) in sources.catalogs() {
+            let relative = scene_file(scene_id, relative);
             if locale == scenario.default_locale
                 && scenario.text(locale, &scenario.title_key) != Some(draft.title.as_str())
             {
                 let mut messages = scenario.catalogs[locale].clone();
                 messages.insert(scenario.title_key.clone(), draft.title.clone());
-                write_file(root, relative, &catalog_toml(&messages))?;
+                write_file(root, &relative, &catalog_toml(&messages))?;
             } else {
-                write_file(root, relative, contents)?;
+                write_file(root, &relative, contents)?;
             }
         }
         return write_scene(draft, root);
     }
 
-    let manifest = format!(
-        "id = {}\nversion = {}\nschema_version = {SCHEMA_VERSION}\napi_version = {}\neditor_schema = {}\ndefault_locale = {}\ntitle_key = {}\nentry = {}\n",
-        quoted(&draft.id),
-        quoted(&draft.version),
-        TEMPLATE.api_version,
-        EDITOR_SCHEMA,
-        quoted(TEMPLATE.default_locale),
-        quoted(TEMPLATE.title_key),
-        quoted(TEMPLATE.entry),
-    );
-    write_file(root, MANIFEST_FILE, &manifest)?;
-    write_file(root, WORLD_FILE, &TEMPLATE.world_toml())?;
-    write_file(root, TEMPLATE.entry, generated_script())?;
+    let entry = scene_file(scene_id, Path::new(TEMPLATE.entry));
+    write_file(
+        root,
+        MANIFEST_FILE,
+        &manifest(
+            draft,
+            TEMPLATE.api_version,
+            &format!("editor_schema = {EDITOR_SCHEMA}\n"),
+            TEMPLATE.default_locale,
+            TEMPLATE.title_key,
+            &entry,
+        ),
+    )?;
+    write_file(
+        root,
+        scene_file(scene_id, Path::new(WORLD_FILE)),
+        &TEMPLATE.world_toml(),
+    )?;
+    write_file(root, &entry, generated_script())?;
     let mut catalogs = draft.preserved_catalogs.clone();
     let default = catalogs
         .entry(TEMPLATE.default_locale.to_owned())
@@ -85,9 +98,44 @@ pub(super) fn write_package(draft: &Draft, root: &Path) -> Result<(), WorkshopEr
             .get(&locale)
             .cloned()
             .unwrap_or_else(|| PathBuf::from(LOCALE_DIR).join(format!("{locale}.toml")));
-        write_file(root, relative, &catalog_toml(&messages))?;
+        write_file(
+            root,
+            scene_file(scene_id, &relative),
+            &catalog_toml(&messages),
+        )?;
     }
     write_scene(draft, root)
+}
+
+fn manifest(
+    draft: &Draft,
+    api_version: u32,
+    editor_schema: &str,
+    default_locale: &str,
+    title_key: &str,
+    entry: &Path,
+) -> String {
+    format!(
+        "id = {}\nversion = {}\nschema_version = {SCHEMA_VERSION}\napi_version = {api_version}\n{editor_schema}default_locale = {}\ntitle_key = {}\ndefault_scene = {}\n\n[[scenes]]\nid = {}\ntitle_key = {}\nentry = {}\n",
+        quoted(&draft.id),
+        quoted(&draft.version),
+        quoted(default_locale),
+        quoted(title_key),
+        quoted(&draft.scene_id),
+        quoted(&draft.scene_id),
+        quoted(title_key),
+        quoted(&manifest_entry(entry)),
+    )
+}
+
+/// 把已在场景目录内的路径保留下来，其余文件放进 `scenes/<id>/`。
+fn scene_file(scene_id: &str, relative: &Path) -> PathBuf {
+    let prefix = Path::new(SCENES_DIR).join(scene_id);
+    if relative.starts_with(&prefix) {
+        relative.to_path_buf()
+    } else {
+        prefix.join(relative)
+    }
 }
 
 fn catalog_toml(messages: &BTreeMap<String, String>) -> String {
@@ -126,7 +174,11 @@ fn write_scene(draft: &Draft, root: &Path) -> Result<(), WorkshopError> {
             object.y
         ));
     }
-    write_file(root, SCENE_FILE, &output)
+    write_file(
+        root,
+        scene_file(&draft.scene_id, Path::new(SCENE_FILE)),
+        &output,
+    )
 }
 
 fn write_file(

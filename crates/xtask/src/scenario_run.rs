@@ -3,14 +3,13 @@
 use std::ffi::OsString;
 use std::path::Path;
 
-use historia_luau::{RunStop, load, run_scenario};
+use historia_luau::{RunStop, load_scene_named, run_scenario};
 
-pub(super) const USAGE: &str =
-    "cargo scenario run <路径> [--seed <整数>] [--choice <选项 ID>]... [--expect-ending <词条键>]";
+pub(super) const USAGE: &str = "cargo scenario run <路径> [--scene <场景>] [--seed <整数>] [--choice <选项 ID>]... [--expect-ending <词条键>]";
 
 pub(super) fn run(path: &Path, args: &[OsString]) -> crate::Result {
     let options = Options::parse(args)?;
-    let scenario = load(path)?;
+    let scenario = load_scene_named(path, options.scene)?;
     let report = run_scenario(&scenario, options.seed, &options.choices);
     println!("{}", serde_json::to_string_pretty(&report)?);
     match report.stop {
@@ -32,6 +31,7 @@ struct Options<'a> {
     seed: u64,
     choices: Vec<&'a str>,
     ending: Option<&'a str>,
+    scene: Option<&'a str>,
 }
 
 impl<'a> Options<'a> {
@@ -47,6 +47,7 @@ impl<'a> Options<'a> {
                 .ok_or_else(|| format!("参数 {flag:?} 需要有效的值\n{USAGE}"))?;
             match flag.to_str() {
                 Some("--seed") if seed.is_none() => seed = Some(value.parse()?),
+                Some("--scene") if options.scene.is_none() => options.scene = Some(value),
                 Some("--choice") => options.choices.push(value),
                 Some("--expect-ending") if options.ending.is_none() => options.ending = Some(value),
                 _ => return Err(format!("未知或重复的参数 {flag:?}\n{USAGE}").into()),

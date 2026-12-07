@@ -22,7 +22,12 @@ schema_version = 1
 api_version = 1
 default_locale = "en"
 title_key = "scene.title"
-entry = "main.luau"
+default_scene = "main"
+
+[[scenes]]
+id = "main"
+title_key = "scene.title"
+entry = "scenes/main/main.luau"
 "#
         ),
     )
@@ -108,10 +113,7 @@ fn honors_explicit_catalog_override() {
     let scratch = scratch();
     let override_root = scratch.0.join("only my scenarios");
     let source = LocalScenarios::new(Some(override_root.clone()));
-    assert_eq!(
-        source.smoke_package(),
-        override_root.join("tea-at-the-ferry")
-    );
+    assert_eq!(source.smoke_package(), override_root.join("verification"));
     assert!(source.player.is_none());
     #[cfg(feature = "workshop")]
     assert_eq!(
@@ -202,8 +204,8 @@ fn rejects_all_copies_of_a_version_across_sources() {
         (fifth, "2.0.0"),
     ] {
         assert!(error.error.to_string().contains("duplicate scenario"));
-        assert!(matches!(&error.conflict, Some((id, found))
-            if id.as_str() == "test-scenario" && found == version));
+        assert!(matches!(&error.conflict, Some((id, found, scene))
+            if id.as_str() == "test-scenario" && found == version && scene.as_str() == "main"));
     }
 }
 

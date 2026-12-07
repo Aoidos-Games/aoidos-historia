@@ -9,11 +9,11 @@ use historia_core::{
     Rules, Session, Snapshot,
 };
 use historia_luau::{
-    PackageError, RunReport, RunStop, Script, ScriptError, load, measure_coverage, run_scenario,
+    PackageError, RunReport, RunStop, Script, ScriptError, load, load_scene, measure_coverage,
+    run_scenario,
 };
 
-const SCENARIO: &str = "scenarios/tea-at-the-ferry";
-const TOWN_LETTER: &str = "scenarios/town-letter";
+const SCENARIO: &str = "scenarios/verification";
 const ROLLBACK: &str = "tests/luau/fixtures/positive/packages/rollback";
 const INCOMPATIBLE: &str = "tests/luau/fixtures/negative/packages/incompatible";
 
@@ -37,6 +37,13 @@ impl Rules for Recorded {
 
 fn repository() -> &'static Path {
     Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+}
+
+fn letter() -> Result<historia_luau::Scenario, Box<dyn Error>> {
+    Ok(load_scene(
+        &repository().join(SCENARIO),
+        Some(&Id::new("letter")?),
+    )?)
 }
 
 fn play(option: &str) -> Result<(Snapshot, Vec<Event>), Box<dyn Error>> {
@@ -179,7 +186,7 @@ fn timeline_order<'a>(report: &'a RunReport<'_>) -> Vec<(u32, &'a str)> {
 
 #[test]
 fn town_letter_keeps_fixed_events_and_branches_on_choice_and_seed() -> Result<(), Box<dyn Error>> {
-    let scenario = load(&repository().join(TOWN_LETTER))?;
+    let scenario = letter()?;
     let deliver = run_scenario(&scenario, 0, &["deliver"]);
     let replay = run_scenario(&scenario, 0, &["deliver"]);
     let no_tip = run_scenario(&scenario, 1, &["deliver"]);
@@ -265,7 +272,7 @@ fn town_letter_keeps_fixed_events_and_branches_on_choice_and_seed() -> Result<()
 
 #[test]
 fn town_letter_restores_the_pending_choice_and_remaining_trace() -> Result<(), Box<dyn Error>> {
-    let scenario = load(&repository().join(TOWN_LETTER))?;
+    let scenario = letter()?;
     for (seed, option) in [(0, "deliver"), (1, "deliver"), (0, "ask-neighbor")] {
         let mut original = scenario.new_session(seed)?;
         let mut script = Script::new(&scenario)?;
@@ -318,7 +325,7 @@ fn town_letter_restores_the_pending_choice_and_remaining_trace() -> Result<(), B
 
 #[test]
 fn failed_town_letter_run_preserves_replay_inputs_and_stop_state() -> Result<(), Box<dyn Error>> {
-    let scenario = load(&repository().join(TOWN_LETTER))?;
+    let scenario = letter()?;
     for (choices, phase, minute, diagnostic) in [
         (&[][..], "awaiting_choice", 480, "缺少选择 delivery"),
         (
@@ -335,7 +342,8 @@ fn failed_town_letter_run_preserves_replay_inputs_and_stop_state() -> Result<(),
         ),
     ] {
         let report = run_scenario(&scenario, 1, choices);
-        assert_eq!(report.package, "town-letter");
+        assert_eq!(report.package, "verification");
+        assert_eq!(report.scene, Some("letter"));
         assert_eq!(report.version, &scenario.version);
         assert_eq!(report.digest, scenario.content_digest());
         assert_eq!(report.seed, 1);
@@ -375,6 +383,20 @@ impl TemporaryPackage {
     }
 }
 
+fn copy_dir(source: &Path, destination: &Path) -> io::Result<()> {
+    fs::create_dir_all(destination)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let target = destination.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
 impl Drop for TemporaryPackage {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
@@ -383,28 +405,18 @@ impl Drop for TemporaryPackage {
 
 #[test]
 fn town_letter_trigger_diagnostics_keep_rule_and_file_context() -> Result<(), Box<dyn Error>> {
-    let source = repository().join(TOWN_LETTER);
+    let source = repository().join(SCENARIO);
     let temporary = TemporaryPackage::new()?;
     let root = temporary.0.canonicalize()?;
-    fs::create_dir(root.join("locales"))?;
-    for file in [
-        "main.luau",
-        "scene.toml",
-        "locales/zh-Hans.toml",
-        "locales/zh-Hant.toml",
-        "locales/en.toml",
-    ] {
-        fs::copy(source.join(file), root.join(file))?;
-    }
-    let manifest = fs::read_to_string(source.join("scenario.toml"))?;
-    let world = fs::read_to_string(source.join("world.toml"))?;
+    copy_dir(&source, &root)?;
     let manifest_path = root.join("scenario.toml");
-    let world_path = root.join("world.toml");
-    fs::write(&manifest_path, &manifest)?;
+    let world_path = root.join("scenes/letter/world.toml");
+    let manifest = fs::read_to_string(&manifest_path)?;
+    let world = fs::read_to_string(&world_path)?;
 
     fs::write(&world_path, world.replacen("weight = 2", "weight = 0", 1))?;
     assert!(matches!(
-        load(&root),
+        load_scene(&root, Some(&Id::new("letter")?)),
         Err(PackageError::Domain { path, source: DomainError::InvalidWeightedEvent { pool, position: 1, error } })
             if path == world_path && pool.as_str() == "ferry-news" && matches!(*error, DomainError::ZeroEventWeight)
     ));
@@ -418,7 +430,7 @@ fn town_letter_trigger_diagnostics_keep_rule_and_file_context() -> Result<(), Bo
         ),
     )?;
     assert!(matches!(
-        load(&root),
+        load_scene(&root, Some(&Id::new("letter")?)),
         Err(PackageError::Domain { path, source: DomainError::InvalidConditionalTrigger { trigger, error } })
             if path == world_path && trigger.as_str() == "neighbor-trust"
                 && matches!(error.as_ref(), DomainError::FactTypeMismatch(fact) if fact.as_str() == "carried")
@@ -430,7 +442,7 @@ fn town_letter_trigger_diagnostics_keep_rule_and_file_context() -> Result<(), Bo
         manifest.replacen("api_version = 2", "api_version = 1", 1),
     )?;
     assert!(matches!(
-        load(&root),
+        load_scene(&root, Some(&Id::new("letter")?)),
         Err(PackageError::Invalid { path, detail })
             if path == manifest_path && detail.contains("conditional and random events require api_version = 2")
     ));

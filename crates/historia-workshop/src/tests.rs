@@ -17,6 +17,10 @@ impl Drop for Scratch {
     }
 }
 
+fn story_path(package: &Path, name: &str) -> PathBuf {
+    package.join("scenes/story").join(name)
+}
+
 fn new_scratch() -> Scratch {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     loop {
@@ -38,10 +42,10 @@ fn publish_reopen_and_keep_revisions() {
     let draft = Draft::default();
     let path = draft.publish(&catalog).expect("publish");
     assert_eq!(path.file_name().unwrap(), "my-story-0.1.0");
-    let (loaded, sources) = load_with_sources(&path).expect("load published package");
+    let (loaded, sources) = load_with_sources(&path, None).expect("load published package");
     assert_eq!(sources.editor_schema(), Some(EDITOR_SCHEMA));
     assert_eq!(loaded.scene, draft.scene);
-    let reopened = Draft::open(&path).expect("reopen template");
+    let reopened = Draft::open(&path, None).expect("reopen template");
     assert_eq!(reopened.title, draft.title);
     assert_eq!(reopened.left_ending, draft.left_ending);
     assert_eq!(reopened.right_ending, draft.right_ending);
@@ -67,16 +71,17 @@ fn checked_in_schema_one_template_remains_editable_and_republishes_current_templ
         env!("CARGO_MANIFEST_DIR"),
         "/src/workshop/fixtures/schema-1-package"
     ));
-    let previous_script = fs::read_to_string(fixture.join("main.luau")).expect("read old script");
+    let previous_script =
+        fs::read_to_string(fixture.join("scenes/story/main.luau")).expect("read old script");
     assert_ne!(previous_script, generated_script());
-    let mut reopened = Draft::open(fixture).expect("open schema-one package fixture");
+    let mut reopened = Draft::open(fixture, None).expect("open schema-one package fixture");
     assert!(reopened.can_edit_story());
     reopened.title = "兼容旧模板".to_owned();
     reopened.version = "0.2.0".to_owned();
     let next = reopened
         .publish(&scratch.0)
         .expect("publish migrated template");
-    let (loaded, sources) = load_with_sources(&next).expect("load migrated package");
+    let (loaded, sources) = load_with_sources(&next, None).expect("load migrated package");
     assert_eq!(sources.editor_schema(), Some(EDITOR_SCHEMA));
     assert_eq!(loaded.text("zh-Hans", "scene.title"), Some("兼容旧模板"));
     assert_eq!(loaded.source, generated_script());
@@ -137,14 +142,14 @@ fn updating_layout_preserves_a_multiline_handwritten_title() {
     let first = Draft::default()
         .publish(&catalog)
         .expect("publish original");
-    let entry = first.join("main.luau");
+    let entry = story_path(&first, "main.luau");
     let source = fs::read_to_string(&entry).expect("read generated script");
     fs::write(&entry, format!("{source}\n-- 作者维护的脚本。\n")).expect("edit entry");
-    let locale = first.join("locales/zh-Hans.toml");
+    let locale = story_path(&first, "locales/zh-Hans.toml");
     let messages = fs::read_to_string(&locale).expect("read messages");
     fs::write(&locale, messages.replace("一个新的故事", "第一章\\n渡口")).expect("edit title");
 
-    let mut draft = Draft::open(&first).expect("open edited package");
+    let mut draft = Draft::open(&first, None).expect("open edited package");
     assert!(!draft.can_edit_story());
     draft.version = "0.2.0".to_owned();
     draft.scene = village_scene();
@@ -172,28 +177,28 @@ fn source_validation_tracks_nested_entries_and_layers_only_edited_fields() {
             .replace("api_version = 1", "api_version = 2"),
     )
     .expect("edit manifest");
-    fs::create_dir(path.join("rules")).expect("create nested rules");
-    let relative_entry = Path::new("rules").join("main.luau");
-    let entry = path.join(&relative_entry);
-    fs::rename(path.join("main.luau"), &entry).expect("move entry");
+    fs::create_dir(story_path(&path, "rules")).expect("create nested rules");
+    let relative_entry = Path::new("scenes/story/rules/main.luau");
+    let entry = path.join(relative_entry);
+    fs::rename(story_path(&path, "main.luau"), &entry).expect("move entry");
     let SourceCheck::Complete {
         fingerprint,
         result: Ok(original),
-    } = check_source(&path, None, false)
+    } = check_source(&path, None, None, false)
     else {
         panic!("initial source should verify");
     };
     assert!(matches!(
-        check_source(&path, Some(&fingerprint), false),
+        check_source(&path, None, Some(&fingerprint), false),
         SourceCheck::Unchanged
     ));
 
-    let replacement = path.join("rules/next.luau");
+    let replacement = story_path(&path, "rules/next.luau");
     fs::write(&replacement, "return function(").expect("write invalid script");
     fs::rename(&replacement, &entry).expect("replace entry");
     let SourceCheck::Complete {
         result: Err(error), ..
-    } = check_source(&path, Some(&fingerprint), false)
+    } = check_source(&path, None, Some(&fingerprint), false)
     else {
         panic!("invalid source should report a diagnostic");
     };
@@ -203,13 +208,13 @@ fn source_validation_tracks_nested_entries_and_layers_only_edited_fields() {
     );
     let source = format!("{}\n-- 从外部保存\n", generated_script());
     fs::write(&entry, &source).expect("fix script");
-    let locale = path.join("locales/zh-Hans.toml");
+    let locale = story_path(&path, "locales/zh-Hans.toml");
     let messages = fs::read_to_string(&locale).expect("read locale");
     fs::write(&locale, messages.replace("一个新的故事", "外部编辑的标题")).expect("edit locale");
     let SourceCheck::Complete {
         result: Ok(updated),
         ..
-    } = check_source(&path, Some(&fingerprint), false)
+    } = check_source(&path, None, Some(&fingerprint), false)
     else {
         panic!("fixed source should verify");
     };
@@ -240,26 +245,26 @@ fn preserves_other_locales_and_existing_choice_prompt() {
     let catalog = scratch.0.join("catalog");
     let first = Draft::default().publish(&catalog).expect("publish");
     fs::write(
-        first.join("locales/zh-Hans.toml"),
-        fs::read_to_string(first.join("locales/zh-Hans.toml"))
+        story_path(&first, "locales/zh-Hans.toml"),
+        fs::read_to_string(story_path(&first, "locales/zh-Hans.toml"))
             .unwrap()
             .replace("你会怎么做？", "你愿意如何选择？"),
     )
     .expect("edit prompt");
     fs::write(
-        first.join("locales/en_US.toml"),
+        story_path(&first, "locales/en_US.toml"),
         "[messages]\n\"scene.title\" = \"A new story\"\n",
     )
     .expect("add translation");
-    let mut reopened = Draft::open(&first).expect("open compatible package");
+    let mut reopened = Draft::open(&first, None).expect("open compatible package");
     assert_eq!(
         reopened.preserved_catalogs["zh-Hans"]["choice.reply"],
         "你愿意如何选择？"
     );
     reopened.version = "0.2.0".to_owned();
     let second = reopened.publish(&catalog).expect("publish fork");
-    assert!(second.join("locales/en_US.toml").is_file());
-    assert!(!second.join("locales/en-US.toml").exists());
+    assert!(story_path(&second, "locales/en_US.toml").is_file());
+    assert!(!story_path(&second, "locales/en-US.toml").exists());
     let loaded = load(&second).expect("load fork");
     assert_eq!(
         loaded.text("zh-Hans", "choice.reply"),
@@ -351,11 +356,11 @@ fn refuses_reopening_hand_edited_script() {
     let scratch = new_scratch();
     let published = Draft::default().publish(&scratch.0).expect("publish");
     fs::write(
-        published.join("main.luau"),
+        story_path(&published, "main.luau"),
         "return function() return {} end\n",
     )
     .expect("edit script");
-    let draft = Draft::open(&published).expect("open package preserving authored script");
+    let draft = Draft::open(&published, None).expect("open package preserving authored script");
     assert!(!draft.can_edit_story());
 }
 
@@ -366,8 +371,9 @@ fn package_mode_preserves_anchor_source_in_preview_and_publish() {
         env!("CARGO_MANIFEST_DIR"),
         "/../../tests/luau/fixtures/positive/packages/anchor-window"
     ));
-    let source = fs::read(fixture.join(ANCHORS_FILE)).expect("read anchor fixture");
-    let mut draft = Draft::open(fixture).expect("open API v3 package");
+    let source =
+        fs::read(fixture.join("scenes/main").join(ANCHORS_FILE)).expect("read anchor fixture");
+    let mut draft = Draft::open(fixture, None).expect("open API v3 package");
     assert!(!draft.can_edit_story());
     draft.title = "渡口试玩".to_owned();
     draft.version = "0.2.0".to_owned();
@@ -384,7 +390,8 @@ fn package_mode_preserves_anchor_source_in_preview_and_publish() {
         "preview and publish must check the same edited package content"
     );
     assert_eq!(
-        fs::read(published.join(ANCHORS_FILE)).expect("read published anchor source"),
+        fs::read(published.join("scenes/main").join(ANCHORS_FILE))
+            .expect("read published anchor source"),
         source,
         "publishing must preserve the original anchor bytes"
     );
@@ -399,7 +406,7 @@ fn package_mode_preserves_anchor_source_in_preview_and_publish() {
     write_package(&draft, &owned.join("package")).expect("write API v3 package in owned stage");
     draft.version = "0.3.0".to_owned();
     draft.publish(&scratch.0).expect("publish another version");
-    assert!(unmarked.join(ANCHORS_FILE).is_file());
+    assert!(unmarked.join("scenes/main").join(ANCHORS_FILE).is_file());
     assert!(!owned.exists());
 }
 
@@ -410,10 +417,10 @@ fn package_mode_edits_title_and_scene_without_changing_lua_or_world() {
         .publish(&scratch.0.join("official"))
         .expect("publish official");
     let script = "-- authored Luau remains untouched\nreturn function(_event: HistoriaEvent, _context: HistoriaContext): { HistoriaCommand }\n\treturn {}\nend\n";
-    fs::create_dir_all(official.join("script files")).expect("create entry directory");
+    fs::create_dir_all(story_path(&official, "script files")).expect("create entry directory");
     fs::rename(
-        official.join("main.luau"),
-        official.join("script files/main.luau"),
+        story_path(&official, "main.luau"),
+        story_path(&official, "script files/main.luau"),
     )
     .expect("move entry");
     let manifest = fs::read_to_string(official.join("scenario.toml")).expect("read manifest");
@@ -422,17 +429,17 @@ fn package_mode_edits_title_and_scene_without_changing_lua_or_world() {
         manifest.replace("main.luau", "script files/main.luau"),
     )
     .expect("set nested entry");
-    fs::write(official.join("script files/main.luau"), script).expect("edit source");
-    let world = fs::read_to_string(official.join("world.toml")).expect("read world");
+    fs::write(story_path(&official, "script files/main.luau"), script).expect("edit source");
+    let world = fs::read_to_string(story_path(&official, "world.toml")).expect("read world");
     fs::write(
-        official.join("world.toml"),
+        story_path(&official, "world.toml"),
         format!("# authored package data\n{world}"),
     )
     .expect("edit world formatting");
     let original_world =
-        fs::read_to_string(official.join("world.toml")).expect("read updated world");
+        fs::read_to_string(story_path(&official, "world.toml")).expect("read updated world");
 
-    let mut draft = Draft::open(&official).expect("open regular package");
+    let mut draft = Draft::open(&official, None).expect("open regular package");
     assert!(!draft.can_edit_story());
     draft.title = "修改后的标题".to_owned();
     draft.scene = village_scene();
@@ -442,15 +449,18 @@ fn package_mode_edits_title_and_scene_without_changing_lua_or_world() {
         .expect("publish fork");
     let loaded = load(&fork).expect("load fork");
     assert_eq!(loaded.source, script);
-    assert_eq!(loaded.entry_path, PathBuf::from("script files/main.luau"));
-    assert!(fork.join("script files/main.luau").is_file());
     assert_eq!(
-        fs::read_to_string(fork.join("world.toml")).unwrap(),
+        loaded.entry_path,
+        PathBuf::from("scenes/story/script files/main.luau")
+    );
+    assert!(story_path(&fork, "script files/main.luau").is_file());
+    assert_eq!(
+        fs::read_to_string(story_path(&fork, "world.toml")).unwrap(),
         original_world
     );
     assert_eq!(loaded.text("zh-Hans", "scene.title"), Some("修改后的标题"));
     assert_eq!(loaded.scene, village_scene());
-    let mut same_version = Draft::open(&official).expect("reopen official package");
+    let mut same_version = Draft::open(&official, None).expect("reopen official package");
     same_version.version = "0.1.0".to_owned();
     assert!(matches!(
         same_version.publish_with_official(
@@ -467,33 +477,33 @@ fn package_mode_preserves_locale_filename_aliases_when_republishing() {
     let published = Draft::default()
         .publish(&scratch.0.join("official"))
         .expect("publish package");
-    let source = fs::read_to_string(published.join("main.luau")).expect("read source");
+    let source = fs::read_to_string(story_path(&published, "main.luau")).expect("read source");
     fs::write(
-        published.join("main.luau"),
+        story_path(&published, "main.luau"),
         format!("{source}\n-- authored package script\n"),
     )
     .expect("make package mode necessary");
-    let default_catalog =
-        fs::read_to_string(published.join("locales/zh-Hans.toml")).expect("read default catalog");
+    let default_catalog = fs::read_to_string(story_path(&published, "locales/zh-Hans.toml"))
+        .expect("read default catalog");
     let english = format!("# Handwritten translation notes\n{default_catalog}");
-    fs::write(published.join("locales/en.toml"), &english).expect("add English catalog");
+    fs::write(story_path(&published, "locales/en.toml"), &english).expect("add English catalog");
     fs::rename(
-        published.join("locales/en.toml"),
-        published.join("locales/en_US.toml"),
+        story_path(&published, "locales/en.toml"),
+        story_path(&published, "locales/en_US.toml"),
     )
     .expect("rename English catalog");
 
     let loaded = load(&published).expect("load aliased locale filename");
     assert_eq!(loaded.text("en-US", "scene.title"), Some("一个新的故事"));
-    let mut draft = Draft::open(&published).expect("open package mode");
+    let mut draft = Draft::open(&published, None).expect("open package mode");
     draft.version = "0.2.0".to_owned();
     let fork = draft
         .publish(&scratch.0.join("mods"))
         .expect("publish package mode fork");
-    assert!(fork.join("locales/en_US.toml").is_file());
-    assert!(!fork.join("locales/en-US.toml").exists());
+    assert!(story_path(&fork, "locales/en_US.toml").is_file());
+    assert!(!story_path(&fork, "locales/en-US.toml").exists());
     assert_eq!(
-        fs::read_to_string(fork.join("locales/en_US.toml")).expect("read copied locale"),
+        fs::read_to_string(story_path(&fork, "locales/en_US.toml")).expect("read copied locale"),
         english
     );
     assert_eq!(
@@ -507,10 +517,11 @@ fn package_mode_preserves_locale_filename_aliases_when_republishing() {
 fn package_scene_rejects_paths_outside_package() {
     let scratch = new_scratch();
     let published = Draft::default().publish(&scratch.0).expect("publish");
-    fs::remove_file(published.join("scene.toml")).expect("remove scene");
+    fs::remove_file(story_path(&published, "scene.toml")).expect("remove scene");
     let outside = scratch.0.join("outside.toml");
     fs::write(&outside, "objects = []\n").expect("outside file");
-    std::os::unix::fs::symlink(outside, published.join("scene.toml")).expect("scene symlink");
+    std::os::unix::fs::symlink(outside, story_path(&published, "scene.toml"))
+        .expect("scene symlink");
     assert!(matches!(
         load(&published),
         Err(PackageError::Invalid { path, detail })

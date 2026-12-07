@@ -23,7 +23,7 @@ const REPLAY_SEED: u64 = 1793;
 fn toulon_path() -> &'static Path {
     Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../scenarios/toulon-1793"
+        "/../../scenarios/napoleon"
     ))
 }
 
@@ -488,19 +488,7 @@ impl ScratchToulon {
                 Err(error) => return Err(error),
             }
         };
-        fs::create_dir(package.0.join("locales"))?;
-        for file in [
-            "anchors.toml",
-            "main.luau",
-            "scenario.toml",
-            "scene.toml",
-            "world.toml",
-            "locales/en.toml",
-            "locales/zh-Hans.toml",
-            "locales/zh-Hant.toml",
-        ] {
-            fs::copy(toulon_path().join(file), package.0.join(file))?;
-        }
+        copy_dir(toulon_path(), &package.0)?;
         Ok(package)
     }
 
@@ -513,8 +501,26 @@ impl ScratchToulon {
     }
 
     fn replace(&self, file: &str, original: &str, replacement: &str) -> io::Result<()> {
-        text_edit::replace_once(&self.0.join(file), original, replacement)
+        text_edit::replace_once(
+            &self.0.join("scenes/toulon").join(file),
+            original,
+            replacement,
+        )
     }
+}
+
+fn copy_dir(source: &Path, destination: &Path) -> io::Result<()> {
+    fs::create_dir_all(destination)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let target = destination.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
 }
 
 impl Drop for ScratchToulon {

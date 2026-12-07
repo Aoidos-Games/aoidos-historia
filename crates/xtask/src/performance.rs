@@ -4,14 +4,15 @@ use std::env::consts::{ARCH, OS};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use historia_luau::{RunStop, Scenario, Script, drive_scenario, load, run_scenario};
+use historia_luau::{RunStop, Scenario, Script, drive_scenario, load_scene_named, run_scenario};
 
 use crate::{Result, paths::Project};
 
 const USAGE: &str = "cargo performance [--samples 1..=1000]";
 const DEFAULT_SAMPLES: usize = 20;
 const MAX_SAMPLES: usize = 1_000;
-const FIXTURE: &str = "scenarios/town-letter";
+const FIXTURE: &str = "scenarios/verification";
+const FIXTURE_SCENE: &str = "letter";
 
 struct Route {
     seed: u64,
@@ -62,7 +63,7 @@ pub(super) fn run(project: &Project, args: &[&str]) -> Result {
     }
     let count = sample_count(args)?;
     let path = project.root().join(FIXTURE);
-    let scenario = load(&path)?;
+    let scenario = load_scene_named(&path, Some(FIXTURE_SCENE))?;
     let digest = scenario.content_digest();
 
     warmup_and_verify_routes(&scenario)?;
@@ -100,7 +101,7 @@ fn collect_samples(
     let mut execution: Vec<_> = ROUTES.iter().map(|_| Vec::with_capacity(count)).collect();
     for _ in 0..count {
         let start = Instant::now();
-        let loaded = load(path)?;
+        let loaded = load_scene_named(path, Some(FIXTURE_SCENE))?;
         validation.push(start.elapsed());
         if loaded.content_digest() != digest {
             return Err(format!("测量期间剧本内容已变更 {FIXTURE}").into());
@@ -134,7 +135,7 @@ fn print_report(scenario: &Scenario, digest: &str, samples: &mut Samples) {
         cfg!(debug_assertions)
     );
     println!(
-        "路径={FIXTURE} 剧本={} 版本={} 内容摘要={digest}",
+        "路径={FIXTURE} 剧本={} 场景={FIXTURE_SCENE} 版本={} 内容摘要={digest}",
         scenario.id, scenario.version
     );
     print_stats("包读取与数据校验", &mut samples.validation);

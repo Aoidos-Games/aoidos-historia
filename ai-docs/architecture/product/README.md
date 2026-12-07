@@ -1,5 +1,5 @@
 # 产品索引
 
 - [产品需求](requirements.md)描述一次经历的核心循环。
-- [首个 Demo](demo.md)定义当前已交付切片与规划中的首个完整垂直切片。
-- [拿破仑剧本 · 土伦 1793](napoleon-toulon.md)记录首章已确认的玩法、首片锚点与史料边界。
+- [验证剧本](demo.md)定义只用于验证的内置场景：渡口茶棚与小镇来信。
+- [拿破仑剧本](napoleon/README.md)是正式剧本。当前场景见[土伦 1793](napoleon/napoleon-toulon.md)。

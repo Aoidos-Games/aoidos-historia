@@ -6,7 +6,7 @@ use crate::scenario_source::LocalScenarios;
 use crate::storage::{
     LoadedSave, SaveIdentity, SaveRequest, SaveSummary, SessionId, Slot, Storage,
 };
-use historia_luau::{PackageError, Scenario, Script, load};
+use historia_luau::{PackageError, Scenario, Script, load_scene};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -50,6 +50,7 @@ impl Host {
         let identity = SaveIdentity {
             id: active.scenario.id.clone(),
             version: active.scenario.version.clone(),
+            scene: active.scenario.scene_id.clone(),
             digest: active.scenario.content_digest().to_owned(),
         };
         self.spawn(move || {
@@ -132,43 +133,83 @@ fn load_saved_scenario(
     locale: UiLocale,
 ) -> Result<(Scenario, PathBuf), String> {
     let expected = &saved.identity;
+    let mut conflict = None;
+    let mut located = None;
     for candidate in source.discover() {
         let summary = match candidate {
             Ok(summary) => summary,
             Err(error) => {
-                if error
-                    .conflict
-                    .as_ref()
-                    .is_some_and(|(id, version)| id == &expected.id && version == &expected.version)
-                {
-                    tracing::warn!(error = %error.error, scenario = %expected.id, "saved scenario has conflicting installed versions");
-                    return Err(locale.package_error(&error.error));
+                if error.conflict.as_ref().is_some_and(|(id, version, scene)| {
+                    id == &expected.id && version == &expected.version && scene == &expected.scene
+                }) {
+                    tracing::warn!(error = %error.error, scenario = %expected.id, scene = %expected.scene, "saved scenario has conflicting installed versions");
+                    conflict = Some(locale.package_error(&error.error));
                 }
                 continue;
             }
         };
-        if summary.id != expected.id || summary.version != expected.version {
+        if summary.id != expected.id
+            || summary.version != expected.version
+            || summary.scene_id != expected.scene
+        {
             continue;
         }
-        return load_matching(&summary.root, expected, locale);
+        located = Some(summary.root.clone());
+        match load_matching(&summary.root, expected, locale)? {
+            InstalledMatch::Exact(matched) => return Ok(*matched),
+            InstalledMatch::DigestMismatch(path) => {
+                return Err(locale.mismatched_saved_scenario_error(
+                    &expected.id,
+                    &expected.version,
+                    &expected.scene,
+                    &path,
+                ));
+            }
+            InstalledMatch::Other => {}
+        }
+    }
+    if let Some(conflict) = conflict {
+        return Err(conflict);
     }
     if let Some(path) = saved
         .source_hint
         .as_deref()
         .filter(|path| path.is_absolute() && LocalScenarios::may_exist(path))
     {
-        return load_matching(path, expected, locale);
+        match load_matching(path, expected, locale)? {
+            InstalledMatch::Exact(matched) => return Ok(*matched),
+            InstalledMatch::DigestMismatch(canonical) => {
+                located = Some(canonical);
+            }
+            InstalledMatch::Other => {
+                located = Some(path.to_path_buf());
+            }
+        }
     }
-    Err(locale.missing_saved_scenario_error(&expected.id, &expected.version))
+    if let Some(path) = located {
+        return Err(locale.mismatched_saved_scenario_error(
+            &expected.id,
+            &expected.version,
+            &expected.scene,
+            &path,
+        ));
+    }
+    Err(locale.missing_saved_scenario_error(&expected.id, &expected.version, &expected.scene))
+}
+
+enum InstalledMatch {
+    Exact(Box<(Scenario, PathBuf)>),
+    DigestMismatch(PathBuf),
+    Other,
 }
 
 fn load_matching(
     path: &Path,
     expected: &SaveIdentity,
     locale: UiLocale,
-) -> Result<(Scenario, PathBuf), String> {
+) -> Result<InstalledMatch, String> {
     let report = |error: PackageError| {
-        tracing::warn!(%error, scenario = %expected.id, "saved scenario package could not be loaded");
+        tracing::warn!(%error, scenario = %expected.id, scene = %expected.scene, "saved scenario package could not be loaded");
         locale.package_error(&error)
     };
     let canonical = path.canonicalize().map_err(|source| {
@@ -177,16 +218,16 @@ fn load_matching(
             source,
         })
     })?;
-    let scenario = load(&canonical).map_err(report)?;
+    let scenario = load_scene(&canonical, Some(&expected.scene)).map_err(report)?;
     if scenario.id != expected.id
+        || scenario.scene_id != expected.scene
         || scenario.version != expected.version
-        || scenario.content_digest() != expected.digest
     {
-        return Err(locale.mismatched_saved_scenario_error(
-            &expected.id,
-            &expected.version,
-            &canonical,
-        ));
+        return Ok(InstalledMatch::Other);
     }
-    Ok((scenario, canonical))
+    if scenario.content_digest() == expected.digest {
+        Ok(InstalledMatch::Exact(Box::new((scenario, canonical))))
+    } else {
+        Ok(InstalledMatch::DigestMismatch(canonical))
+    }
 }

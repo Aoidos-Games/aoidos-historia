@@ -94,7 +94,7 @@ fn markdown_is_recognized_at_any_depth_and_other_document_paths_are_exact() {
         "SECURITY.md",
         "crates/historia-core/README.md",
         "tests/luau/README.md",
-        "scenarios/tea-at-the-ferry/README.md",
+        "scenarios/verification/scenes/ferry/README.md",
         ".githooks/README.md",
         ".github/README.md",
         ".cargo/README.md",
@@ -470,12 +470,12 @@ fn scenario_luau_and_manifest_files_route_to_runtime_and_scenario_checks() {
     let packages = sample_packages(root);
 
     let scenario_luau = make_plan_with_packages(
-        &["scenarios/tea-at-the-ferry/main.luau".to_owned()],
+        &["scenarios/verification/scenes/ferry/main.luau".to_owned()],
         root,
         &packages,
     );
     assert_flags(
-        "scenarios/tea-at-the-ferry/main.luau 变更",
+        "scenarios/verification/scenes/ferry/main.luau 变更",
         &[
             ("full", scenario_luau.full, false),
             ("scenarios", scenario_luau.scenarios, true),
@@ -506,12 +506,12 @@ fn scenario_luau_and_manifest_files_route_to_runtime_and_scenario_checks() {
     );
 
     let scenario_toml = make_plan_with_packages(
-        &["scenarios/tea-at-the-ferry/scenario.toml".to_owned()],
+        &["scenarios/verification/scenario.toml".to_owned()],
         root,
         &packages,
     );
     assert_flags(
-        "scenarios/tea-at-the-ferry/scenario.toml 变更",
+        "scenarios/verification/scenario.toml 变更",
         &[
             ("scenarios", scenario_toml.scenarios, true),
             ("luau_lint", scenario_toml.luau_lint, false),
@@ -592,7 +592,7 @@ fn luau_type_definitions_and_workshop_templates_route_without_rust_lint() {
 fn workshop_legacy_fixture_routes_to_workshop_tests_and_luau_lint() {
     let root = Path::new("/repo");
     let packages = sample_packages(root);
-    let fixture = format!("{WORKSHOP_LUAU_DIR}/fixtures/schema-1-package/main.luau");
+    let fixture = format!("{WORKSHOP_LUAU_DIR}/fixtures/schema-1-package/scenes/story/main.luau");
     let plan = make_plan_with_packages(&[fixture], root, &packages);
     assert_flags(
         "工坊旧版 Luau 夹具变更",
@@ -663,7 +663,7 @@ fn positive_luau_package_and_script_api_fixtures_route_to_historia_luau() {
     let packages = sample_packages(root);
 
     let pos_pkg = make_plan_with_packages(
-        &["tests/luau/fixtures/positive/packages/rollback/main.luau".to_owned()],
+        &["tests/luau/fixtures/positive/packages/rollback/scenes/main/main.luau".to_owned()],
         root,
         &packages,
     );
@@ -1213,8 +1213,8 @@ fn changed_format_plan_filters_deleted_and_negative_luau_and_tracks_xtask_checks
     let project = Project::load()?;
     let root = project.root();
 
-    let real_luau = "scenarios/tea-at-the-ferry/main.luau".to_owned();
-    let deleted_luau = "scenarios/tea-at-the-ferry/deleted.luau".to_owned();
+    let real_luau = "scenarios/verification/scenes/ferry/main.luau".to_owned();
+    let deleted_luau = "scenarios/verification/scenes/ferry/deleted.luau".to_owned();
     let neg_luau = "tests/luau/fixtures/negative/toolchain/formatting.luau".to_owned();
 
     let fmt_plan = changed_format_plan(
@@ -1285,8 +1285,8 @@ fn changed_format_plan_filters_deleted_and_negative_luau_and_tracks_xtask_checks
 fn changed_lint_plan_filters_deleted_and_negative_luau_and_expands_declarations() -> Result {
     let project = Project::load()?;
 
-    let real_luau = "scenarios/tea-at-the-ferry/main.luau".to_owned();
-    let deleted_luau = "scenarios/tea-at-the-ferry/deleted.luau".to_owned();
+    let real_luau = "scenarios/verification/scenes/ferry/main.luau".to_owned();
+    let deleted_luau = "scenarios/verification/scenes/ferry/deleted.luau".to_owned();
     let neg_luau = "tests/luau/fixtures/negative/toolchain/formatting.luau".to_owned();
 
     let lint_plan = changed_lint_plan(

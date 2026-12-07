@@ -19,7 +19,10 @@ impl States for Page {}
 impl FreelyMutableState for Page {}
 
 #[derive(Resource)]
-pub(super) struct StartupScenario(pub Option<PathBuf>);
+pub(super) struct StartupScenario {
+    pub path: Option<PathBuf>,
+    pub scene: Option<historia_core::Id>,
+}
 
 #[cfg(all(test, feature = "workshop"))]
 mod tests;
@@ -29,7 +32,7 @@ pub(super) fn begin(
     mut selection: ResMut<StartupScenario>,
     mut next: ResMut<NextState<Page>>,
 ) {
-    if let Some(page) = host.begin(selection.0.take()) {
+    if let Some(page) = host.begin(selection.path.take(), selection.scene.take()) {
         next.set(page);
     }
 }
@@ -147,8 +150,8 @@ pub(super) fn smoke(
             let start = visible_since.get_or_insert(time.elapsed_secs_f64());
             if time.elapsed_secs_f64() - *start >= 0.5 {
                 println!(
-                    "Desktop smoke: {} minute {}, {} moments",
-                    session.scenario, session.minute.0, session.moments
+                    "Desktop smoke: {}/{} minute {}, {} moments",
+                    session.scenario, session.scene, session.minute.0, session.moments
                 );
                 exit.write(AppExit::Success);
             }

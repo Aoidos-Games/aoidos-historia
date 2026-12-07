@@ -121,6 +121,7 @@ fn request(checkpoint: SessionCheckpoint) -> SaveRequest {
         identity: SaveIdentity {
             id: id("test-scenario"),
             version: "1.0.0".into(),
+            scene: id("main"),
             digest: "a".repeat(64),
         },
         source_hint: None,

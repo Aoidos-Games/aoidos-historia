@@ -36,6 +36,8 @@ pub const EDITOR_SCHEMA: u32 = 1;
 #[derive(Clone, Debug)]
 pub struct Draft {
     pub id: String,
+    /// 发布时写入 `scenes/<scene_id>/` 的叙事场景。
+    pub scene_id: String,
     pub version: String,
     pub title: String,
     pub opening: String,
@@ -62,6 +64,7 @@ impl Default for Draft {
     fn default() -> Self {
         Self {
             id: "my-story".to_owned(),
+            scene_id: "story".to_owned(),
             version: "0.1.0".to_owned(),
             title: "一个新的故事".to_owned(),
             opening: "你来到一处陌生的地方。接下来要怎么做？".to_owned(),
@@ -143,10 +146,12 @@ impl From<ScriptError> for WorkshopError {
 impl Draft {
     /// 从任意有效剧本包恢复可编辑标题与场景的草稿。
     ///
+    /// `scene` 为空时打开 `default_scene`。
+    ///
     /// # Errors
     /// 包内容无法加载或受支持文件无法安全读取时返回错误。
-    pub fn open(path: &Path) -> Result<Self, WorkshopError> {
-        let (scenario, sources) = load_with_sources(path)?;
+    pub fn open(path: &Path, scene: Option<&Id>) -> Result<Self, WorkshopError> {
+        let (scenario, sources) = load_with_sources(path, scene)?;
         Ok(Self::from_scenario(Arc::new(scenario), sources))
     }
 
@@ -161,6 +166,7 @@ impl Draft {
         let title = text(&scenario.title_key);
         Self {
             id: scenario.id.to_string(),
+            scene_id: scenario.scene_id.to_string(),
             version: scenario.version.clone(),
             title,
             opening: text(TEMPLATE.opening_key),

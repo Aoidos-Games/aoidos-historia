@@ -23,6 +23,7 @@ const SCHEMA: &str = "
         rules_version INTEGER NOT NULL,
         scenario_id TEXT NOT NULL,
         scenario_version TEXT NOT NULL CHECK (length(scenario_version) > 0),
+        scenario_scene TEXT NOT NULL CHECK (length(scenario_scene) > 0),
         scenario_digest TEXT NOT NULL CHECK (length(scenario_digest) > 0),
         saved_at INTEGER NOT NULL CHECK (saved_at >= 0),
         revision INTEGER NOT NULL CHECK (revision > 0),
@@ -43,10 +44,11 @@ const SCHEMA: &str = "
 ";
 
 const UPDATE_META: &str = "
-    INSERT INTO save_meta VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+    INSERT INTO save_meta VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
     ON CONFLICT(singleton) DO UPDATE SET
         scenario_id = excluded.scenario_id,
         scenario_version = excluded.scenario_version,
+        scenario_scene = excluded.scenario_scene,
         scenario_digest = excluded.scenario_digest,
         saved_at = excluded.saved_at,
         revision = excluded.revision,
@@ -270,6 +272,7 @@ impl<'a> Database<'a> {
                     RULES_VERSION,
                     record.identity.id.as_str(),
                     record.identity.version,
+                    record.identity.scene.as_str(),
                     record.identity.digest,
                     record.saved_at_sql,
                     record.revision.0,
@@ -347,32 +350,39 @@ impl<'a> Database<'a> {
     }
 
     fn read_save_meta(&self, connection: &Connection) -> Result<SaveMetaRow, StorageError> {
-        let (slot, format, rules, id, version, digest, saved_at, revision, source_hint) = connection
-            .query_row(
-                "SELECT slot_name, format_version, rules_version, scenario_id, scenario_version,
-                        scenario_digest, saved_at, revision, source_hint
-                 FROM save_meta WHERE singleton = 1",
-                [],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get(1)?,
-                        row.get(2)?,
-                        row.get::<_, String>(3)?,
-                        row.get::<_, String>(4)?,
-                        row.get::<_, String>(5)?,
-                        row.get::<_, i64>(6)?,
-                        row.get::<_, i64>(7)?,
-                        row.get::<_, Option<String>>(8)?,
-                    ))
-                },
-            )
-            .map_err(|source| self.read_error(source))?;
+        let (slot, format, rules, id, version, scene, digest, saved_at, revision, source_hint) =
+            connection
+                .query_row(
+                    "SELECT slot_name, format_version, rules_version, scenario_id, scenario_version,
+                            scenario_scene, scenario_digest, saved_at, revision, source_hint
+                     FROM save_meta WHERE singleton = 1",
+                    [],
+                    |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get(1)?,
+                            row.get(2)?,
+                            row.get::<_, String>(3)?,
+                            row.get::<_, String>(4)?,
+                            row.get::<_, String>(5)?,
+                            row.get::<_, String>(6)?,
+                            row.get::<_, i64>(7)?,
+                            row.get::<_, i64>(8)?,
+                            row.get::<_, Option<String>>(9)?,
+                        ))
+                    },
+                )
+                .map_err(|source| self.read_error(source))?;
         self.check_version("save format", format, FORMAT_VERSION)?;
         self.check_version("rules", rules, RULES_VERSION)?;
         let saved_at = u64::try_from(saved_at)
             .map_err(|source| self.corrupt_from("invalid save timestamp", source))?;
-        if slot != self.slot.name() || version.is_empty() || digest.is_empty() || revision <= 0 {
+        if slot != self.slot.name()
+            || version.is_empty()
+            || scene.is_empty()
+            || digest.is_empty()
+            || revision <= 0
+        {
             return Err(self.corrupt("invalid slot metadata"));
         }
         Ok(SaveMetaRow {
@@ -380,6 +390,8 @@ impl<'a> Database<'a> {
                 id: Id::new(id)
                     .map_err(|source| self.corrupt_from("invalid scenario ID", source))?,
                 version,
+                scene: Id::new(scene)
+                    .map_err(|source| self.corrupt_from("invalid scenario scene", source))?,
                 digest,
             },
             source_hint: source_hint.map(PathBuf::from),

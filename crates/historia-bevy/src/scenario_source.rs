@@ -14,7 +14,7 @@ use crate::APP_DIRECTORY;
 mod tests;
 
 const CATALOG: &str = "scenarios";
-const SMOKE_PACKAGE: &str = "tea-at-the-ferry";
+const SMOKE_PACKAGE: &str = "verification";
 
 #[derive(Clone)]
 pub(super) struct LocalScenarios {
@@ -26,15 +26,15 @@ pub(super) struct LocalScenarios {
 #[derive(Debug)]
 pub(super) struct DiscoveryError {
     pub error: Box<PackageError>,
-    pub conflict: Option<(Id, String)>,
+    pub conflict: Option<(Id, String, Id)>,
 }
 
 impl From<PackageError> for DiscoveryError {
     fn from(error: PackageError) -> Self {
         let conflict = match &error {
-            PackageError::DuplicateVersion { id, version, .. } => {
-                Some((id.clone(), version.clone()))
-            }
+            PackageError::DuplicateVersion {
+                id, version, scene, ..
+            } => Some((id.clone(), version.clone(), scene.clone())),
             _ => None,
         };
         Self {
@@ -166,22 +166,32 @@ fn player_catalog(os: &str, lookup: impl Fn(&str) -> Option<PathBuf>) -> Option<
 fn reject_cross_root_duplicates(results: &mut [Result<ScenarioSummary, PackageError>]) {
     let mut versions = BTreeMap::<_, Vec<_>>::new();
     for (index, result) in results.iter().enumerate() {
-        let (id, version, path, candidate) = match result {
-            Ok(summary) => (&summary.id, &summary.version, &summary.root, Some(index)),
-            // 已在单个目录内冲突的清单仍占用同一身份，其他目录的副本也不能入选。
+        let (id, version, scene, path, candidate) = match result {
+            Ok(summary) => (
+                &summary.id,
+                summary.version.as_str(),
+                &summary.scene_id,
+                &summary.root,
+                Some(index),
+            ),
+            // 已在单个目录内冲突的场景仍占用同一身份，其他目录的副本也不能入选。
             Err(PackageError::DuplicateVersion {
-                id, version, path, ..
-            }) => (id, version, path, None),
+                id,
+                version,
+                scene,
+                path,
+                ..
+            }) => (id, version.as_str(), scene, path, None),
             Err(_) => continue,
         };
         versions
-            .entry((id, version))
+            .entry((id, version, scene))
             .or_default()
             .push((candidate, path));
     }
 
     let mut duplicates = Vec::new();
-    for ((id, version), copies) in versions {
+    for ((id, version, scene), copies) in versions {
         let [(_, first), (_, second), ..] = copies.as_slice() else {
             continue;
         };
@@ -194,7 +204,8 @@ fn reject_cross_root_duplicates(results: &mut [Result<ScenarioSummary, PackageEr
                         path: path.clone(),
                         other: other.clone(),
                         id: id.clone(),
-                        version: version.clone(),
+                        version: version.to_owned(),
+                        scene: scene.clone(),
                     },
                 ));
             }

@@ -14,7 +14,7 @@ CI 复用[Cargo 工具链](toolchain.md)，共享平台来源、工具版本、�
 - 固定镜像为 `ubuntu-24.04`、`windows-2025` 和 `macos-26`。macOS 验证 Apple Silicon ARM64。Nightly 和冷启动的三平台矩阵关闭 `fail-fast`，单个平台运行失败时其余作业继续。记录 Rust host triple。
 - Rust 全量检查和选中桌面包的分域检查均覆盖默认游戏与全部桌面 feature，包括工坊及灰盒。原生桌面冒烟使用默认游戏构建。
 - [CI 工作流](../../.github/workflows/ci.yml)在 `on.push` 与 `on.pull_request` 对全仓 Markdown 与根目录 `LICENSE` 使用同一排除规则，纯文档变更直接跳过 `Detect changed paths`。代码与文档一起改动时，选择器按代码计算检查范围。空差异、基线缺失、未知路径或 `ai-docs/` 下非 Markdown 文件由 `test-plan --ci` 保守回退全量检查。PR 新运行替换同一 PR 的旧运行，每次主分支推送使用独立并发组。`main-locked` 规则集要求通过 PR 合并，并允许纯文档 PR 跳过检查。
-- Linux 桌面冒烟用 Xvfb 与 Mesa lavapipe 运行内置《渡口茶棚》，校验第 5 分钟有 2 条时间线记录，并检查缺少图形适配器时的错误退出。
+- Linux 桌面冒烟用 Xvfb 与 Mesa lavapipe 运行验证剧本的默认场景《渡口茶棚》（`verification/ferry`），校验第 5 分钟有 2 条时间线记录，并检查缺少图形适配器时的错误退出。
 - 审计复用 [Cargo 工具链](toolchain.md#cargo-入口)，每次获取 RustSec 公告。Dependabot 每周检查 Cargo 和 Actions 更新。私密报告入口见[安全问题报告](../../SECURITY.md)。
 - Workflow 默认只读权限（仅 `miri` 作业额外授予 `actions: read` 读取最新 `main` Nightly 摘要）。PR 只恢复共享缓存，可信 `main` 运行负责发布缓存。Cargo 下载按平台、Rust 版本和 `Cargo.lock` 分键，工具按工具名、锁定版本、Rust 版本和工具锁文件各自独立分键，依赖编译层按 `profile`（`ci-check`、`ci-clippy`、`nightly-tests`、`nightly-lint`）分键，冷启动跳过缓存读写。
 - 覆盖率按[85% 基准与统计口径](testing.md#覆盖率基准)生成报告。性能用固定夹具、环境和构建配置产出可比较结果，记录原始统计。Miri 优先验证纯 Rust 目标，真实 Luau 和 SQLite 用普通集成或已验证的 sanitizer 路径覆盖。

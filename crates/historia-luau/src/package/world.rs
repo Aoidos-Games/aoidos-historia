@@ -6,7 +6,7 @@ use historia_core::{
 };
 use serde::Deserialize;
 
-use super::{ANCHORS_API_VERSION, PackageError, PackageFiles, WORLD_FILE, invalid, parse_id};
+use super::{ANCHORS_API_VERSION, PackageError, PackageFiles, invalid, parse_id};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -139,11 +139,12 @@ pub(super) fn decode_conditions(
 
 pub(super) fn load(
     files: &mut PackageFiles<'_>,
+    world_file: &Path,
     messages: impl Iterator<Item = String>,
     api_version: u32,
 ) -> Result<(World, TriggerRules), PackageError> {
-    let path = files.root.join(WORLD_FILE);
-    let data: WorldData = files.toml(Path::new(WORLD_FILE))?;
+    let path = files.root.join(world_file);
+    let data: WorldData = files.toml(world_file)?;
     let world = World {
         protagonist: parse_id(&path, "protagonist", data.protagonist)?,
         people: unique_ids(&path, "people", data.people)?,

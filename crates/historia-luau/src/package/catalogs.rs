@@ -36,14 +36,14 @@ pub(super) struct LoadedCatalogs {
     pub paths: BTreeMap<String, PathBuf>,
 }
 
-pub(super) fn locale_files(root: &Path) -> Result<LocaleFiles, PackageError> {
-    let directory = root.join(LOCALE_DIR);
+pub(super) fn locale_files(root: &Path, locale_dir: &Path) -> Result<LocaleFiles, PackageError> {
+    let directory = root.join(locale_dir);
     let target = contained_path(root, &directory)?;
     let entries = fs::read_dir(target).map_err(|source| io_error(&directory, source))?;
     let mut paths = entries
         .map(|entry| {
             entry
-                .map(|entry| Path::new(LOCALE_DIR).join(entry.file_name()))
+                .map(|entry| locale_dir.join(entry.file_name()))
                 .map_err(|source| io_error(&directory, source))
         })
         .collect::<Result<Vec<_>, _>>()?;

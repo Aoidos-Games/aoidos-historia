@@ -4,7 +4,7 @@
 
 | 板块 | 内容 |
 | --- | --- |
-| [产品](product/README.md) | 用户体验、首个 Demo 与验收范围 |
+| [产品](product/README.md) | 用户体验、验证剧本与正式剧本 |
 | [基础架构](foundation/README.md) | crate、模块职责、依赖方向和宿主装配 |
 | [模拟](simulation/README.md) | 会话状态、时钟、事件顺序与原子提交 |
 | [应用](application/README.md) | 页面生命周期与界面投影 |

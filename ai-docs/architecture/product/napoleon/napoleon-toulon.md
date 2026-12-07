@@ -1,6 +1,8 @@
 # 拿破仑剧本 · 土伦 1793
 
-首章固定由玩家扮演拿破仑，从 1793 年 9 月中旬接任前开始。首片使用桌面叙事界面和无窗口运行器，剧本包位于 `scenarios/toulon-1793`，含简体中文、繁体中文和英语。窗口与结算遵循[历史锚点契约](../simulation/anchors.md)。
+《土伦，1793》是拿破仑剧本 `scenarios/napoleon` 的场景 `toulon`，也是该包的 `default_scene`。验证场景的用途见[验证剧本](../demo.md)。
+
+首章固定由玩家扮演拿破仑，从 1793 年 9 月中旬接任前开始。首片使用桌面叙事界面和无窗口运行器，含简体中文、繁体中文和英语。包级 `api_version` 是 3。窗口与结算遵循[历史锚点契约](../../simulation/anchors.md)。
 
 ## 已确认的玩法
 
@@ -26,16 +28,16 @@
 | 参与商议 | 已任命时可参与商议并改变意见走向。前提落空时由其他人接替。 | 11 月商议是综合创作，作为理解后续决策的叙事场景。 |
 | 港口局势定局 | 通过文书介入结局，有史实走向、主动改写和缺席接替。 | 港口易手依据史料。文书、对白、玩法窗口及偏离结局由剧本编写。 |
 
-证据条目的核对状态与依据随包存放于 `anchors.toml`。[法国历史图像档案](https://histoire-image.org/etudes/siege-toulon-septembre-decembre-1793) · [土伦围城年表](https://www.worldhistory.org/article/2171/siege-of-toulon/) · [Issue #35](https://github.com/Aoidos-Games/aoidos-historia/issues/35)
+证据条目的核对状态与依据存放于 `scenes/toulon/anchors.toml`。[法国历史图像档案](https://histoire-image.org/etudes/siege-toulon-septembre-decembre-1793) · [土伦围城年表](https://www.worldhistory.org/article/2171/siege-of-toulon/) · [Issue #35](https://github.com/Aoidos-Games/aoidos-historia/issues/35)
 
 ## 呈现与验收
 
-首片验收包括史实走向、三条主动偏离和刻意错过窗口的路径。土伦首片以缺席和接替为主。章节终止与恢复由独立虚构剧本验证。第一人称地点、近实时场景推进和土伦专用演出后续接入。[首片验证](../../task/020-historical-anchor-runtime.md) · [第一人称灰盒](../application/graybox.md) · [历史场景表现](../application/historical-presentation.md)
+首片验收包括史实走向、三条主动偏离和刻意错过窗口的路径。土伦首片以缺席和接替为主。章节终止与恢复由独立虚构剧本验证。第一人称地点、近实时场景推进和土伦专用演出后续接入。[首片验证](../../../task/020-historical-anchor-runtime.md) · [第一人称灰盒](../../application/graybox.md) · [历史场景表现](../../application/historical-presentation.md)
 
-桌面可从剧本列表进入，也可从仓库根运行 `cargo run --locked -- --scenario scenarios/toulon-1793`。在两段剧情之间点击「推进到下一时间节点」，可越过空闲时间。以下命令可在无窗口环境复验史实走向。
+桌面可从剧本列表进入，也可从仓库根运行 `cargo run --locked -- --scenario scenarios/napoleon`。未指定场景时打开 `default_scene`。在两段剧情之间点击「推进到下一时间节点」，可越过空闲时间。以下命令可在无窗口环境复验史实走向。
 
 ```sh
-cargo scenario run scenarios/toulon-1793 --seed 0 \
+cargo scenario run scenarios/napoleon --seed 0 \
   --choice report-in --choice accept-post \
   --choice enter-council --choice back-decision \
   --choice go-to-office --choice sign-recommendation \
