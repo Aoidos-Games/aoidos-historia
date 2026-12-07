@@ -27,6 +27,10 @@ impl UiLocale {
         match error {
             ApplyError::Domain(error) => self.domain_error(error),
             ApplyError::Rules { error, .. } => self.script_error(&ScriptDiagnostic::from(error)),
+            ApplyError::InvalidCallback { event, callback } => {
+                let label = self.label("无效事件回调", "無效的事件回呼", "Invalid event callback");
+                format!("{label} · {event} → {callback}")
+            }
             ApplyError::CommandLimitExceeded {
                 event,
                 count,

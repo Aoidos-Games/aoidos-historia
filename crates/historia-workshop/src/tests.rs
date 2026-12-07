@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use historia_core::{Intent, Phase, Session};
-use historia_luau::{Placement, Prefab, STAGING_DIR};
+use historia_luau::{ANCHORS_FILE, Placement, Prefab, STAGING_DIR};
 
 use super::staging::STAGE_MARKER;
 use super::template::generated_script;
@@ -357,6 +357,50 @@ fn refuses_reopening_hand_edited_script() {
     .expect("edit script");
     let draft = Draft::open(&published).expect("open package preserving authored script");
     assert!(!draft.can_edit_story());
+}
+
+#[test]
+fn package_mode_preserves_anchor_source_in_preview_and_publish() {
+    let scratch = new_scratch();
+    let fixture = Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/luau/fixtures/positive/packages/anchor-window"
+    ));
+    let source = fs::read(fixture.join(ANCHORS_FILE)).expect("read anchor fixture");
+    let mut draft = Draft::open(fixture).expect("open API v3 package");
+    assert!(!draft.can_edit_story());
+    draft.title = "渡口试玩".to_owned();
+    draft.version = "0.2.0".to_owned();
+
+    let preview = draft.prepare_preview().expect("prepare anchor preview");
+    let published = draft.publish(&scratch.0).expect("publish anchor package");
+    let loaded = load(&published).expect("load published anchor package");
+    assert_eq!(preview.api_version, 3);
+    assert_eq!(preview.text("en", &preview.title_key), Some("渡口试玩"));
+    assert_eq!(preview.world, loaded.world);
+    assert_eq!(
+        preview.content_digest(),
+        loaded.content_digest(),
+        "preview and publish must check the same edited package content"
+    );
+    assert_eq!(
+        fs::read(published.join(ANCHORS_FILE)).expect("read published anchor source"),
+        source,
+        "publishing must preserve the original anchor bytes"
+    );
+
+    let staging = staging_directory(&scratch.0).expect("find staging directory");
+    let unmarked = staging.join("123-7");
+    fs::create_dir(&unmarked).expect("create unmarked package directory");
+    write_package(&draft, &unmarked).expect("write unmarked API v3 package");
+    let owned = staging.join("123-8");
+    fs::create_dir_all(owned.join("package")).expect("create owned stage");
+    fs::File::create(owned.join(STAGE_MARKER)).expect("mark stage as owned");
+    write_package(&draft, &owned.join("package")).expect("write API v3 package in owned stage");
+    draft.version = "0.3.0".to_owned();
+    draft.publish(&scratch.0).expect("publish another version");
+    assert!(unmarked.join(ANCHORS_FILE).is_file());
+    assert!(!owned.exists());
 }
 
 #[test]

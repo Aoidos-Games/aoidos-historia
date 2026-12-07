@@ -12,12 +12,14 @@ use std::error::Error;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 
-use historia_core::{Command, Context, Event, Id, Rules};
+use historia_core::{Command, Context, Event, Id, MAX_COMMANDS_PER_EVENT, RuleEvaluation, Rules};
 use mlua::chunk::{ChunkMode, Compiler};
 use mlua::{Error as LuaError, Function, Lua, MultiValue, Table, Value, VmState};
 
 use crate::Scenario;
+use crate::anchors::{AnchorProgram, Evaluation};
 
 const MEMORY_LIMIT: usize = 8 * 1024 * 1024;
 const INTERRUPT_BUDGET: u32 = 100_000;
@@ -138,6 +140,7 @@ pub struct Script {
     entry_path: PathBuf,
     remaining: Rc<Cell<Option<u32>>>,
     api_version: u32,
+    anchors: Arc<AnchorProgram>,
     coverage_memory: Option<usize>,
     coverage: BTreeMap<u32, u64>,
 }
@@ -153,6 +156,7 @@ impl Script {
             &scenario.entry_path,
             &scenario.source,
             scenario.api_version,
+            Arc::clone(&scenario.anchors),
             false,
         )
     }
@@ -167,6 +171,7 @@ impl Script {
             &scenario.entry_path,
             &scenario.source,
             scenario.api_version,
+            Arc::clone(&scenario.anchors),
             true,
         )
     }
@@ -181,6 +186,7 @@ impl Script {
         entry_path: &Path,
         source: &str,
         api_version: u32,
+        anchors: Arc<AnchorProgram>,
         collect_coverage: bool,
     ) -> Result<Self, ScriptError> {
         let compiler = if collect_coverage {
@@ -221,6 +227,7 @@ impl Script {
             entry_path: entry_path.to_path_buf(),
             remaining,
             api_version,
+            anchors,
             coverage_memory: collect_coverage.then(|| {
                 let lines = source.bytes().filter(|byte| *byte == b'\n').count() + 2;
                 MEMORY_LIMIT.saturating_add(lines.saturating_mul(size_of::<i32>()))
@@ -297,19 +304,13 @@ impl Script {
     fn error(&self, phase: ScriptPhase, event: Option<&Id>, source: LuaError) -> ScriptError {
         ScriptError::new(phase, &self.package, &self.entry_path, event, source)
     }
-}
-
-impl Rules for Script {
-    type Error = ScriptError;
-
-    fn evaluate(
+    fn invoke_luau(
         &mut self,
         event: &Event,
         context: Context<'_>,
+        command_limit: usize,
     ) -> Result<Vec<Command>, ScriptError> {
-        let id = match event {
-            Event::ScheduledEvent { event, .. } | Event::ChoiceMade { event, .. } => event,
-        };
+        let id = event_id(event);
         self.remaining.set(Some(INTERRUPT_BUDGET));
         let initialized = (|| {
             let entry = self.load_entry()?;
@@ -336,8 +337,65 @@ impl Rules for Script {
         self.finish(
             ScriptPhase::Decode,
             Some(id),
-            protocol::commands(returned, self.api_version),
+            protocol::commands(returned, self.api_version, command_limit).and_then(|commands| {
+                for (index, command) in commands.iter().enumerate() {
+                    self.anchors.validate_command(command).map_err(|detail| {
+                        LuaError::runtime(format!("第 {} 条命令：{detail}", index + 1))
+                    })?;
+                }
+                Ok(commands)
+            }),
         )
+    }
+}
+
+impl Rules for Script {
+    type Error = ScriptError;
+
+    fn is_story_event(&self, event: &Event) -> bool {
+        !self.anchors.is_boundary(event_id(event))
+    }
+
+    fn evaluate(&mut self, event: &Event, context: Context<'_>) -> RuleEvaluation<ScriptError> {
+        let evaluation = match self.anchors.evaluate(event, context) {
+            Ok(evaluation) => evaluation,
+            Err(detail) => {
+                return Err(self.error(
+                    ScriptPhase::Evaluate,
+                    Some(event_id(event)),
+                    LuaError::runtime(detail),
+                ))
+                .into();
+            }
+        };
+        match evaluation {
+            Evaluation::Luau => self
+                .invoke_luau(event, context, MAX_COMMANDS_PER_EVENT)
+                .into(),
+            Evaluation::Noop => RuleEvaluation::Host(Vec::new()),
+            Evaluation::Command(command) => RuleEvaluation::Host(vec![command]),
+            Evaluation::End { transition, ending } => {
+                RuleEvaluation::Host(vec![transition, ending])
+            }
+            Evaluation::Outcome {
+                transition,
+                callback,
+            } => {
+                // 为同批提交的阶段转换留出一条命令。
+                let commands = self.invoke_luau(&callback, context, MAX_COMMANDS_PER_EVENT - 1);
+                RuleEvaluation::Delegated {
+                    transition,
+                    callback,
+                    commands,
+                }
+            }
+        }
+    }
+}
+
+fn event_id(event: &Event) -> &Id {
+    match event {
+        Event::ScheduledEvent { event, .. } | Event::ChoiceMade { event, .. } => event,
     }
 }
 

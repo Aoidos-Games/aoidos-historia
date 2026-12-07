@@ -1,3 +1,4 @@
+mod anchors;
 mod catalogs;
 mod world;
 
@@ -10,10 +11,12 @@ use std::fmt;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
+use crate::anchors::AnchorProgram;
 use crate::locale::lookup;
 use crate::scene::Scene;
-use historia_core::{DomainError, Id, Session, TriggerRules, World};
+use historia_core::{DomainError, Id, Session, SessionCheckpoint, TriggerRules, World};
 use serde::{Deserialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 
@@ -23,13 +26,16 @@ pub const STAGING_DIR: &str = ".workshop";
 pub const MANIFEST_FILE: &str = "scenario.toml";
 /// 受管剧本包的世界数据文件名。
 pub const WORLD_FILE: &str = "world.toml";
+/// API v3 剧本包的可选锚点声明文件名。
+pub const ANCHORS_FILE: &str = "anchors.toml";
 /// 受管剧本包的可选场景文件名。
 pub const SCENE_FILE: &str = "scene.toml";
 /// 受管剧本包的词表子目录名。
 pub const LOCALE_DIR: &str = "locales";
 /// 受支持的包清单格式版本。
 pub const SCHEMA_VERSION: u32 = 1;
-const API_VERSION: u32 = 2;
+const API_VERSION: u32 = 3;
+const ANCHORS_API_VERSION: u32 = 3;
 /// 包中单个 UTF-8 文件的读取上限。
 pub const MAX_TEXT_BYTES: usize = 1024 * 1024;
 
@@ -47,6 +53,7 @@ pub struct Scenario {
     pub entry_path: PathBuf,
     pub source: String,
     pub scene: Scene,
+    pub(crate) anchors: Arc<AnchorProgram>,
     digest: String,
 }
 
@@ -56,6 +63,7 @@ pub struct PackageSources {
     editor_schema: Option<u32>,
     paths: Vec<PathBuf>,
     world: String,
+    anchors: Option<String>,
     catalogs: BTreeMap<String, (PathBuf, String)>,
 }
 
@@ -73,6 +81,11 @@ impl PackageSources {
     /// 返回世界数据的原始 TOML 文本。
     pub fn world(&self) -> &str {
         &self.world
+    }
+
+    /// 返回受管锚点声明的原始 TOML 文本。
+    pub fn anchors(&self) -> Option<&str> {
+        self.anchors.as_deref()
     }
 
     /// 依次提供语言、受管相对路径和原始词表文本。
@@ -102,6 +115,15 @@ impl Scenario {
     /// 剧本声明不合法或初始排程超限时返回领域错误。
     pub fn new_session(&self, seed: u64) -> Result<Session, DomainError> {
         Session::with_triggers(self.world.clone(), self.triggers.clone(), seed)
+    }
+
+    /// 用本包恢复会话并校验持久化的锚点阶段、排程和待选来源。调用方负责先核对存档身份和内容摘要。
+    ///
+    /// # Errors
+    /// 检查点与包声明不符或包含无效锚点状态时返回领域错误。
+    pub fn restore_session(&self, checkpoint: SessionCheckpoint) -> Result<Session, DomainError> {
+        self.anchors.validate_checkpoint(&checkpoint)?;
+        Session::restore(self.world.clone(), self.triggers.clone(), checkpoint)
     }
 }
 
@@ -246,8 +268,12 @@ pub fn load_with_sources(path: &Path) -> Result<(Scenario, PackageSources), Pack
     let layout = collect_layout(&mut files)?;
     let paths = layout.managed_paths();
     let editor_schema = layout.manifest.editor_schema;
+    let has_anchors = layout.has_anchors;
     let (scenario, catalog_paths) = read_scenario(&mut files, layout)?;
     let world = files.take_text(Path::new(WORLD_FILE))?;
+    let anchors = has_anchors
+        .then(|| files.take_text(Path::new(ANCHORS_FILE)))
+        .transpose()?;
     let catalogs = catalog_paths
         .into_iter()
         .map(|(locale, path)| {
@@ -259,6 +285,7 @@ pub fn load_with_sources(path: &Path) -> Result<(Scenario, PackageSources), Pack
         editor_schema,
         paths,
         world,
+        anchors,
         catalogs,
     };
     Ok((scenario, sources))
@@ -277,9 +304,10 @@ fn read_scenario(
     )?;
     let catalogs = loaded_catalogs.messages;
     let catalog_paths = loaded_catalogs.paths;
-    let (world, triggers) = world::load(
+    let (mut world, triggers) = world::load(
         files,
         catalogs[&layout.manifest.default_locale].keys().cloned(),
+        layout.manifest.api_version,
     )?;
     if layout.manifest.api_version < 2 && triggers != TriggerRules::default() {
         return Err(invalid(
@@ -293,6 +321,11 @@ fn read_scenario(
         &layout.manifest.default_locale,
         &world,
     )?;
+    let anchors = if layout.has_anchors {
+        anchors::load(files, &mut world, &triggers)?
+    } else {
+        AnchorProgram::default()
+    };
     let source = files.text(&layout.manifest.entry_path)?.to_owned();
     let scene = if layout.has_scene {
         load_scene(files)?
@@ -312,6 +345,7 @@ fn read_scenario(
         entry_path: layout.manifest.entry_path,
         source,
         scene,
+        anchors: Arc::new(anchors),
         digest,
     };
     Ok((scenario, catalog_paths))
@@ -647,17 +681,21 @@ struct PackageLayout {
     manifest: Manifest,
     locale_files: Vec<catalogs::LocaleFile>,
     has_scene: bool,
+    has_anchors: bool,
 }
 
 impl PackageLayout {
     fn managed_paths(&self) -> Vec<PathBuf> {
-        let mut paths = Vec::with_capacity(self.locale_files.len() + 4);
+        let mut paths = Vec::with_capacity(self.locale_files.len() + 5);
         paths.push(PathBuf::from(MANIFEST_FILE));
         paths.extend(self.locale_files.iter().map(|file| file.relative.clone()));
         paths.push(PathBuf::from(WORLD_FILE));
         paths.push(self.manifest.entry_path.clone());
         if self.has_scene {
             paths.push(PathBuf::from(SCENE_FILE));
+        }
+        if self.has_anchors {
+            paths.push(PathBuf::from(ANCHORS_FILE));
         }
         paths
     }
@@ -673,17 +711,23 @@ fn collect_layout(files: &mut PackageFiles<'_>) -> Result<PackageLayout, Package
     if let Some(error) = locales.diagnostics.into_iter().next() {
         return Err(error);
     }
-    let scene_path = root.join(SCENE_FILE);
-    let has_scene = match fs::symlink_metadata(&scene_path) {
-        Ok(_) => true,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
-        Err(error) => return Err(io_error(&scene_path, error)),
-    };
+    let has_scene = optional_file(&root.join(SCENE_FILE))?;
+    let has_anchors =
+        manifest.api_version >= ANCHORS_API_VERSION && optional_file(&root.join(ANCHORS_FILE))?;
     Ok(PackageLayout {
         manifest,
         locale_files: locales.files,
         has_scene,
+        has_anchors,
     })
+}
+
+fn optional_file(path: &Path) -> Result<bool, PackageError> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(io_error(path, error)),
+    }
 }
 
 /// 读取并计算包受管文件内容的摘要，可与 [`Scenario::content_digest`] 比较。

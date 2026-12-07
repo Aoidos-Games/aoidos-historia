@@ -6,7 +6,6 @@ use crate::scenario_source::LocalScenarios;
 use crate::storage::{
     LoadedSave, SaveIdentity, SaveRequest, SaveSummary, SessionId, Slot, Storage,
 };
-use historia_core::Session;
 use historia_luau::{PackageError, Scenario, Script, load};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -101,15 +100,12 @@ impl Host {
             tracing::warn!(%error, scenario = %scenario.id, "saved scenario script could not be initialized");
             locale.script_error(&ScriptDiagnostic::from(&error))
         })?;
-        let session = Session::restore(
-            scenario.world.clone(),
-            scenario.triggers.clone(),
-            saved.checkpoint,
-        )
-        .map_err(|error| {
-            tracing::warn!(%error, scenario = %scenario.id, "session could not be restored");
-            locale.domain_error(&error)
-        })?;
+        let session = scenario
+            .restore_session(saved.checkpoint)
+            .map_err(|error| {
+                tracing::warn!(%error, scenario = %scenario.id, "session could not be restored");
+                locale.domain_error(&error)
+            })?;
         self.active = Some(Active {
             scenario,
             script,

@@ -1,0 +1,7 @@
+id = "anchor-window"
+version = "0.1.0"
+schema_version = 1
+api_version = 3
+default_locale = "en"
+title_key = "scene.title"
+entry = "main.luau"

@@ -15,11 +15,26 @@ fn id(value: &str) -> Id {
 }
 
 fn build(source: &str) -> Result<Script, ScriptError> {
-    Script::build(&id("sample"), Path::new(ENTRY_PATH), source, 2, false)
+    build_for_version(source, 2, false)
+}
+
+fn build_for_version(
+    source: &str,
+    api_version: u32,
+    coverage: bool,
+) -> Result<Script, ScriptError> {
+    Script::build(
+        &id("sample"),
+        Path::new(ENTRY_PATH),
+        source,
+        api_version,
+        Arc::default(),
+        coverage,
+    )
 }
 
 fn eval(script: &mut Script, event: &Event) -> Result<Vec<Command>, ScriptError> {
-    script.evaluate(
+    let RuleEvaluation::Direct(commands) = script.evaluate(
         event,
         Context {
             protagonist: &id("player"),
@@ -30,7 +45,10 @@ fn eval(script: &mut Script, event: &Event) -> Result<Vec<Command>, ScriptError>
             ]),
             relationships: &BTreeMap::from([(id("friend"), 7)]),
         },
-    )
+    ) else {
+        panic!("不含锚点的入口应直接求值");
+    };
+    commands
 }
 
 fn scheduled() -> Event {
@@ -343,9 +361,7 @@ fn enforces_memory_and_output_budgets_and_recovers_the_vm() {
 
 #[test]
 fn coverage_merges_true_vm_hits_and_tracks_unreached_lines() {
-    let mut script = Script::build(
-        &id("sample"),
-        Path::new(ENTRY_PATH),
+    let mut script = build_for_version(
         "return function(event)\n    if event.event == 'unreached' then\n        return {}\n    end\n    return {}\nend",
         2,
         true,
@@ -371,16 +387,10 @@ fn reference_values_have_stable_text_in_distinct_vms() {
 
 #[test]
 fn reference_diagnostics_normalize_native_formatting_and_keep_explicit_tostring() {
-    for api_version in [1, 2] {
+    for api_version in [1, 2, 3] {
         let source = "return function() local name = tostring(setmetatable({}, {__tostring = function() return 'story.ending' end})); return {{kind = 'EndSession', key = name}} end";
-        let mut script = Script::build(
-            &id("sample"),
-            Path::new(ENTRY_PATH),
-            source,
-            api_version,
-            false,
-        )
-        .expect("compile custom string conversion");
+        let mut script = build_for_version(source, api_version, false)
+            .expect("compile custom string conversion");
         assert_eq!(
             eval(&mut script, &scheduled()).expect("custom string conversion"),
             [Command::EndSession {
@@ -403,19 +413,20 @@ fn reference_diagnostics_normalize_native_formatting_and_keep_explicit_tostring(
 }
 
 #[test]
-fn decodes_draw_event_only_under_api_version_two() {
+fn decodes_draw_event_since_api_version_two() {
     let source = "return function() return {{kind = 'DrawEvent', pool = 'weather'}} end";
-    let mut v2 = Script::build(&id("sample"), Path::new(ENTRY_PATH), source, 2, false)
-        .expect("compile api_version 2 script");
-    assert_eq!(
-        eval(&mut v2, &scheduled()).expect("decode DrawEvent on api_version 2"),
-        vec![Command::DrawEvent {
-            pool: id("weather"),
-        }]
-    );
+    for api_version in [2, 3] {
+        let mut script =
+            build_for_version(source, api_version, false).expect("compile compatible script");
+        assert_eq!(
+            eval(&mut script, &scheduled()).expect("decode DrawEvent"),
+            vec![Command::DrawEvent {
+                pool: id("weather"),
+            }]
+        );
+    }
 
-    let mut v1 = Script::build(&id("sample"), Path::new(ENTRY_PATH), source, 1, false)
-        .expect("compile api_version 1 script");
+    let mut v1 = build_for_version(source, 1, false).expect("compile api_version 1 script");
     let error = eval(&mut v1, &scheduled()).expect_err("reject DrawEvent on api_version 1");
     assert_eq!(error.phase, ScriptPhase::Decode);
     assert!(

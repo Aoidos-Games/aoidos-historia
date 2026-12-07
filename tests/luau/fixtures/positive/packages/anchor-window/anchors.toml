@@ -1,0 +1,34 @@
+[[anchor]]
+id = "ferry-permit"
+title_key = "anchor.ferry-permit"
+choice = "permit"
+offer_event = "offer-permit"
+window = { opens = 4, closes = 10, nominal = 6 }
+requires = [
+    { kind = "fact_is", fact = "has_seal", value = true },
+    { kind = "fact_at_least", fact = "permits_left", minimum = 1 },
+    { kind = "fact_at_most", fact = "permits_left", maximum = 1 },
+    { kind = "relationship_at_most", person = "keeper", maximum = 0 },
+    { kind = "minute_before", minute = 10 },
+]
+on_expire = { outcome = "missed" }
+on_invalid = { policy = "system", outcome = "transferred" }
+evidence = [{ fiction = true, note = "此渡口与通行证交接均为虚构。" }]
+
+[[anchor.outcomes]]
+id = "approved"
+event = "approve-permit"
+option = "stamp"
+
+[[anchor.outcomes]]
+id = "redirected"
+event = "redirect-ferry"
+option = "redirect"
+
+[[anchor.outcomes]]
+id = "missed"
+event = "miss-ferry"
+
+[[anchor.outcomes]]
+id = "transferred"
+event = "transfer-shift"

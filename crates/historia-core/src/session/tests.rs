@@ -11,18 +11,15 @@ mod triggers;
 
 struct RuleFn<F>(F);
 
-impl<F> Rules for RuleFn<F>
+impl<F, T> Rules for RuleFn<F>
 where
-    F: FnMut(&Event, Context<'_>) -> Result<Vec<Command>, io::Error>,
+    F: FnMut(&Event, Context<'_>) -> T,
+    T: Into<RuleEvaluation<io::Error>>,
 {
     type Error = io::Error;
 
-    fn evaluate(
-        &mut self,
-        event: &Event,
-        context: Context<'_>,
-    ) -> Result<Vec<Command>, Self::Error> {
-        (self.0)(event, context)
+    fn evaluate(&mut self, event: &Event, context: Context<'_>) -> RuleEvaluation<Self::Error> {
+        (self.0)(event, context).into()
     }
 }
 
@@ -73,6 +70,14 @@ fn record() -> Command {
     Command::RecordMoment {
         key: "timeline.arrival".to_owned(),
     }
+}
+
+fn delegated(callback: Event, commands: Vec<Command>) -> impl Rules<Error = io::Error> {
+    RuleFn(move |_: &Event, _: Context<'_>| RuleEvaluation::Delegated {
+        transition: deliver(),
+        callback: callback.clone(),
+        commands: Ok(commands.clone()),
+    })
 }
 
 fn offer() -> Command {
@@ -138,6 +143,94 @@ fn advance_orders_by_minute_and_insertion_and_reads_prior_candidate_changes() {
     );
     assert_eq!(events[3].source(), Some(&id("open")));
     assert_eq!(run(), (events, snapshot));
+}
+
+#[test]
+fn story_advance_preserves_order_and_finishes_only_the_story_minute() {
+    let mut session = start(&[("later", 4), ("open", 3), ("same", 3)]);
+    let mut trace = Vec::new();
+    session
+        .apply_traced(
+            Intent::AdvanceToStoryPoint,
+            &mut rule(|event, _| {
+                if event.id().as_str() == "open" {
+                    return Ok(vec![schedule("chained", 3)]);
+                }
+                Ok(vec![])
+            }),
+            &mut trace,
+        )
+        .expect("advance through the first story minute");
+    assert_eq!(
+        trace
+            .iter()
+            .map(|step| step.event.id().as_str())
+            .collect::<Vec<_>>(),
+        ["open", "same", "chained"]
+    );
+    assert_eq!(session.snapshot().minute, Minute(3));
+    assert_eq!(session.next_event_minute(), Some(Minute(4)));
+}
+
+#[test]
+fn story_advance_commits_at_the_limit_and_resumes_a_dynamically_extended_minute() {
+    let mut session = start(&[("chained", 1), ("later", 2)]);
+    let neighbor = id("neighbor");
+    let limit = i32::try_from(MAX_EVENTS_PER_INTENT).expect("event budget fits in a relationship");
+    let mut rules = rule(|event, context| {
+        let count = context.relationships.get(&neighbor).copied().unwrap_or(0);
+        if event.id().as_str() == "chained" && count < limit {
+            return Ok(vec![
+                Command::AdjustRelationship {
+                    person: neighbor.clone(),
+                    delta: 1,
+                },
+                schedule("chained", 1),
+            ]);
+        }
+        Ok(vec![])
+    });
+    let before = session.checkpoint();
+    assert_domain_error(
+        session.apply(Intent::AdvanceTo(Minute(1)), &mut rules),
+        DomainError::EventLimitExceeded {
+            limit: MAX_EVENTS_PER_INTENT,
+        },
+        "fixed advance over event budget",
+    );
+    assert_eq!(session.checkpoint(), before);
+
+    session
+        .apply(Intent::AdvanceToStoryPoint, &mut rules)
+        .expect("commit the events within the story advance budget");
+    assert_eq!(session.snapshot().minute, Minute(1));
+    assert_eq!(session.snapshot().relationships[&neighbor], limit);
+    assert_eq!(session.next_event_minute(), Some(Minute(1)));
+
+    session
+        .apply(Intent::AdvanceToStoryPoint, &mut rules)
+        .expect("resume the same minute");
+    assert_eq!(session.snapshot().minute, Minute(1));
+    assert_eq!(session.next_event_minute(), Some(Minute(2)));
+}
+
+#[test]
+fn story_advance_rolls_back_if_an_event_at_the_story_minute_fails() {
+    let mut session = start(&[("open", 3), ("same", 3)]);
+    let before = session.checkpoint();
+    let result = session.apply(
+        Intent::AdvanceToStoryPoint,
+        &mut rule(|event, _| match event.id().as_str() {
+            "open" => Ok(vec![deliver(), record()]),
+            _ => Err(io::Error::other("missing record")),
+        }),
+    );
+    assert!(matches!(
+        result,
+        Err(ApplyError::Rules { event, error })
+            if event.as_str() == "same" && error.to_string() == "missing record"
+    ));
+    assert_eq!(session.checkpoint(), before);
 }
 
 fn start_awaiting_choice() -> (Session, ChoiceInstance) {
@@ -694,6 +787,7 @@ fn traced_apply_includes_rejected_callbacks_without_committing() {
                     source: None
                 },
                 commands: Some(vec![record()]),
+                host: false,
             },
             TraceStep {
                 event: Event::ScheduledEvent {
@@ -702,6 +796,7 @@ fn traced_apply_includes_rejected_callbacks_without_committing() {
                     source: None
                 },
                 commands: None,
+                host: false,
             },
         ]
     );
@@ -727,4 +822,82 @@ fn traced_apply_includes_rejected_callbacks_without_committing() {
         Err(ApplyError::Domain(DomainError::ChooseUnavailable))
     ));
     assert_eq!(trace.len(), 3);
+}
+
+#[test]
+fn delegation_rejects_callbacks_with_the_wrong_shape_minute_or_source() {
+    let mut session = start(&[("open", 1)]);
+    let before = session.checkpoint();
+    let malformed = [
+        Event::ScheduledEvent {
+            event: id("same"),
+            minute: Minute(2),
+            source: Some(id("open")),
+        },
+        Event::ScheduledEvent {
+            event: id("same"),
+            minute: Minute(1),
+            source: Some(id("later")),
+        },
+        Event::ChoiceMade {
+            event: id("same"),
+            minute: Minute(1),
+            source: Some(id("open")),
+            choice: id("delivery"),
+            option: id("self"),
+        },
+    ];
+    for callback in malformed {
+        for evaluation in [Ok(vec![offer()]), Err(io::Error::other("callback failed"))] {
+            let mut evaluation = Some(evaluation);
+            let mut rules = RuleFn(|_: &Event, _: Context<'_>| RuleEvaluation::Delegated {
+                transition: deliver(),
+                callback: callback.clone(),
+                commands: evaluation.take().expect("每次只调用一次规则"),
+            });
+            let result = session.apply(Intent::AdvanceTo(Minute(1)), &mut rules);
+            assert!(
+                matches!(
+                    &result,
+                    Err(ApplyError::InvalidCallback { event, callback })
+                        if event == &id("open") && callback == &id("same")
+                ),
+                "{callback:?} 应被拒绝，实际结果为 {result:?}"
+            );
+            assert_eq!(session.checkpoint(), before, "{callback:?}");
+        }
+    }
+}
+
+#[test]
+fn delegated_commands_share_the_core_limit_with_the_host_transition() {
+    let mut session = start(&[("open", 1)]);
+    let before = session.checkpoint();
+    let callback = Event::ScheduledEvent {
+        event: id("same"),
+        minute: Minute(1),
+        source: Some(id("open")),
+    };
+    let result = session.apply(
+        Intent::AdvanceTo(Minute(1)),
+        &mut delegated(callback.clone(), vec![record(); MAX_COMMANDS_PER_EVENT]),
+    );
+    assert!(matches!(
+        result,
+        Err(ApplyError::CommandLimitExceeded { event, count, limit })
+            if event == id("same") && count == MAX_COMMANDS_PER_EVENT && limit + 1 == count
+    ));
+    assert_eq!(session.checkpoint(), before);
+
+    session
+        .apply(
+            Intent::AdvanceTo(Minute(1)),
+            &mut delegated(callback, vec![record(); MAX_COMMANDS_PER_EVENT - 1]),
+        )
+        .expect("宿主和脚本命令总数达到上限时仍可提交");
+    assert_eq!(
+        session.snapshot().timeline.len(),
+        MAX_COMMANDS_PER_EVENT - 1
+    );
+    assert_eq!(session.snapshot().facts[&id("delivered")], Fact::Bool(true));
 }

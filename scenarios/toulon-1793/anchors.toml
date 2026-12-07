@@ -1,0 +1,95 @@
+[[anchor]]
+id = "artillery-appointment"
+title_key = "anchor.artillery_appointment"
+choice = "appointment"
+offer_event = "offer-appointment"
+window = { opens = 0, closes = 4320, nominal = 480 }
+on_expire = { outcome = "missed" }
+on_invalid = { policy = "system", outcome = "missed" }
+evidence = [
+    { claim = "波拿巴于 1793 年 9 月中旬到土伦前线接管共和军炮兵。", source = "https://www.worldhistory.org/article/2171/siege-of-toulon/", status = "verified", note = "见叙述 9 月中旬抵达和接任的段落。" },
+    { claim = "波拿巴在土伦围城中任共和军炮兵指挥。", source = "https://histoire-image.org/etudes/siege-toulon-septembre-decembre-1793", status = "verified", note = "见 Interprétation 对卡托与波拿巴职务的说明。" },
+    { claim = "接任日期。", source = "https://www.napoleon.org/en/history-of-the-two-empires/timelines/1769-1793-napoleon-bonapartes-early-years", status = "disputed", note = "拿破仑基金会年表列 9 月 16 日受命。剧本以这一天作为虚构场景的时间原点。" },
+    { claim = "加入围城军的日期。", source = "https://upload.wikimedia.org/wikipedia/commons/7/7f/Memoirs_of_the_history_of_France_during_the_reign_of_Napoleon_%28IA_memoirsofhistory03napo%29.pdf#page=19", status = "disputed", note = "《拿破仑回忆录》第三卷称 9 月 12 日加入围城军。这一记述未给出炮兵接任日，剧本只取 9 月中旬作为历史背景。" },
+    { fiction = true, note = "候见地点、萨利切蒂的对话、手递委任书、当天或次晨到场的时刻和签署期限均为虚构。拒任或未赶上签字后由虚构的值勤军官接替，并非史实。" },
+]
+
+[[anchor.outcomes]]
+id = "accepted"
+event = "accept-command"
+option = "accept-post"
+
+[[anchor.outcomes]]
+id = "declined"
+event = "decline-command"
+option = "decline-post"
+
+[[anchor.outcomes]]
+id = "missed"
+event = "appointment-missed"
+
+[[anchor]]
+id = "council-decision"
+title_key = "anchor.council_decision"
+choice = "council"
+offer_event = "offer-council"
+window = { opens = 99360, closes = 102240, nominal = 101700 }
+requires = [{ kind = "fact_is", fact = "artillery_command", value = "napoleon" }]
+on_expire = { outcome = "missed" }
+on_invalid = { policy = "system", outcome = "delegated" }
+evidence = [
+    { claim = "杜戈米耶在十一月接掌围城指挥并支持波拿巴在土伦的方案。", source = "https://histoire-image.org/etudes/siege-toulon-septembre-decembre-1793", status = "verified", note = "见 Interprétation 对杜戈米耶接任后给予支持的描述。" },
+    { claim = "共和军主官在十一月末同意推进围城。", source = "https://www.worldhistory.org/article/2171/siege-of-toulon/", status = "verified", note = "见 Final Push。本剧本只采用决定的大致时段。" },
+    { fiction = true, note = "十一月下旬的室内商议为虚构合成场景。发言、记录、截止时刻、缺席时的署名安排，以及将审议推迟至 12 月底均为虚构。" },
+]
+
+[[anchor.outcomes]]
+id = "backed"
+event = "decision-backed"
+option = "back-decision"
+
+[[anchor.outcomes]]
+id = "adjourned"
+event = "decision-adjourned"
+option = "seek-adjournment"
+
+[[anchor.outcomes]]
+id = "missed"
+event = "council-missed"
+
+[[anchor.outcomes]]
+id = "delegated"
+event = "council-delegated"
+
+[[anchor]]
+id = "december-port"
+title_key = "anchor.december_port"
+choice = "december"
+offer_event = "offer-december"
+window = { opens = 131520, closes = 132480, nominal = 131760 }
+requires = [{ kind = "fact_is", fact = "artillery_command", value = "napoleon" }]
+on_expire = { outcome = "missed" }
+on_invalid = { policy = "system", outcome = "delegated" }
+evidence = [
+    { claim = "十二月中下旬，盟军撤离土伦，共和军收复该港。", source = "https://www.worldhistory.org/article/2171/siege-of-toulon/", status = "verified", note = "见 Evacuation。只采用事件的先后与大致时段。" },
+    { claim = "共和军进入土伦的确切日期。", source = "https://histoire-image.org/etudes/siege-toulon-septembre-decembre-1793", status = "disputed", note = "见 Interprétation 末段，记为 12 月 20 日。World History Encyclopedia 的 Evacuation 一节记为 12 月 19 日。剧本采用 12 月下半月的范围。" },
+    { fiction = true, note = "十二月公文、救护所、到场或缺席、接替者署名、临时休战与延迟收复均为剧本设定。" },
+]
+
+[[anchor.outcomes]]
+id = "signed"
+event = "recommendation-signed"
+option = "sign-recommendation"
+
+[[anchor.outcomes]]
+id = "talks"
+event = "talks-requested"
+option = "request-talks"
+
+[[anchor.outcomes]]
+id = "missed"
+event = "december-missed"
+
+[[anchor.outcomes]]
+id = "delegated"
+event = "december-delegated"

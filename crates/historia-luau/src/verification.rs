@@ -35,7 +35,7 @@ pub struct RunReport<'a> {
     pub timeline: Vec<RunMoment>,
 }
 
-/// 交给剧本规则的事件及本次意图的提交状态。
+/// 规则处理的事件及本次意图的提交状态，委派回调沿用触发事件的提交状态。
 #[derive(Debug, Serialize)]
 pub struct RunEvent {
     pub event: String,
@@ -191,10 +191,11 @@ fn drive(
         if let Some(events) = events.as_deref_mut() {
             let mut trace = Vec::new();
             let result = session.apply_traced(intent, script, &mut trace);
+            let committed = result.is_ok();
             events.extend(
                 trace
                     .into_iter()
-                    .map(|step| event_report(step.event, result.is_ok())),
+                    .map(|step| event_report(step.event, committed)),
             );
             result?;
         } else {

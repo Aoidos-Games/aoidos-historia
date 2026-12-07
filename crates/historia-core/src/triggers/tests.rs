@@ -26,6 +26,7 @@ fn fixture_world() -> World {
         people: BTreeSet::from([id("hero")]),
         facts: BTreeMap::from([
             (id("flag"), Fact::Bool(true)),
+            (id("score"), Fact::Integer(0)),
             (id("target"), Fact::Id(id("hero"))),
         ]),
         relationships: BTreeMap::new(),
@@ -42,6 +43,149 @@ fn base_trigger() -> ConditionalTrigger {
         event: id("event"),
         conditions: vec![],
     }
+}
+
+#[test]
+fn validates_integer_conditions_against_declared_fact_types() {
+    let world = fixture_world();
+    for (fact, expected) in [
+        (id("score"), Ok(())),
+        (id("flag"), Err(DomainError::FactTypeMismatch(id("flag")))),
+        (
+            id("target"),
+            Err(DomainError::FactTypeMismatch(id("target"))),
+        ),
+        (id("unknown"), Err(DomainError::UnknownFact(id("unknown")))),
+    ] {
+        for condition in [
+            Condition::FactAtLeast {
+                fact: fact.clone(),
+                minimum: i32::MIN,
+            },
+            Condition::FactAtMost {
+                fact,
+                maximum: i32::MAX,
+            },
+        ] {
+            assert_eq!(condition.validate(&world), expected, "{condition:?}");
+            if expected.is_err() {
+                assert!(
+                    !condition.matches(Minute(0), &world.facts, &world.relationships),
+                    "{condition:?} must reject absent or non-integer values"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn matches_inclusive_integer_conditions_across_the_signed_range() {
+    let score = id("score");
+    let relationships = BTreeMap::new();
+    for (value, threshold, at_least, at_most) in [
+        (i32::MIN, i32::MIN, true, true),
+        (i32::MAX, i32::MAX, true, true),
+        (i32::MIN, i32::MAX, false, true),
+        (i32::MAX, i32::MIN, true, false),
+        (-2, -1, false, true),
+        (0, -1, true, false),
+    ] {
+        let facts = BTreeMap::from([(score.clone(), Fact::Integer(value))]);
+        for (condition, expected) in [
+            (
+                Condition::FactAtLeast {
+                    fact: score.clone(),
+                    minimum: threshold,
+                },
+                at_least,
+            ),
+            (
+                Condition::FactAtMost {
+                    fact: score.clone(),
+                    maximum: threshold,
+                },
+                at_most,
+            ),
+        ] {
+            assert_eq!(
+                condition.matches(Minute(0), &facts, &relationships),
+                expected,
+                "{condition:?} with value {value}"
+            );
+        }
+    }
+}
+
+#[test]
+fn relationship_ceiling_is_inclusive_and_defaults_absent_values_to_zero() {
+    let person = id("hero");
+    let mut world = fixture_world();
+    for (value, maximum, expected) in [
+        (None, 0, true),
+        (None, -1, false),
+        (Some(i32::MIN), i32::MIN, true),
+        (Some(i32::MAX), i32::MAX, true),
+        (Some(i32::MAX), i32::MAX - 1, false),
+    ] {
+        world.relationships = value
+            .map(|value| (person.clone(), value))
+            .into_iter()
+            .collect();
+        let condition = Condition::RelationshipAtMost {
+            person: person.clone(),
+            maximum,
+        };
+        assert_eq!(condition.validate(&world), Ok(()), "{condition:?}");
+        assert_eq!(
+            condition.matches(Minute(0), &world.facts, &world.relationships),
+            expected,
+            "{condition:?} with value {value:?}"
+        );
+    }
+}
+
+#[test]
+fn minute_before_excludes_its_boundary() {
+    let world = fixture_world();
+    for (minute, boundary, expected) in [
+        (0, 0, false),
+        (0, 1, true),
+        (1, 1, false),
+        (2, 1, false),
+        (u32::MAX - 1, u32::MAX, true),
+        (u32::MAX, u32::MAX, false),
+    ] {
+        let condition = Condition::MinuteBefore(Minute(boundary));
+        assert_eq!(condition.validate(&world), Ok(()), "{condition:?}");
+        assert_eq!(
+            condition.matches(Minute(minute), &world.facts, &world.relationships),
+            expected,
+            "{condition:?} at minute {minute}"
+        );
+    }
+}
+
+#[test]
+fn all_trigger_conditions_must_match_the_same_candidate_state() {
+    let world = fixture_world();
+    let mut snapshot = Snapshot {
+        minute: Minute(4),
+        facts: world.facts,
+        relationships: world.relationships,
+        phase: crate::Phase::Running,
+        timeline: vec![],
+    };
+    let conditions = [
+        Condition::FactAtLeast {
+            fact: id("score"),
+            minimum: 0,
+        },
+        Condition::MinuteBefore(Minute(5)),
+    ];
+    assert!(matches_conditions(&conditions, &snapshot));
+
+    snapshot.minute = Minute(5);
+    assert!(!matches_conditions(&conditions, &snapshot));
 }
 
 #[test]
@@ -83,6 +227,14 @@ fn validates_conditional_trigger_condition_references_and_types() {
             Condition::RelationshipAtLeast {
                 person: id("unknown"),
                 minimum: 1,
+            },
+            DomainError::UnknownPerson(id("unknown")),
+        ),
+        (
+            "unknown person for relationship ceiling",
+            Condition::RelationshipAtMost {
+                person: id("unknown"),
+                maximum: 1,
             },
             DomainError::UnknownPerson(id("unknown")),
         ),
@@ -153,6 +305,17 @@ fn validates_weighted_event_candidates_and_total_weight_overflow() {
                 ..eligible.clone()
             },
             DomainError::UnknownEvent(id("unknown")),
+        ),
+        (
+            "non-integer fact for candidate floor",
+            WeightedEvent {
+                conditions: vec![Condition::FactAtLeast {
+                    fact: id("flag"),
+                    minimum: 0,
+                }],
+                ..eligible.clone()
+            },
+            DomainError::FactTypeMismatch(id("flag")),
         ),
     ] {
         let invalid = TriggerRules {

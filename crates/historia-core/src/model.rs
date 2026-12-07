@@ -200,6 +200,8 @@ pub struct Schedule {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Intent {
     AdvanceTo(Minute),
+    /// 推进到下一段剧情，或在本次可处理的事件额度用完后停下。
+    AdvanceToStoryPoint,
     Choose {
         instance: ChoiceInstance,
         option: Id,

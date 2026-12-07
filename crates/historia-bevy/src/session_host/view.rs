@@ -202,7 +202,11 @@ impl Host {
             Phase::Running => {
                 if let Some(minute) = active.session.next_event_minute() {
                     view.actions.push((
-                        ui_locale.label("推进到下一事件", "推進至下一事件", "Next event"),
+                        ui_locale.label(
+                            "推进到下一时间节点",
+                            "推進到下一時間節點",
+                            "Advance to next story point",
+                        ),
                         Action::Advance(minute),
                     ));
                 }

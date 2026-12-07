@@ -11,6 +11,9 @@ use crate::navigation::{Page, WorkshopOpenRequest};
 
 use super::{Action, Active, Host, UiLocale, View, prepare};
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Default)]
 pub(super) struct PreviewConsole {
     pub(super) active: bool,
@@ -22,8 +25,15 @@ pub(super) struct PreviewConsole {
 }
 
 enum TraceLine {
-    Run { serial: u64, seed: u64 },
-    Event { detail: String, rolled_back: bool },
+    Run {
+        serial: u64,
+        seed: u64,
+    },
+    Event {
+        detail: String,
+        host: bool,
+        rolled_back: bool,
+    },
     Detail(String),
     Failure(String),
 }
@@ -48,14 +58,20 @@ impl TraceLine {
             }
             Self::Event {
                 detail,
-                rolled_back: true,
-            } => format!("{detail} · {}", rolled_back()),
-            Self::Event {
-                detail,
-                rolled_back: false,
+                host,
+                rolled_back: was_rolled_back,
             } => {
-                let label = locale.label("提交", "提交", "Committed");
-                format!("{detail} · {label}")
+                let status = if *was_rolled_back {
+                    rolled_back()
+                } else {
+                    locale.label("提交", "提交", "Committed")
+                };
+                if *host {
+                    let host = locale.label("宿主", "宿主", "Host");
+                    format!("{detail} · {host} · {status}")
+                } else {
+                    format!("{detail} · {status}")
+                }
             }
             Self::Detail(detail) => detail.clone(),
             Self::Failure(detail) => format!("{} · {detail}", rolled_back()),
@@ -127,6 +143,7 @@ impl PreviewConsole {
             let source = source.as_ref().map_or("–", Id::as_str);
             self.push_trace(TraceLine::Event {
                 detail: format!("{} · {event} ← {source}", minute.0),
+                host: step.host,
                 rolled_back: error.is_some(),
             });
             if let Some((choice, option)) = choice {

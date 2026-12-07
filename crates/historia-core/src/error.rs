@@ -132,6 +132,10 @@ pub enum ApplyError<E> {
         event: Id,
         error: E,
     },
+    InvalidCallback {
+        event: Id,
+        callback: Id,
+    },
     CommandLimitExceeded {
         event: Id,
         count: usize,
@@ -156,6 +160,10 @@ impl<E: fmt::Display> fmt::Display for ApplyError<E> {
         match self {
             Self::Domain(error) => error.fmt(formatter),
             Self::Rules { event, error } => write!(formatter, "rules for {event}: {error}"),
+            Self::InvalidCallback { event, callback } => write!(
+                formatter,
+                "callback {callback} must be scheduled at the minute of event {event} and identify it as the source"
+            ),
             Self::CommandLimitExceeded {
                 event,
                 count,
@@ -178,7 +186,7 @@ impl<E: Error + 'static> Error for ApplyError<E> {
         match self {
             Self::Domain(error) | Self::InvalidCommand { error, .. } => Some(error),
             Self::Rules { error, .. } => Some(error),
-            Self::CommandLimitExceeded { .. } => None,
+            Self::InvalidCallback { .. } | Self::CommandLimitExceeded { .. } => None,
         }
     }
 }

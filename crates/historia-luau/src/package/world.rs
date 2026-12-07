@@ -6,7 +6,7 @@ use historia_core::{
 };
 use serde::Deserialize;
 
-use super::{PackageError, PackageFiles, WORLD_FILE, invalid, parse_id};
+use super::{ANCHORS_API_VERSION, PackageError, PackageFiles, WORLD_FILE, invalid, parse_id};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -31,7 +31,7 @@ struct WorldData {
 
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum FactData {
+pub(super) enum FactData {
     Bool(bool),
     Integer(i32),
     Id(String),
@@ -73,23 +73,50 @@ struct WeightedData {
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-enum ConditionData {
+pub(super) enum ConditionData {
     FactIs { fact: String, value: FactData },
+    FactAtLeast { fact: String, minimum: i32 },
+    FactAtMost { fact: String, maximum: i32 },
     RelationshipAtLeast { person: String, minimum: i32 },
+    RelationshipAtMost { person: String, maximum: i32 },
     MinuteAtLeast { minute: u32 },
+    MinuteBefore { minute: u32 },
 }
 
-fn decode_conditions(
+pub(super) fn decode_conditions(
     data: Vec<ConditionData>,
     path: &Path,
     field: &str,
+    api_version: u32,
 ) -> Result<Vec<Condition>, PackageError> {
     data.into_iter()
         .map(|condition| {
+            if api_version < ANCHORS_API_VERSION
+                && matches!(
+                    condition,
+                    ConditionData::FactAtLeast { .. }
+                        | ConditionData::FactAtMost { .. }
+                        | ConditionData::RelationshipAtMost { .. }
+                        | ConditionData::MinuteBefore { .. }
+                )
+            {
+                return Err(invalid(
+                    path,
+                    format_args!("{field}: condition requires api_version = {ANCHORS_API_VERSION}"),
+                ));
+            }
             Ok(match condition {
                 ConditionData::FactIs { fact, value } => Condition::FactIs {
                     fact: parse_id(path, field, fact)?,
                     value: value.decode(path, field)?,
+                },
+                ConditionData::FactAtLeast { fact, minimum } => Condition::FactAtLeast {
+                    fact: parse_id(path, field, fact)?,
+                    minimum,
+                },
+                ConditionData::FactAtMost { fact, maximum } => Condition::FactAtMost {
+                    fact: parse_id(path, field, fact)?,
+                    maximum,
                 },
                 ConditionData::RelationshipAtLeast { person, minimum } => {
                     Condition::RelationshipAtLeast {
@@ -98,6 +125,13 @@ fn decode_conditions(
                     }
                 }
                 ConditionData::MinuteAtLeast { minute } => Condition::MinuteAtLeast(Minute(minute)),
+                ConditionData::RelationshipAtMost { person, maximum } => {
+                    Condition::RelationshipAtMost {
+                        person: parse_id(path, field, person)?,
+                        maximum,
+                    }
+                }
+                ConditionData::MinuteBefore { minute } => Condition::MinuteBefore(Minute(minute)),
             })
         })
         .collect()
@@ -106,6 +140,7 @@ fn decode_conditions(
 pub(super) fn load(
     files: &mut PackageFiles<'_>,
     messages: impl Iterator<Item = String>,
+    api_version: u32,
 ) -> Result<(World, TriggerRules), PackageError> {
     let path = files.root.join(WORLD_FILE);
     let data: WorldData = files.toml(Path::new(WORLD_FILE))?;
@@ -158,7 +193,7 @@ pub(super) fn load(
                 Ok(ConditionalTrigger {
                     id,
                     event: parse_id(&path, &field, trigger.event)?,
-                    conditions: decode_conditions(trigger.conditions, &path, &field)?,
+                    conditions: decode_conditions(trigger.conditions, &path, &field, api_version)?,
                 })
             })
             .collect::<Result<_, PackageError>>()?,
@@ -177,7 +212,12 @@ pub(super) fn load(
                                 .map(|event| parse_id(&path, &field, event))
                                 .transpose()?,
                             weight: candidate.weight,
-                            conditions: decode_conditions(candidate.conditions, &path, &field)?,
+                            conditions: decode_conditions(
+                                candidate.conditions,
+                                &path,
+                                &field,
+                                api_version,
+                            )?,
                         })
                     })
                     .collect::<Result<_, PackageError>>()?;

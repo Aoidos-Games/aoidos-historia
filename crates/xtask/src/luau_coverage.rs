@@ -14,6 +14,9 @@ use crate::{Result, command};
 #[cfg(test)]
 mod tests;
 
+#[path = "../../../tests/rust/fixtures/toulon_routes.rs"]
+mod toulon_routes;
+
 const MINIMUM_PERCENT: u128 = 85;
 const FIXTURES: &[&str] = &["tests/luau/fixtures/positive/toolchain/typed-function.luau"];
 const COVERAGE_TIME: Duration = Duration::from_secs(60);
@@ -147,6 +150,7 @@ fn verify_minimum_coverage(total: &Lines, measured: &[(&str, Lines)]) -> Result 
 
 fn embedded_coverage(project: &Project) -> Result<BTreeMap<String, BTreeMap<u32, u64>>> {
     let mut report = BTreeMap::new();
+    let toulon_paths = toulon_routes::ROUTES.map(|route| (toulon_routes::SEED, route.choices()));
     for entry in historia_luau::discover(&project.root().join("scenarios"))? {
         let entry = entry?;
         let scenario = historia_luau::load(&entry.root)?;
@@ -155,6 +159,7 @@ fn embedded_coverage(project: &Project) -> Result<BTreeMap<String, BTreeMap<u32,
             "market-at-dawn" => &[(0, &["left"]), (0, &["right"])],
             "town-letter" => &[(0, &["deliver"]), (1, &["deliver"]), (0, &["ask-neighbor"])],
             "at-the-town-gate" => &[(0, &["porter"]), (0, &["scribe"])],
+            "toulon-1793" => &toulon_paths,
             other => return Err(format!("内置剧本 {other} 缺少覆盖率选择序列").into()),
         };
         let source = entry.root.join(&scenario.entry_path);

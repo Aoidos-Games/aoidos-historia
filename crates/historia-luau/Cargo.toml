@@ -9,8 +9,16 @@ publish = false
 path = "src/luau.rs"
 
 [[test]]
+name = "anchor_windows"
+path = "../../tests/rust/anchor_windows.rs"
+
+[[test]]
 name = "scenario_migration"
 path = "../../tests/rust/scenario_migration.rs"
+
+[[test]]
+name = "toulon_slice"
+path = "../../tests/rust/toulon_slice.rs"
 
 [dependencies]
 historia-core = { path = "../historia-core" }

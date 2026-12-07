@@ -10,12 +10,23 @@
 
 ## 设计与实施
 
-历史锚点设计记录现行规则约束、API v3 候选文件、首期测试矩阵及待决玩法。表现设计保留与灰盒和资源 ID 的接口，等待真实场景决定正式 cue、覆盖及复用方式。[历史锚点](../architecture/simulation/anchors.md) · [历史场景表现](../architecture/application/historical-presentation.md)
+拿破仑剧本单独记录 Q1 至 Q11 的玩法决议及史料。表现设计保留与灰盒和资源 ID 的接口，正式 cue 和场景模块随实际呈现落地。[拿破仑剧本](../architecture/product/napoleon-toulon.md) · [历史场景表现](../architecture/application/historical-presentation.md)
+
+| RFC 议题 | 处理与权威文档 |
+| --- | --- |
+| G1 条件组合与阈值 | 首片实现合取和阈值，或、非待实际用例。[条件规则](../architecture/scenarios/package-format.md#条件规则与随机池) |
+| G2 定时检查、G3 取消排程 | 以窗口边界事件和状态检查交付首片。[生命周期](../architecture/simulation/anchors.md#数据与生命周期) |
+| G4 ID 字符、G5 ID 事实引用 | 沿用现有包 ID 和引用校验。[包格式](../architecture/scenarios/package-format.md) |
+| G6 人物状态、G7 数值效果 | 通过常规事实和带校验的命令表达。[脚本协议](../architecture/scenarios/script-api.md) |
+| G8 阵营、G9 跨章节状态 | 阵营实体和跨章节继承待后续切片。 |
+| G10 日历、G11 第一人称动作 | 日历和动作适配落在呈现边界，首片使用桌面叙事入口。[呈现边界](../architecture/simulation/anchors.md#与呈现的边界) · [第一人称灰盒](../architecture/application/graybox.md) |
+| G12 当前分钟、G15 声明与验证 | 沿用并验证现有 Luau 事件和命令类型。[脚本协议](../architecture/scenarios/script-api.md) |
+| G13 版本门控、G14 工坊保留 | 由包加载与工坊发布契约处理。[锚点文件](../architecture/scenarios/package-format.md#历史锚点) · [工坊契约](../architecture/scenarios/workshop.md) |
 
 ## 验收与验证
 
-- [x] 文档按 Q1 至 Q11 和 G1 至 G15 说明已选择或延后事项。
+- [x] 记录 Q1 至 Q11 的玩法决议与 G1 至 G15 的实施边界。
 - [x] 写明 cue、时间图层与临时场景模块清单，互链锚点、资源与灰盒。
-- [ ] 后续拿到玩法结论、核对史料，才交付 API v3、三语切片及其重放验收。
+- [x] 在任务 020 跟踪实现及可复验路线。
 
-设计页与包格式、脚本协议、排程及资产接口已对齐并核对相对链接。Issue #35 继续跟踪玩法决议、史料核对和后续实现。
+设计页与包格式、脚本协议、排程及资产接口对齐。API v3、三语切片及重放验收见[任务 020](020-historical-anchor-runtime.md)。

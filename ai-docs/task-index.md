@@ -41,3 +41,4 @@
 | 017 | [桌面本地化、诊断与用户配置](task/017-desktop-localization-and-configuration.md) | `implemented` | 008、016 | 工坊三语、错误与字体策略、存档兼容文档、统一日志和配置 |
 | 018 | [空间基础与第一人称灰盒](task/018-first-person-graybox.md) | `implemented` | 016 | 米制数学、资源标识设计和独立灰盒入口 |
 | 019 | [历史锚点与表现设计](task/019-historical-anchor-design.md) | `implemented` | 011、018 | 土伦锚点草案、事件投影、演出指令与地图图层 |
+| 020 | [历史锚点运行时与土伦叙事首片](task/020-historical-anchor-runtime.md) | `implemented` | 011、013、019 | API v3 窗口与结局、逐节点推进、三语土伦首片 |

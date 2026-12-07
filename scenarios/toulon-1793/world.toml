@@ -1,0 +1,40 @@
+protagonist = "napoleon"
+people = ["napoleon", "saliceti", "dugommier", "duty-officer"]
+events = [
+    "appointment-desk", "offer-appointment", "accept-command", "decline-command", "appointment-missed",
+    "council-door", "offer-council", "decision-backed", "decision-adjourned", "council-missed", "council-delegated",
+    "december-desk", "offer-december", "recommendation-signed", "talks-requested", "december-missed", "december-delegated",
+    "chapter-close",
+]
+
+[facts]
+artillery_command = "appointment-desk"
+appointment_outcome = "appointment-desk"
+council_decision = "council-door"
+december_recommendation = "december-desk"
+port_in_republican_hands = false
+
+[choices]
+appointment-presence = ["report-in", "report-in-tomorrow", "wait-with-convoy"]
+appointment = ["accept-post", "decline-post"]
+council-presence = ["enter-council", "stay-with-ledger"]
+council = ["back-decision", "seek-adjournment"]
+december-presence = ["go-to-office", "stay-at-infirmary"]
+december = ["sign-recommendation", "request-talks"]
+
+# 剧本以格里高利历 1793-09-16 00:00 为第 0 分钟。各场的日期与时刻属于演出设定。
+[[schedule]]
+event = "appointment-desk"
+minute = 480
+
+[[schedule]]
+event = "council-door"
+minute = 101700
+
+[[schedule]]
+event = "december-desk"
+minute = 131760
+
+[[schedule]]
+event = "chapter-close"
+minute = 137880

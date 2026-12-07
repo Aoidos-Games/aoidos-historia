@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use historia_core::{Command, Context, Event, Fact, Id, MAX_COMMANDS_PER_EVENT, Minute};
+use historia_core::{Command, Context, Event, Fact, Id, Minute};
 use mlua::{Error, ErrorContext, Lua, MultiValue, Result, Table, Value};
 
 const OUTPUT_TEXT_BYTES: usize = 8 * 1024 * 1024;
@@ -80,7 +80,11 @@ impl fmt::Display for OutputLimit {
 
 impl std::error::Error for OutputLimit {}
 
-pub(super) fn commands(mut values: MultiValue, api_version: u32) -> Result<Vec<Command>> {
+pub(super) fn commands(
+    mut values: MultiValue,
+    api_version: u32,
+    command_limit: usize,
+) -> Result<Vec<Command>> {
     if values.len() != 1 {
         return Err(Error::runtime("规则须返回一个命令数组"));
     }
@@ -91,7 +95,7 @@ pub(super) fn commands(mut values: MultiValue, api_version: u32) -> Result<Vec<C
         return Err(Error::runtime("命令数组不能有元表"));
     }
     let length = table.raw_len();
-    if length > MAX_COMMANDS_PER_EVENT {
+    if length > command_limit {
         return Err(Error::external(OutputLimit("命令数量超过限制")));
     }
 
