@@ -161,12 +161,12 @@ mod tests {
     #[test]
     fn luau_source_relative_accepts_positive_sources_and_excludes_negative_and_declarations() {
         for accepted in [
-            "scenarios/tea-at-the-ferry/main.luau",
+            "scenarios/verification/scenes/ferry/main.luau",
             "tests/luau/fixtures/positive/script-api.luau",
-            "tests/luau/fixtures/positive/packages/rollback/main.luau",
+            "tests/luau/fixtures/positive/packages/rollback/scenes/main/main.luau",
             "crates/historia-workshop/src/workshop/template.luau",
             "crates/historia-workshop/src/workshop/template-legacy-schema-1.luau",
-            "crates/historia-workshop/src/workshop/fixtures/schema-1-package/main.luau",
+            "crates/historia-workshop/src/workshop/fixtures/schema-1-package/scenes/story/main.luau",
         ] {
             assert!(
                 is_luau_source_relative(Path::new(accepted)),
@@ -178,8 +178,8 @@ mod tests {
             "tests/luau/fixtures/negative/toolchain/formatting.luau",
             "tests/luau/fixtures/negative/packages/incompatible/main.luau",
             "crates/historia-luau/types/historia.d.luau",
-            "scenarios/tea-at-the-ferry/types.d.luau",
-            "scenarios/tea-at-the-ferry/scenario.toml",
+            "scenarios/verification/scenes/ferry/types.d.luau",
+            "scenarios/verification/scenario.toml",
             "crates/historia-luau/src/lib.rs",
             "other/script.luau",
         ] {

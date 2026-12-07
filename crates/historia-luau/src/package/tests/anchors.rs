@@ -1,6 +1,8 @@
 mod checkpoint;
 
 use super::*;
+
+pub(super) use super::{managed_path, scene_root};
 use crate::{Script, ScriptPhase};
 use historia_core::{ApplyError, Intent, Phase};
 
@@ -41,7 +43,7 @@ fn world() -> String {
 fn set_api(root: &Path, version: u32) {
     fs::write(
         root.join(MANIFEST_FILE),
-        manifest("1.0.0", "./script files/main.luau")
+        manifest("1.0.0", SCENE_ENTRY)
             .replace("api_version = 1", &format!("api_version = {version}")),
     )
     .expect("write API version");
@@ -58,23 +60,31 @@ fn assert_anchor_error(root: &Path, detail: &str) {
 fn only_v3_manages_anchor_source_and_hashes_its_original_bytes() {
     let scratch = new_scratch();
     let root = package(&scratch.0);
-    fs::write(root.join(WORLD_FILE), world()).expect("write anchor world");
-    let path = root.join(ANCHORS_FILE);
+    fs::write(scene_root(&root).join(WORLD_FILE), world()).expect("write anchor world");
+    let path = scene_root(&root).join(ANCHORS_FILE);
     for version in [1, 2] {
         set_api(&root, version);
-        let before = source_digest(&root).expect("hash legacy package");
+        let before = source_digest(&root, None).expect("hash legacy package");
         fs::write(&path, [0xff]).expect("write unmanaged invalid bytes");
-        let (scenario, sources) = load_with_sources(&root).expect("load legacy package");
+        let (scenario, sources) = load_with_sources(&root, None).expect("load legacy package");
         assert_eq!(scenario.content_digest(), before, "api_version {version}");
-        assert_eq!(source_digest(&root).expect("hash legacy sources"), before);
+        assert_eq!(
+            source_digest(&root, None).expect("hash legacy sources"),
+            before
+        );
         assert_eq!(sources.anchors(), None);
-        assert!(!sources.paths().iter().any(|path| path == ANCHORS_FILE));
+        assert!(
+            !sources
+                .paths()
+                .iter()
+                .any(|path| *path == managed_path(ANCHORS_FILE))
+        );
         assert_eq!(scenario.world.schedule.len(), 2);
         fs::remove_file(&path).expect("remove unmanaged file");
     }
 
     set_api(&root, 3);
-    let before = source_digest(&root).expect("hash v3 package without optional anchor file");
+    let before = source_digest(&root, None).expect("hash v3 package without optional anchor file");
     assert_eq!(
         load(&root)
             .expect("anchors file is optional")
@@ -83,18 +93,26 @@ fn only_v3_manages_anchor_source_and_hashes_its_original_bytes() {
     );
     let anchor_bytes = ANCHORS.replace('\n', "\r\n");
     fs::write(&path, &anchor_bytes).expect("write anchor source with CRLF");
-    let (scenario, sources) = load_with_sources(&root).expect("load v3 package");
+    let (scenario, sources) = load_with_sources(&root, None).expect("load v3 package");
     let digest = scenario.content_digest();
     assert_ne!(digest, before, "optional managed file must change digest");
     assert_eq!(sources.anchors(), Some(anchor_bytes.as_str()));
-    assert!(sources.paths().iter().any(|path| path == ANCHORS_FILE));
+    assert!(
+        sources
+            .paths()
+            .iter()
+            .any(|path| *path == managed_path(ANCHORS_FILE))
+    );
     assert_eq!(
         load(&root).expect("load v3 runtime").content_digest(),
         digest
     );
-    assert_eq!(source_digest(&root).expect("hash v3 sources"), digest);
+    assert_eq!(source_digest(&root, None).expect("hash v3 sources"), digest);
     fs::write(&path, ANCHORS).expect("write same anchors with LF");
-    assert_ne!(source_digest(&root).expect("hash edited bytes"), digest);
+    assert_ne!(
+        source_digest(&root, None).expect("hash edited bytes"),
+        digest
+    );
 
     let schedule = &scenario.world.schedule;
     assert_eq!(
@@ -120,7 +138,7 @@ fn story_advance_crosses_silent_boundaries_and_keeps_the_offer_eligible() {
     let scratch = new_scratch();
     let root = package(&scratch.0);
     set_api(&root, 3);
-    fs::write(root.join(ANCHORS_FILE), ANCHORS).expect("write anchors");
+    fs::write(scene_root(&root).join(ANCHORS_FILE), ANCHORS).expect("write anchors");
     let mut scheduled = world()
         .replace(
             "event = \"arrive\"\nminute = 10",
@@ -131,9 +149,9 @@ fn story_advance_crosses_silent_boundaries_and_keeps_the_offer_eligible() {
             "event = \"leave\"\nminute = 13",
         );
     scheduled.push_str("\n[[schedule]]\nevent = \"leave\"\nminute = 15\n");
-    fs::write(root.join(WORLD_FILE), scheduled).expect("write story schedule");
+    fs::write(scene_root(&root).join(WORLD_FILE), scheduled).expect("write story schedule");
     fs::write(
-        root.join("script files/main.luau"),
+        scene_root(&root).join("script files/main.luau"),
         "return function() return {} end",
     )
     .expect("write rules");
@@ -189,19 +207,19 @@ fn story_advance_stops_at_the_moment_from_an_expired_anchor() {
     let scratch = new_scratch();
     let root = package(&scratch.0);
     set_api(&root, 3);
-    fs::write(root.join(ANCHORS_FILE), ANCHORS).expect("write anchors");
+    fs::write(scene_root(&root).join(ANCHORS_FILE), ANCHORS).expect("write anchors");
     fs::write(
-        root.join(WORLD_FILE),
+        scene_root(&root).join(WORLD_FILE),
         world().replace("minute = 10", "minute = 14"),
     )
     .expect("set authored events after the window");
     fs::write(
-        root.join("locales/zh-Hans.toml"),
+        scene_root(&root).join("locales/zh-Hans.toml"),
         format!("{DEFAULT_CATALOG}\n\"moment.stand-in\" = \"代办已经出发。\""),
     )
     .expect("write fallback moment");
     fs::write(
-        root.join("script files/main.luau"),
+        scene_root(&root).join("script files/main.luau"),
         r#"return function(event)
             if event.event == "stand-in" then
                 return { { kind = "RecordMoment", key = "moment.stand-in" } }
@@ -238,7 +256,7 @@ fn new_world_conditions_require_v3_in_conditional_and_random_rules() {
             r#"{ kind = "minute_before", minute = 4294967295 }"#,
         ] {
             fs::write(
-                root.join(WORLD_FILE),
+                scene_root(&root).join(WORLD_FILE),
                 format!("{WORLD}\n{rule}\nconditions = [{condition}]\n"),
             )
             .expect("write world condition");
@@ -259,8 +277,8 @@ fn anchors_require_known_choices_outcomes_catalog_keys_and_valid_windows() {
     let scratch = new_scratch();
     let root = package(&scratch.0);
     set_api(&root, 3);
-    fs::write(root.join(WORLD_FILE), world()).expect("write anchor world");
-    let path = root.join(ANCHORS_FILE);
+    fs::write(scene_root(&root).join(WORLD_FILE), world()).expect("write anchor world");
+    let path = scene_root(&root).join(ANCHORS_FILE);
     for (original, replacement, expected) in [
         (
             "id = \"crossing\"",
@@ -379,8 +397,8 @@ fn validates_evidence_and_accepts_explicit_drafts() {
     let scratch = new_scratch();
     let root = package(&scratch.0);
     set_api(&root, 3);
-    fs::write(root.join(WORLD_FILE), world()).expect("write anchor world");
-    let path = root.join(ANCHORS_FILE);
+    fs::write(scene_root(&root).join(WORLD_FILE), world()).expect("write anchor world");
+    let path = scene_root(&root).join(ANCHORS_FILE);
     let original = r#"{ fiction = true, note = "虚构验证数据" }"#;
     for (replacement, expected) in [
         ("", "at least one entry"),
@@ -420,7 +438,7 @@ fn rejects_world_collisions_and_direct_dispatch_of_outcome_events() {
     let scratch = new_scratch();
     let root = package(&scratch.0);
     set_api(&root, 3);
-    fs::write(root.join(ANCHORS_FILE), ANCHORS).expect("write anchors");
+    fs::write(scene_root(&root).join(ANCHORS_FILE), ANCHORS).expect("write anchors");
     for (world, expected) in [
         (
             world().replace("visits = 0", "visits = 0\nanchor-crossing-state = 2"),
@@ -449,7 +467,7 @@ fn rejects_world_collisions_and_direct_dispatch_of_outcome_events() {
             "outcome event stand-in is already scheduled",
         ),
     ] {
-        fs::write(root.join(WORLD_FILE), world).expect("write conflicting world");
+        fs::write(scene_root(&root).join(WORLD_FILE), world).expect("write conflicting world");
         assert_anchor_error(&root, expected);
     }
 }
@@ -460,12 +478,12 @@ fn anchors_cannot_share_choice_offer_or_outcome_control() {
     let root = package(&scratch.0);
     set_api(&root, 3);
     fs::write(
-        root.join(WORLD_FILE),
+        scene_root(&root).join(WORLD_FILE),
         world().replace("reply = [", "another = [\"stay\", \"leave\"]\nreply = ["),
     )
     .expect("write second choice");
     fs::write(
-        root.join("locales/zh-Hans.toml"),
+        scene_root(&root).join("locales/zh-Hans.toml"),
         format!("{DEFAULT_CATALOG}\n\"choice.another\" = \"选择\""),
     )
     .expect("write second prompt");
@@ -480,8 +498,11 @@ fn anchors_cannot_share_choice_offer_or_outcome_control() {
             "event leave-route has conflicting anchor roles",
         ),
     ] {
-        fs::write(root.join(ANCHORS_FILE), format!("{ANCHORS}\n{conflict}"))
-            .expect("write colliding anchor declarations");
+        fs::write(
+            scene_root(&root).join(ANCHORS_FILE),
+            format!("{ANCHORS}\n{conflict}"),
+        )
+        .expect("write colliding anchor declarations");
         assert_anchor_error(&root, expected);
     }
 }
@@ -492,14 +513,14 @@ fn luau_cannot_write_or_dispatch_managed_anchor_state() {
     let root = package(&scratch.0);
     set_api(&root, 3);
     fs::write(
-        root.join(WORLD_FILE),
+        scene_root(&root).join(WORLD_FILE),
         world().replace(
             "event = \"leave\"\nminute = 10",
             "event = \"leave\"\nminute = 0",
         ),
     )
     .expect("schedule unrelated event before the window");
-    fs::write(root.join(ANCHORS_FILE), ANCHORS).expect("write valid anchors");
+    fs::write(scene_root(&root).join(ANCHORS_FILE), ANCHORS).expect("write valid anchors");
     for (command, target) in [
         (
             r#"{ kind = "SetFact", fact = "anchor-crossing-state", value = 2 }"#,
@@ -516,7 +537,7 @@ fn luau_cannot_write_or_dispatch_managed_anchor_state() {
         (r#"{ kind = "OfferChoice", choice = "reply" }"#, "reply"),
     ] {
         fs::write(
-            root.join("script files/main.luau"),
+            scene_root(&root).join("script files/main.luau"),
             format!(
                 r#"return function()
                 return {{ {{ kind = "SetFact", fact = "visits", value = 1 }}, {command} }}

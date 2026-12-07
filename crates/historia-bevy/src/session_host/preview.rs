@@ -192,11 +192,17 @@ impl PreviewConsole {
 }
 
 impl Host {
-    pub(super) fn request_workshop(&mut self, path: Option<PathBuf>, copy: bool) {
+    pub(super) fn request_workshop(
+        &mut self,
+        path: Option<PathBuf>,
+        scene: Option<Id>,
+        copy: bool,
+    ) {
         self.pending_workshop_open = Some(WorkshopOpenRequest {
             catalog: self.source.workshop_catalog(),
             official_catalog: self.source.official_catalog().map(Path::to_path_buf),
             open: path,
+            scene,
             copy,
             fresh: true,
         });

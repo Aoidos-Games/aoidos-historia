@@ -178,14 +178,14 @@ fn checkpoint_scenario(anchors: &str, world: &str, labels: &str, source: &str) -
     let scratch = new_scratch();
     let root = package(&scratch.0);
     set_api(&root, 3);
-    fs::write(root.join(ANCHORS_FILE), anchors).expect("write anchors");
-    fs::write(root.join(WORLD_FILE), world).expect("write world");
+    fs::write(scene_root(&root).join(ANCHORS_FILE), anchors).expect("write anchors");
+    fs::write(scene_root(&root).join(WORLD_FILE), world).expect("write world");
     fs::write(
-        root.join("locales/zh-Hans.toml"),
+        scene_root(&root).join("locales/zh-Hans.toml"),
         format!("{DEFAULT_CATALOG}\n{labels}"),
     )
     .expect("write labels");
-    fs::write(root.join("script files/main.luau"), source).expect("write rules");
+    fs::write(scene_root(&root).join("script files/main.luau"), source).expect("write rules");
     load(&root).expect("load checkpoint scenario")
 }
 

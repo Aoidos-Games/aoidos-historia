@@ -378,21 +378,26 @@ mod tests {
 
     #[cfg(feature = "workshop")]
     #[test]
-    fn menu_edit_action_populates_editor_request_and_transitions_to_workshop() {
+    fn menu_edit_action_populates_editor_request_and_transitions_to_workshop()
+    -> Result<(), Box<dyn std::error::Error>> {
         let mut app = App::new();
         let source = LocalScenarios::new(None);
-        let target = PathBuf::from("scenarios/tea-at-the-ferry");
+        let target = PathBuf::from("scenarios/verification");
         let mut feedback = WorkshopFeedback::default();
         feedback.set_diagnostic("旧诊断");
-        app.insert_resource(Actions(Some(Action::Edit(Some(target.clone()), true))))
-            .init_resource::<WorkshopOpen>()
-            .init_resource::<WorkshopCommand>()
-            .init_resource::<PreviewStatus>()
-            .insert_resource(feedback)
-            .insert_resource(State::new(Page::Menu))
-            .insert_resource(NextState::<Page>::Unchanged)
-            .insert_non_send(Host::new(source, "zh-Hans".to_owned(), false))
-            .add_systems(Update, (input, desktop_host::editor_updates).chain());
+        app.insert_resource(Actions(Some(Action::Edit {
+            root: Some(target.clone()),
+            scene: Some(historia_core::Id::new("letter")?),
+            copy: true,
+        })))
+        .init_resource::<WorkshopOpen>()
+        .init_resource::<WorkshopCommand>()
+        .init_resource::<PreviewStatus>()
+        .insert_resource(feedback)
+        .insert_resource(State::new(Page::Menu))
+        .insert_resource(NextState::<Page>::Unchanged)
+        .insert_non_send(Host::new(source, "zh-Hans".to_owned(), false))
+        .add_systems(Update, (input, desktop_host::editor_updates).chain());
 
         app.update();
 
@@ -401,6 +406,10 @@ mod tests {
         assert!(request.fresh);
         assert!(request.copy);
         assert_eq!(request.open.as_ref(), Some(&target));
+        assert_eq!(
+            request.scene.as_ref().map(historia_core::Id::as_str),
+            Some("letter")
+        );
         assert!(
             app.world()
                 .resource::<WorkshopFeedback>()
@@ -411,6 +420,7 @@ mod tests {
             *app.world().resource::<NextState<Page>>(),
             NextState::Pending(Page::Workshop)
         ));
+        Ok(())
     }
 
     #[cfg(feature = "workshop")]
@@ -420,10 +430,11 @@ mod tests {
         let existing = PathBuf::from("scenarios/kept");
         let mut feedback = WorkshopFeedback::default();
         feedback.set_diagnostic("保留诊断");
-        app.insert_resource(Actions(Some(Action::Edit(
-            Some(PathBuf::from("scenarios/ignored")),
-            true,
-        ))))
+        app.insert_resource(Actions(Some(Action::Edit {
+            root: Some(PathBuf::from("scenarios/ignored")),
+            scene: None,
+            copy: true,
+        })))
         .insert_resource(WorkshopOpen(WorkshopOpenRequest {
             open: Some(existing.clone()),
             ..default()

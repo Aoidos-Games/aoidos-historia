@@ -231,7 +231,10 @@ fn enter(
         } else {
             OpenState::Ready
         },
-        source: open_request.open.clone().map(SourceWatch::new),
+        source: open_request
+            .open
+            .clone()
+            .map(|path| SourceWatch::new(path, open_request.scene.clone())),
         ..default()
     };
     if let Some(existing) = existing.as_deref_mut() {

@@ -7,7 +7,7 @@
 | 续玩数据、可浏览的历史 | 槽位 SQLite 数据库内的最后一次成功提交 |
 | 当前界面语言 | 用户设置 |
 
-应用用户数据目录下的 `saves/` 包含 `slot-1.sqlite3` 至 `slot-3.sqlite3`，每槽位一个文件。`save_meta` 记录槽位、版本、剧本 `{id, version, digest}`、会话身份、提交修订、保存时间和可选的来源路径。`checkpoint` 保存版本化 Rust DTO，包含当前分钟、人物关系与事实、阶段、待选实例、调度队列和计数器。`timeline_entries` 按序号保存模拟分钟、记录类型和词条键。快照用于续玩，时间线用于回看。界面和 Luau VM 在恢复时重新装配。
+应用用户数据目录下的 `saves/` 包含 `slot-1.sqlite3` 至 `slot-3.sqlite3`，每槽位一个文件。`save_meta` 记录槽位、快照格式版本、规则版本、剧本 `{id, version, scene, digest}`、提交修订、保存时间和可选的来源路径。场景写入非空列 `scenario_scene`。摘要对应该次加载的场景。恢复规则见[保存、读档与兼容性](lifecycle.md)。`checkpoint` 记录会话身份、时间线边界，以及版本化 Rust DTO。该 DTO 包含当前分钟、人物关系与事实、阶段、待选实例、调度队列和计数器。`timeline_entries` 按序号保存模拟分钟、记录类型和词条键。快照用于续玩，时间线用于回看。界面和 Luau VM 在恢复时重新装配。
 
 桌面启动参数 `--save-dir <目录>` 可显式指定槽位位置，用于隔离试玩或验收数据。
 

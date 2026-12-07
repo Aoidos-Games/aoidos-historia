@@ -26,6 +26,7 @@ use std::process::ExitCode;
 use bevy::log::LogPlugin;
 use bevy::prelude::*;
 use config::UserConfig;
+use historia_core::Id;
 use historia_luau::normalize_locale;
 use navigation::Page;
 use session_host::{Host, UiLocale};
@@ -34,13 +35,14 @@ struct Launch {
     config_path: Option<PathBuf>,
     catalog: Option<PathBuf>,
     scenario: Option<PathBuf>,
+    scene: Option<Id>,
     language: Option<String>,
     save_dir: Option<PathBuf>,
     smoke: bool,
 }
 
 const APP_DIRECTORY: &str = "aoidos-historia";
-const USAGE: &str = "aoidos-historia [--config <文件>] [--scenarios <目录>] [--scenario <剧本包>] [--language <语言>] [--save-dir <目录>] [--smoke] | --licenses | --help | -h";
+const USAGE: &str = "aoidos-historia [--config <文件>] [--scenarios <目录>] [--scenario <剧本包>] [--scene <场景>] [--language <语言>] [--save-dir <目录>] [--smoke] | --licenses | --help | -h";
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
@@ -86,6 +88,7 @@ fn parse_args(args: &[OsString]) -> Result<Launch, String> {
         config_path: None,
         catalog: None,
         scenario: None,
+        scene: None,
         language: None,
         save_dir: None,
         smoke: false,
@@ -97,6 +100,11 @@ fn parse_args(args: &[OsString]) -> Result<Launch, String> {
             Some("--config") => launch.config_path = Some(value()?.into()),
             Some("--scenarios") => launch.catalog = Some(value()?.into()),
             Some("--scenario") => launch.scenario = Some(value()?.into()),
+            Some("--scene") => {
+                let requested = value()?.to_str().ok_or("场景 ID 须为 UTF-8")?;
+                launch.scene =
+                    Some(Id::new(requested.to_owned()).map_err(|error| error.to_string())?);
+            }
             Some("--save-dir") => launch.save_dir = Some(value()?.into()),
             Some("--language") => {
                 let requested = value()?.to_str().ok_or("语言标签须为 UTF-8")?;
@@ -108,6 +116,9 @@ fn parse_args(args: &[OsString]) -> Result<Launch, String> {
             Some("--smoke") => launch.smoke = true,
             _ => return Err(format!("未知参数 {flag:?}")),
         }
+    }
+    if launch.scene.is_some() && launch.scenario.is_none() && !launch.smoke {
+        return Err("指定场景时需要 --scenario 或 --smoke".to_owned());
     }
     Ok(launch)
 }
@@ -158,7 +169,10 @@ fn run(launch: Launch, config: UserConfig, config_path: Option<&Path>) -> AppExi
         .init_state::<Page>()
         .init_resource::<ui::Actions>()
         .insert_non_send(host)
-        .insert_resource(desktop_host::StartupScenario(scenario));
+        .insert_resource(desktop_host::StartupScenario {
+            path: scenario,
+            scene: launch.scene,
+        });
     #[cfg(feature = "workshop")]
     app.add_plugins(workshop::WorkshopPlugin);
     app.add_systems(PreStartup, theme::load_fonts)

@@ -17,19 +17,20 @@ fn preview_keeps_the_host_transition_and_rolled_back_callback_separate()
         "/../../tests/luau/fixtures/positive/packages/anchor-window"
     ));
     let scratch = Scratch::new("historia-preview-anchor")?;
-    fs::create_dir(scratch.path().join("locales"))?;
+    let scene = scratch.path().join("scenes/main");
+    fs::create_dir_all(scene.join("locales"))?;
     for file in [
         "scenario.toml",
-        "world.toml",
-        "anchors.toml",
-        "locales/en.toml",
-        "locales/zh-Hans.toml",
-        "locales/zh-Hant.toml",
+        "scenes/main/world.toml",
+        "scenes/main/anchors.toml",
+        "scenes/main/locales/en.toml",
+        "scenes/main/locales/zh-Hans.toml",
+        "scenes/main/locales/zh-Hant.toml",
     ] {
         fs::copy(fixture.join(file), scratch.path().join(file))?;
     }
     fs::write(
-        scratch.path().join("main.luau"),
+        scene.join("main.luau"),
         r#"
 return function(event)
     if event.event == "approve-permit" then

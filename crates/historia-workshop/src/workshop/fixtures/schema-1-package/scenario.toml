@@ -5,4 +5,9 @@ api_version = 1
 editor_schema = 1
 default_locale = "zh-Hans"
 title_key = "scene.title"
-entry = "main.luau"
+default_scene = "story"
+
+[[scenes]]
+id = "story"
+title_key = "scene.title"
+entry = "scenes/story/main.luau"

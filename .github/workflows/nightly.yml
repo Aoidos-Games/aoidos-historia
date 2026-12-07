@@ -189,7 +189,7 @@ jobs:
           icd="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)"
           test -n "$icd"
           VK_DRIVER_FILES="$icd" xvfb-run -a timeout 60s target/debug/aoidos-historia --smoke | tee "$RUNNER_TEMP/desktop-smoke.log"
-          grep -Fx 'Desktop smoke: tea-at-the-ferry minute 5, 2 moments' "$RUNNER_TEMP/desktop-smoke.log"
+          grep -Fx 'Desktop smoke: verification/ferry minute 5, 2 moments' "$RUNNER_TEMP/desktop-smoke.log"
 
       - name: Verify the missing adapter diagnostic
         shell: bash

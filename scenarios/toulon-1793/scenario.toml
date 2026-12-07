@@ -1,7 +1,0 @@
-id = "toulon-1793"
-version = "0.1.0"
-schema_version = 1
-api_version = 3
-default_locale = "zh-Hans"
-title_key = "scene.title"
-entry = "main.luau"

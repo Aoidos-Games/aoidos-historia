@@ -135,7 +135,7 @@ fn is_abandoned_stage(path: &Path) -> Result<bool, WorkshopError> {
     {
         return Ok(true);
     }
-    let Ok((scenario, sources)) = load_with_sources(path) else {
+    let Ok((scenario, sources)) = load_with_sources(path, None) else {
         return Ok(false);
     };
     // API v3 引入时，工坊写入暂存目录已要求所有权标记。

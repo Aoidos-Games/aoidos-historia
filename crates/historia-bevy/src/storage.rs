@@ -63,6 +63,7 @@ impl SessionId {
 pub(super) struct SaveIdentity {
     pub id: Id,
     pub version: String,
+    pub scene: Id,
     pub digest: String,
 }
 

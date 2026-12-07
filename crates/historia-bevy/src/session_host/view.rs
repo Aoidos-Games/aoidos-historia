@@ -47,7 +47,11 @@ impl Host {
         #[cfg(feature = "workshop")]
         view.actions.push((
             ui_locale.label("模组工坊", "模組工坊", "Mod workshop"),
-            Action::Edit(None, false),
+            Action::Edit {
+                root: None,
+                scene: None,
+                copy: false,
+            },
         ));
         for entry in &self.catalog.entries {
             let official = self.source.is_official(&entry.summary.root);
@@ -64,7 +68,10 @@ impl Host {
             };
             view.actions.push((
                 format!("{title} · {} · {source}", entry.summary.version),
-                Action::Open(entry.summary.root.clone()),
+                Action::Open {
+                    root: entry.summary.root.clone(),
+                    scene: Some(entry.summary.scene_id.clone()),
+                },
             ));
             #[cfg(feature = "workshop")]
             {
@@ -79,7 +86,11 @@ impl Host {
                 };
                 view.actions.push((
                     format!("{label} · {title} · {}", entry.summary.version),
-                    Action::Edit(Some(entry.summary.root.clone()), official),
+                    Action::Edit {
+                        root: Some(entry.summary.root.clone()),
+                        scene: Some(entry.summary.scene_id.clone()),
+                        copy: official,
+                    },
                 ));
             }
         }

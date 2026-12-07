@@ -46,6 +46,17 @@ fn new_scratch() -> Scratch {
     Scratch::new("historia-package-test").expect("create test directory")
 }
 
+pub(super) const SCENE_ID: &str = "main";
+pub(super) const SCENE_ENTRY: &str = "scenes/main/script files/main.luau";
+
+pub(super) fn scene_root(package: &Path) -> PathBuf {
+    package.join(SCENES_DIR).join(SCENE_ID)
+}
+
+pub(super) fn managed_path(name: &str) -> PathBuf {
+    Path::new(SCENES_DIR).join(SCENE_ID).join(name)
+}
+
 fn manifest(version: &str, entry: &str) -> String {
     format!(
         r#"
@@ -55,6 +66,11 @@ schema_version = 1
 api_version = 1
 default_locale = "zh-Hans"
 title_key = "scene.title"
+default_scene = "{SCENE_ID}"
+
+[[scenes]]
+id = "{SCENE_ID}"
+title_key = "scene.title"
 entry = "{entry}"
 "#
     )
@@ -62,16 +78,13 @@ entry = "{entry}"
 
 fn package(parent: &Path) -> PathBuf {
     let root = parent.join("示例 package");
-    fs::create_dir_all(root.join("locales")).expect("create locales");
-    fs::create_dir_all(root.join("script files")).expect("create scripts");
-    fs::write(
-        root.join(MANIFEST_FILE),
-        manifest("1.0.0", "./script files/main.luau"),
-    )
-    .expect("write manifest");
-    fs::write(root.join("world.toml"), WORLD).expect("write world");
-    fs::write(root.join("locales/zh-Hans.toml"), DEFAULT_CATALOG).expect("write default catalog");
-    fs::write(root.join("script files/main.luau"), "return {}\n").expect("write entry");
+    let scene = scene_root(&root);
+    fs::create_dir_all(scene.join("locales")).expect("create locales");
+    fs::create_dir_all(scene.join("script files")).expect("create scripts");
+    fs::write(root.join(MANIFEST_FILE), manifest("1.0.0", SCENE_ENTRY)).expect("write manifest");
+    fs::write(scene.join("world.toml"), WORLD).expect("write world");
+    fs::write(scene.join("locales/zh-Hans.toml"), DEFAULT_CATALOG).expect("write default catalog");
+    fs::write(scene.join("script files/main.luau"), "return {}\n").expect("write entry");
     root
 }
 
@@ -84,11 +97,12 @@ fn loads_nested_entry_and_resolves_catalogs() {
 "scene.title" = "Scenario"
 "event.arrive" = "At {place}, {person} said {{here}} to {person}."
 "#;
-    fs::write(root.join("locales/en.toml"), translation).expect("write translation");
+    fs::write(scene_root(&root).join("locales/en.toml"), translation).expect("write translation");
 
     let loaded = load(&root).expect("load valid package");
     assert_eq!(loaded.id.as_str(), "first-encounter");
-    assert_eq!(loaded.entry_path, Path::new("script files/main.luau"));
+    assert_eq!(loaded.scene_id.as_str(), SCENE_ID);
+    assert_eq!(loaded.entry_path, Path::new(SCENE_ENTRY));
     assert_eq!(loaded.source, "return {}\n");
     assert_eq!(loaded.world.protagonist.as_str(), "main");
     assert_eq!(loaded.world.schedule[0].minute, Minute(10));
@@ -109,20 +123,14 @@ fn loads_nested_entry_and_resolves_catalogs() {
 }
 
 #[test]
-fn all_package_readers_preserve_the_digest_used_by_existing_saves() {
+fn all_package_readers_agree_on_the_scene_digest() {
     let scratch = new_scratch();
     let root = package(&scratch.0);
-    // 以工坊拆分前的夹具内容和摘要算法计算，验证已有存档中的内容摘要。
-    let expected = "7ec8ae63bee2b74285e878ccc4ec4241b34715a2d4fb643e52aa36506bcfc6ad";
     let scenario = load(&root).expect("load runtime package");
-    let (authoring, _) = load_with_sources(&root).expect("load authoring sources");
-    assert_eq!(scenario.content_digest(), expected, "正常游戏加载摘要");
-    assert_eq!(authoring.content_digest(), expected, "工坊源文件加载摘要");
-    assert_eq!(
-        source_digest(&root).expect("hash source files"),
-        expected,
-        "来源摘要"
-    );
+    let (authoring, _) = load_with_sources(&root, None).expect("load authoring sources");
+    let digest = source_digest(&root, None).expect("hash source files");
+    assert_eq!(scenario.content_digest(), digest, "正常游戏加载摘要");
+    assert_eq!(authoring.content_digest(), digest, "工坊源文件加载摘要");
 }
 
 #[test]
@@ -139,17 +147,17 @@ fn normalizes_locale_aliases_for_manifest_catalogs_and_lookup() {
     )
     .expect("write aliased locale");
     fs::write(
-        root.join("locales/EN_us.toml"),
+        scene_root(&root).join("locales/EN_us.toml"),
         "[messages]\n\"scene.title\" = \"Scenario\"\n",
     )
     .expect("write aliased catalog");
     fs::write(
-        root.join("locales/en.toml"),
+        scene_root(&root).join("locales/en.toml"),
         "[messages]\n\"scene.title\" = \"English\"\n",
     )
     .expect("write base English catalog");
     fs::write(
-        root.join("locales/en-GB.toml"),
+        scene_root(&root).join("locales/en-GB.toml"),
         "[messages]\n\"scene.title\" = \"British English\"\n",
     )
     .expect("write British English catalog");
@@ -190,7 +198,8 @@ fn locale_hierarchy_routes_chinese_regions_without_english_sibling_fallback() {
              \"option.stay\" = \"留下\"\n\
              \"option.leave\" = \"离开\"\n",
         );
-        fs::write(root.join("locales").join(locale), catalog).expect("write locale catalog");
+        fs::write(scene_root(&root).join("locales").join(locale), catalog)
+            .expect("write locale catalog");
     }
 
     let scenario = load(&root).expect("load package with locale hierarchy");
@@ -258,12 +267,12 @@ fn rejects_locale_files_that_collide_after_normalization() {
     let scratch = new_scratch();
     let root = package(&scratch.0);
     fs::write(
-        root.join("locales/en-US.toml"),
+        scene_root(&root).join("locales/en-US.toml"),
         "[messages]\n\"scene.title\" = \"Scenario\"\n",
     )
     .expect("write first English catalog");
     fs::write(
-        root.join("locales/EN_us.toml"),
+        scene_root(&root).join("locales/EN_us.toml"),
         "[messages]\n\"scene.title\" = \"Scenario\"\n",
     )
     .expect("write colliding English catalog");
@@ -275,11 +284,11 @@ fn discovery_reports_locale_collisions_and_malformed_files_without_title_keys() 
     let scratch = new_scratch();
     let root = package(&scratch.0);
     fs::write(
-        root.join("locales/EN_us.toml"),
+        scene_root(&root).join("locales/EN_us.toml"),
         "[messages]\n\"another.key\" = \"English\"\n",
     )
     .expect("write catalog without title");
-    fs::write(root.join("locales/en-US.toml"), "[messages\n")
+    fs::write(scene_root(&root).join("locales/en-US.toml"), "[messages\n")
         .expect("write malformed colliding catalog");
 
     let found = discover(&scratch.0).expect("discover package");
@@ -312,7 +321,7 @@ fn discovers_manifests_without_reading_package_content_and_isolates_errors() {
     ] {
         let root = scratch.0.join(name);
         fs::create_dir(&root).expect("create package directory");
-        let manifest = manifest(version, "main.luau");
+        let manifest = manifest(version, "scenes/main/main.luau");
         let manifest = if name == "d-incompatible" {
             manifest.replace("schema_version = 1", "schema_version = 2")
         } else {
@@ -357,7 +366,7 @@ fn rejects_invalid_manifest_and_non_utf8_entry() {
         (manifest("1.0.0", "C:/absolute.luau"), "relative .luau"),
         (manifest("1.0.0", "main.lua"), "relative .luau"),
         (
-            manifest("1.0.0", "main.luau").replace("first-encounter", "场景"),
+            manifest("1.0.0", "scenes/main/main.luau").replace("first-encounter", "场景"),
             "invalid ID",
         ),
     ] {
@@ -380,8 +389,9 @@ fn rejects_invalid_manifest_and_non_utf8_entry() {
         })
     ));
 
-    fs::write(manifest_path, manifest("1.0.0", "main.luau")).expect("restore valid manifest");
-    fs::write(root.join("main.luau"), [0xff]).expect("write invalid UTF-8");
+    fs::write(manifest_path, manifest("1.0.0", "scenes/main/main.luau"))
+        .expect("restore valid manifest");
+    fs::write(scene_root(&root).join("main.luau"), [0xff]).expect("write invalid UTF-8");
     assert!(matches!(load(&root), Err(PackageError::Io { path, source })
         if path.ends_with("main.luau") && source.kind() == io::ErrorKind::InvalidData));
 }
@@ -390,7 +400,7 @@ fn rejects_invalid_manifest_and_non_utf8_entry() {
 fn limits_file_size_before_utf8_validation() {
     let scratch = new_scratch();
     let root = package(&scratch.0);
-    let entry = root.join("script files/main.luau");
+    let entry = scene_root(&root).join("script files/main.luau");
     let mut bytes = vec![b' '; MAX_TEXT_BYTES];
     fs::write(&entry, &bytes).expect("write source at size limit");
     let loaded = load(&root).expect("accept source at the limit");
@@ -408,7 +418,7 @@ fn limits_file_size_before_utf8_validation() {
 fn validates_toml_ids_and_domain_references() {
     let scratch = new_scratch();
     let root = package(&scratch.0);
-    let world = root.join("world.toml");
+    let world = scene_root(&root).join("world.toml");
 
     fs::write(
         &world,
@@ -440,7 +450,7 @@ fn validates_toml_ids_and_domain_references() {
 fn requires_default_messages_for_every_choice_and_option() {
     let scratch = new_scratch();
     let root = package(&scratch.0);
-    let default = root.join("locales/zh-Hans.toml");
+    let default = scene_root(&root).join("locales/zh-Hans.toml");
     for key in ["choice.reply", "option.leave"] {
         let assignment = format!("{key:?} =");
         let catalog = DEFAULT_CATALOG
@@ -460,7 +470,7 @@ fn requires_default_messages_for_every_choice_and_option() {
 fn rejects_missing_and_invalid_translations() {
     let scratch = new_scratch();
     let root = package(&scratch.0);
-    let default = root.join("locales/zh-Hans.toml");
+    let default = scene_root(&root).join("locales/zh-Hans.toml");
     fs::remove_file(&default).expect("remove default catalog");
     assert!(
         matches!(load(&root), Err(PackageError::Invalid { path, detail })
@@ -478,7 +488,7 @@ fn rejects_missing_and_invalid_translations() {
     );
 
     fs::write(&default, DEFAULT_CATALOG).expect("restore title");
-    let translation = root.join("locales/en.toml");
+    let translation = scene_root(&root).join("locales/en.toml");
     for (message, error) in [
         (
             r#""event.absent" = "missing""#,
@@ -510,9 +520,9 @@ fn rejects_symlinks_leaving_the_package_or_discovery_root() {
     let entry = root
         .canonicalize()
         .expect("resolve package root")
-        .join("script files/main.luau");
+        .join(SCENE_ENTRY);
     fs::remove_file(&entry).expect("remove script");
-    symlink(outside_package.join("script files/main.luau"), &entry).expect("create escaped entry");
+    symlink(outside_package.join(SCENE_ENTRY), &entry).expect("create escaped entry");
     assert!(
         matches!(load(&root), Err(PackageError::Invalid { path, detail })
         if path == entry && detail.contains("outside"))
@@ -525,4 +535,81 @@ fn rejects_symlinks_leaving_the_package_or_discovery_root() {
         matches!(found.as_slice(), [Err(PackageError::Invalid { path, detail }), Ok(_)]
         if path.ends_with("linked package") && detail.contains("outside"))
     );
+}
+
+#[test]
+fn multi_scene_package_keeps_isolated_worlds_and_digests() {
+    let scratch = new_scratch();
+    let root = scratch.0.join("verification");
+    for (scene, protagonist, title) in [("ferry", "visitor", "渡口"), ("letter", "courier", "来信")]
+    {
+        let scene_dir = root.join("scenes").join(scene);
+        fs::create_dir_all(scene_dir.join("locales")).expect("create scene");
+        fs::write(
+            scene_dir.join("world.toml"),
+            format!(
+                "protagonist = \"{protagonist}\"\npeople = [\"{protagonist}\"]\nevents = [\"arrive\"]\n"
+            ),
+        )
+        .expect("write world");
+        fs::write(scene_dir.join("main.luau"), "return {}\n").expect("write entry");
+        fs::write(
+            scene_dir.join("locales/zh-Hans.toml"),
+            format!("[messages]\n\"scene.title\" = \"{title}\"\n\"event.arrive\" = \"到了\"\n"),
+        )
+        .expect("write catalog");
+    }
+    fs::write(
+        root.join(MANIFEST_FILE),
+        r#"
+id = "verification"
+version = "0.1.0"
+schema_version = 1
+api_version = 1
+default_locale = "zh-Hans"
+title_key = "scene.title"
+default_scene = "ferry"
+
+[[scenes]]
+id = "ferry"
+title_key = "scene.title"
+entry = "scenes/ferry/main.luau"
+
+[[scenes]]
+id = "letter"
+title_key = "scene.title"
+entry = "scenes/letter/main.luau"
+"#,
+    )
+    .expect("write manifest");
+
+    let loaded = load(&root).expect("load default scene");
+    assert_eq!(loaded.scene_id.as_str(), "ferry");
+    assert_eq!(loaded.world.protagonist.as_str(), "visitor");
+    assert_eq!(loaded.text("zh-Hans", "scene.title"), Some("渡口"));
+
+    let letter =
+        load_scene(&root, Some(&Id::new("letter").expect("scene id"))).expect("load letter");
+    assert_eq!(letter.world.protagonist.as_str(), "courier");
+    assert_eq!(letter.text("zh-Hans", "scene.title"), Some("来信"));
+    assert_ne!(loaded.content_digest(), letter.content_digest());
+    let letter_id = Id::new("letter").expect("scene id");
+    let (authoring, _) = load_with_sources(&root, Some(&letter_id)).expect("load letter sources");
+    let letter_digest = source_digest(&root, Some(&letter_id)).expect("hash letter");
+    assert_eq!(letter.content_digest(), letter_digest);
+    assert_eq!(authoring.content_digest(), letter_digest);
+    assert_eq!(
+        source_digest(&root, None).expect("hash default scene"),
+        loaded.content_digest()
+    );
+
+    let discovered = discover(&scratch.0).expect("discover scenes");
+    let mut ids = discovered
+        .into_iter()
+        .map(|result| result.expect("scene summary"))
+        .map(|summary| summary.scene_id.to_string())
+        .collect::<Vec<_>>();
+    ids.sort();
+    assert_eq!(ids, ["ferry".to_owned(), "letter".to_owned()]);
+    assert_eq!(load_all(&root).expect("load every scene").len(), 2);
 }

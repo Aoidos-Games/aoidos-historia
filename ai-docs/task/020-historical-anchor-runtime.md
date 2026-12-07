@@ -6,7 +6,7 @@
 
 ## 目标与范围
 
-先在无窗口验证半开窗口、可介入与缺席、两种前提失效、失败回滚和恢复。随后通过同一加载器交付三语土伦叙事首片，使用现有桌面剧本入口。[历史锚点契约](../architecture/simulation/anchors.md) · [拿破仑剧本](../architecture/product/napoleon-toulon.md)
+先在无窗口验证半开窗口、可介入与缺席、两种前提失效、失败回滚和恢复。随后通过同一加载器交付三语土伦叙事首片，使用现有桌面剧本入口。[历史锚点契约](../architecture/simulation/anchors.md) · [拿破仑剧本](../architecture/product/napoleon/napoleon-toulon.md)
 
 ## 设计与实施
 

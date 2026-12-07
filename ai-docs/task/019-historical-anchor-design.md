@@ -10,7 +10,7 @@
 
 ## 设计与实施
 
-拿破仑剧本单独记录 Q1 至 Q11 的玩法决议及史料。表现设计保留与灰盒和资源 ID 的接口，正式 cue 和场景模块随实际呈现落地。[拿破仑剧本](../architecture/product/napoleon-toulon.md) · [历史场景表现](../architecture/application/historical-presentation.md)
+拿破仑剧本单独记录 Q1 至 Q11 的玩法决议及史料。表现设计保留与灰盒和资源 ID 的接口，正式 cue 和场景模块随实际呈现落地。[拿破仑剧本](../architecture/product/napoleon/napoleon-toulon.md) · [历史场景表现](../architecture/application/historical-presentation.md)
 
 | RFC 议题 | 处理与权威文档 |
 | --- | --- |

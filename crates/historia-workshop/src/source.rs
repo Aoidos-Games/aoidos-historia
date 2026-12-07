@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use historia_core::Id;
 use historia_luau::{PackageSources, Scenario, load_with_sources, source_digest};
 
 use super::{Draft, WorkshopError, validate_entry_and_session};
@@ -11,9 +12,10 @@ use super::{Draft, WorkshopError, validate_entry_and_session};
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SourceFingerprint(Result<String, String>);
 
-/// 读取包加载所用文件的摘要。保存、替换和删除均可改变摘要。
-pub fn source_fingerprint(path: &Path) -> SourceFingerprint {
-    SourceFingerprint(source_digest(path).map_err(|error| error.to_string()))
+/// 读取指定场景加载所用文件的摘要。`scene` 为空时读取 `default_scene`。
+/// 保存、替换和删除均可改变摘要。
+pub fn source_fingerprint(path: &Path, scene: Option<&Id>) -> SourceFingerprint {
+    SourceFingerprint(source_digest(path, scene).map_err(|error| error.to_string()))
 }
 
 /// 一次外部来源检查的结果。
@@ -28,19 +30,24 @@ pub enum SourceCheck {
 }
 
 /// 检查外部来源，仅在内容变化或手动请求时验证完整剧本。
-pub fn check_source(path: &Path, previous: Option<&SourceFingerprint>, force: bool) -> SourceCheck {
-    let before = source_fingerprint(path);
+pub fn check_source(
+    path: &Path,
+    scene: Option<&Id>,
+    previous: Option<&SourceFingerprint>,
+    force: bool,
+) -> SourceCheck {
+    let before = source_fingerprint(path, scene);
     if !force && previous == Some(&before) {
         return SourceCheck::Unchanged;
     }
-    let loaded = load_with_sources(path);
+    let loaded = load_with_sources(path, scene);
     let result = match loaded.as_ref() {
         Ok((scenario, _)) => {
             validate_entry_and_session(scenario, path).map_err(|error| error.technical_detail())
         }
         Err(error) => Err(error.to_string()),
     };
-    let after = source_fingerprint(path);
+    let after = source_fingerprint(path, scene);
     if before != after
         || loaded
             .as_ref()
@@ -105,7 +112,12 @@ impl VerifiedSource {
     ) -> Result<PathBuf, WorkshopError> {
         let (merged, _) = self.merge_draft(opened, edited);
         merged.publish_candidate(catalog, official, || {
-            if source_fingerprint(path).0.as_deref().ok() == Some(self.scenario.content_digest()) {
+            if source_fingerprint(path, Some(&self.scenario.scene_id))
+                .0
+                .as_deref()
+                .ok()
+                == Some(self.scenario.content_digest())
+            {
                 Ok(())
             } else {
                 Err(WorkshopError::SourceChanged(path.to_path_buf()))

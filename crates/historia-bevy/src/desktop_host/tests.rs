@@ -99,7 +99,7 @@ fn failed_preview_assembly_reports_diagnostic_without_leaving_workshop()
 fn preview_path() -> PathBuf {
     PathBuf::from(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../scenarios/tea-at-the-ferry"
+        "/../../scenarios/verification"
     ))
 }
 
