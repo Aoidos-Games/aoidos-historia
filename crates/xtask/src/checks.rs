@@ -221,7 +221,7 @@ fn lint_clippy_workspace(project: &Project) -> Result {
     let mut command = project.cargo();
     command.args(["clippy", "--locked", "--workspace", "--all-targets"]);
     run(command.args(["--", "-D", "warnings"]))?;
-    lint_clippy_workshop(project)
+    lint_clippy_desktop_features(project)
 }
 
 fn lint_clippy_packages(project: &Project, packages: &BTreeSet<String>) -> Result {
@@ -236,19 +236,18 @@ fn lint_clippy_packages(project: &Project, packages: &BTreeSet<String>) -> Resul
     }
     run(command.args(["--", "-D", "warnings"]))?;
     if packages.contains("historia-bevy") {
-        lint_clippy_workshop(project)?;
+        lint_clippy_desktop_features(project)?;
     }
     Ok(())
 }
 
-fn lint_clippy_workshop(project: &Project) -> Result {
+fn lint_clippy_desktop_features(project: &Project) -> Result {
     run(project.cargo().args([
         "clippy",
         "--locked",
         "--package",
         "historia-bevy",
-        "--features",
-        "workshop",
+        "--all-features",
         "--all-targets",
         "--",
         "-D",
@@ -323,24 +322,23 @@ fn run_rust_packages_set(project: &Project, packages: &BTreeSet<String>) -> Resu
     run(&mut check)?;
     run(&mut test)?;
     if packages.contains("historia-bevy") {
-        test_desktop_workshop(project)?;
+        test_desktop_features(project)?;
     }
     Ok(())
 }
 
 fn test_workspace(project: &Project) -> Result {
     run(project.cargo().args(["test", "--locked", "--workspace"]))?;
-    test_desktop_workshop(project)
+    test_desktop_features(project)
 }
 
-fn test_desktop_workshop(project: &Project) -> Result {
+fn test_desktop_features(project: &Project) -> Result {
     run(project.cargo().args([
         "test",
         "--locked",
         "--package",
         "historia-bevy",
-        "--features",
-        "workshop",
+        "--all-features",
     ]))
 }
 

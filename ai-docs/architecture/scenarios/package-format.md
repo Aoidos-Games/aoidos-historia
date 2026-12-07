@@ -49,3 +49,5 @@ weight = 1
 ```
 
 条件数组内的所有条件都需满足。`fact_is` 接受 `fact` 和同类型的 `value`，`relationship_at_least` 接受 `person` 和整数 `minimum`，`minute_at_least` 接受非负整数 `minute`。无条件候选可省略 `conditions`。随机候选省略 `event` 时为带权空结果。检查顺序、入队时机、随机性与回滚见[事件触发与事件链](../simulation/event-triggers.md)。
+
+候选 API v3 的锚点文件、引用校验和受管内容摘要见[历史锚点设计](../simulation/anchors.md#候选数据与生命周期)。

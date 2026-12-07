@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "crates/aoidos-foundation",
     "crates/historia-core",
     "crates/historia-luau",
     "crates/historia-workshop",

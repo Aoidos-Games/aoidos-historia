@@ -4,21 +4,40 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 publish = false
+default-run = "aoidos-historia"
 
 [[bin]]
 name = "aoidos-historia"
 path = "src/main.rs"
 
+[[bin]]
+name = "aoidos-graybox"
+path = "src/graybox.rs"
+required-features = ["graybox"]
+
 [features]
 workshop = ["dep:historia-workshop"]
+graybox = [
+    "dep:aoidos-foundation",
+    "bevy/bevy_camera",
+    "bevy/bevy_light",
+    "bevy/bevy_mesh",
+    "bevy/bevy_pbr",
+    "bevy/png",
+    "bevy/tonemapping_luts",
+    "bevy/zstd_rust",
+]
 
 [dependencies]
+aoidos-foundation = { path = "../aoidos-foundation", optional = true }
 historia-core = { path = "../historia-core", features = ["checkpoint-serde"] }
 historia-luau = { path = "../historia-luau" }
 historia-workshop = { path = "../historia-workshop", optional = true }
-bevy = { version = "=0.20.1", default-features = false, features = ["std", "bevy_winit", "ui_bevy_render", "ui_picking", "bevy_ui_widgets", "default_font", "system_font_discovery", "complex_script_segmentation", "multi_threaded"] }
+bevy = { version = "=0.20.1", default-features = false, features = ["std", "bevy_winit", "bevy_log", "ui_bevy_render", "ui_picking", "bevy_ui_widgets", "default_font", "system_font_discovery", "complex_script_segmentation", "multi_threaded"] }
 rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled"] }
 serde_json = "=1.0.157"
+toml = { version = "=1.2.3", default-features = false, features = ["parse", "serde", "std"] }
+tracing = { version = "=0.1.44", default-features = false, features = ["std"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 bevy = { version = "=0.20.1", default-features = false, features = ["x11"] }

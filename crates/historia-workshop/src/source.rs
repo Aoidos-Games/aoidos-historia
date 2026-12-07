@@ -36,7 +36,7 @@ pub fn check_source(path: &Path, previous: Option<&SourceFingerprint>, force: bo
     let loaded = load_with_sources(path);
     let result = match loaded.as_ref() {
         Ok((scenario, _)) => {
-            validate_entry_and_session(scenario, path).map_err(|error| error.to_string())
+            validate_entry_and_session(scenario, path).map_err(|error| error.technical_detail())
         }
         Err(error) => Err(error.to_string()),
     };

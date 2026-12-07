@@ -25,6 +25,11 @@ const BEVY_ADAPTERS: &[&str] = &["historia-bevy"];
 // 与 ai-docs/standards/layering.md 的允许边一同维护。
 const LAYERS: &[Layer] = &[
     Layer {
+        package: "aoidos-foundation",
+        rank: 1,
+        allowed: &[],
+    },
+    Layer {
         package: "historia-core",
         rank: 1,
         allowed: &[],
@@ -42,7 +47,12 @@ const LAYERS: &[Layer] = &[
     Layer {
         package: "historia-bevy",
         rank: 4,
-        allowed: &["historia-core", "historia-luau", "historia-workshop"],
+        allowed: &[
+            "aoidos-foundation",
+            "historia-core",
+            "historia-luau",
+            "historia-workshop",
+        ],
     },
     Layer {
         package: "xtask",
@@ -91,11 +101,14 @@ fn validate_default_desktop(project: &Project) -> crate::Result {
         "--target",
         "all",
     ]))?;
-    if String::from_utf8(output.stdout)?
+    let excluded = ["historia-workshop", "aoidos-foundation", "bevy_pbr"];
+    let tree = String::from_utf8(output.stdout)?;
+    if let Some(package) = tree
         .lines()
-        .any(|line| line.split_whitespace().next() == Some("historia-workshop"))
+        .filter_map(|line| line.split_whitespace().next())
+        .find(|package| excluded.contains(package))
     {
-        return Err("Cargo 分层检查失败：默认桌面依赖图包含 historia-workshop".into());
+        return Err(format!("Cargo 分层检查失败：默认桌面依赖图包含 {package}").into());
     }
     Ok(())
 }

@@ -22,6 +22,7 @@ pub(crate) fn dependency_audit(project: &Project) -> Result {
     let tool = Tool::CargoDeny.install(project)?;
     command::run(project.command(tool).args([
         "--locked",
+        "--all-features",
         "--config",
         "deny.toml",
         "check",

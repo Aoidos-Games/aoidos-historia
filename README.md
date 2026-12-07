@@ -6,7 +6,9 @@
 
 创作时运行 `cargo run --locked --features workshop`。点击「模组工坊」可新建剧本或从官方模板创作，试玩时可打开内置调试控制台查看事件和回滚诊断。
 
-玩家把完整模组目录放进[本机的模组目录](ai-docs/architecture/scenarios/source-layout.md)即可安装。命令行可用 `cargo run --locked -- --scenario <包目录>` 直接游玩，或用 `cargo scenario check <包目录>` 校验。作者可用 `cargo scenario run scenarios/town-letter --seed 0 --choice deliver --expect-ending ending.ferry` 无窗口复验送信路线。分发桌面应用时，将官方 `scenarios/` 目录放在可执行文件旁。字体许可证可通过 `--licenses` 查看。[工坊与素材库](ai-docs/architecture/scenarios/workshop.md)
+默认语言、存档位置与玩家剧本目录可按[桌面用户配置](ai-docs/architecture/application/configuration.md)设置。空间与剧情触发实验可用 `cargo run --locked --features graybox --bin aoidos-graybox` 启动。[第一人称灰盒](ai-docs/architecture/application/graybox.md)
+
+玩家把完整模组目录放进[本机的模组目录](ai-docs/architecture/scenarios/source-layout.md)即可安装。命令行可用 `cargo run --locked -- --scenario <包目录>` 直接游玩，或用 `cargo scenario check <包目录>` 校验。作者可用 `cargo scenario run scenarios/town-letter --seed 0 --choice deliver --expect-ending ending.ferry` 无窗口复验送信路线。分发桌面应用时，将官方 `scenarios/` 目录放在可执行文件旁。内置 Noto Sans SC 和 TC 的许可证可通过 `--licenses` 查看。[工坊与素材库](ai-docs/architecture/scenarios/workshop.md)
 
 | 入口 | 内容 |
 | --- | --- |

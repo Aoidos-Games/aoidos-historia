@@ -38,7 +38,12 @@ impl Host {
             "選擇官方劇本或模組。",
             "Choose an official scenario or a mod.",
         ));
-        view.lines.extend(self.catalog.diagnostics.iter().cloned());
+        view.lines.extend(
+            self.catalog
+                .diagnostics
+                .iter()
+                .map(|error| error.render(ui_locale)),
+        );
         #[cfg(feature = "workshop")]
         view.actions.push((
             ui_locale.label("模组工坊", "模組工坊", "Mod workshop"),
@@ -106,8 +111,9 @@ impl Host {
             view.clock = self.clock_text();
             self.append_timeline(view, active, session, ui_locale);
             self.append_phase_controls(view, active, session, ui_locale);
-            if let Some(notice) = &self.save.notice {
-                view.lines.push(notice.clone());
+            if let Some(slot) = self.save.notice {
+                let label = ui_locale.label("已保存到槽位", "已儲存至欄位", "Saved to slot");
+                view.lines.push(format!("{label} {}", slot.number()));
             }
             if self.apply_pending_or_confirmation(view, ui_locale) {
                 return;
@@ -134,10 +140,7 @@ impl Host {
             .borrow_mut()
             .insert((active.scenario.id.clone(), key.to_owned()))
         {
-            eprintln!(
-                "unresolved scenario message key {:?} in {}",
-                key, active.scenario.id
-            );
+            tracing::warn!(scenario = %active.scenario.id, key, "unresolved scenario message key");
         }
         key.to_owned()
     }

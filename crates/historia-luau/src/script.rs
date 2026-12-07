@@ -69,6 +69,28 @@ impl ScriptError {
             source: Box::new(source),
         }
     }
+
+    /// 返回包、入口、可用位置和底层诊断，供上层配合本地化提示展示。
+    pub fn technical_detail(&self) -> String {
+        use std::fmt::Write as _;
+
+        let mut location = format!("{} · {}", self.package, self.entry_path.display());
+        if let Some(line) = self.line {
+            let _ = write!(location, ":{line}");
+        }
+        if let Some(event) = &self.event {
+            let _ = write!(location, " · {event}");
+        }
+        format!("{location}\n{}", self.normalized_detail())
+    }
+
+    fn normalized_detail(&self) -> String {
+        let source = self.source.to_string();
+        match normalize_reference_addresses(&source) {
+            Cow::Borrowed(_) => source,
+            Cow::Owned(detail) => detail,
+        }
+    }
 }
 
 impl fmt::Display for ScriptError {
@@ -92,11 +114,7 @@ impl fmt::Display for ScriptError {
             ScriptPhase::Budget => "超出求值预算",
             ScriptPhase::Decode => "命令解码失败",
         };
-        write!(
-            formatter,
-            "{stage}：{}",
-            normalize_reference_addresses(&self.source.to_string())
-        )
+        write!(formatter, "{stage}：{}", self.normalized_detail())
     }
 }
 

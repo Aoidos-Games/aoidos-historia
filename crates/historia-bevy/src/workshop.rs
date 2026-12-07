@@ -13,12 +13,13 @@ use historia_workshop::{Draft, ferry_scene, village_scene};
 
 use crate::handoff::{PreviewStatus, WorkshopCommand, WorkshopFeedback, WorkshopOpen};
 use crate::navigation::{Page, WorkshopOpenRequest};
+use crate::session_host::{Host, UiLocale};
 
 mod console;
 mod source;
 mod ui;
 
-use source::{SourceCandidate, SourceStatus, SourceWatch, WorkResult};
+use source::{SourceCandidate, SourceStatus, SourceWatch, WorkFailure, WorkResult};
 #[cfg(test)]
 use ui::fields;
 use ui::render;
@@ -114,8 +115,9 @@ enum EditorJob {
 enum PollOutcome<T> {
     Pending,
     Stale,
+    Disconnected,
     SourceChanged,
-    Completed(Result<T, String>),
+    Completed(Result<T, WorkFailure>),
 }
 
 impl Default for Editor {
@@ -299,6 +301,7 @@ fn sync_editor_fields(
 fn apply_action(
     mut input: ResMut<EditorInput>,
     mut editor: Option<ResMut<Editor>>,
+    host: NonSend<Host>,
     open_request: Res<WorkshopOpen>,
     mut command: ResMut<WorkshopCommand>,
     mut feedback: ResMut<WorkshopFeedback>,
@@ -349,7 +352,7 @@ fn apply_action(
                 source.request_check();
                 editor.pending_job = Some(EditorJob::Publish(PendingWork::CheckingSource));
             } else {
-                prepare_publish(editor, &open_request, &mut feedback, None);
+                prepare_publish(editor, &open_request, &mut feedback, None, host.ui_locale());
             }
         }
         Action::Preview => {
@@ -358,7 +361,7 @@ fn apply_action(
                 source.request_check();
                 editor.pending_job = Some(EditorJob::Preview(PendingWork::CheckingSource));
             } else {
-                prepare_preview(editor, &mut feedback, None);
+                prepare_preview(editor, &mut feedback, None, host.ui_locale());
             }
         }
         Action::Back | Action::ValidateSource => {}
@@ -368,6 +371,7 @@ fn apply_action(
 
 fn poll_source(
     mut editor: Option<ResMut<Editor>>,
+    host: NonSend<Host>,
     open_request: Res<WorkshopOpen>,
     mut feedback: ResMut<WorkshopFeedback>,
 ) {
@@ -399,15 +403,19 @@ fn poll_source(
             feedback.set_console_open(true);
         }
     }
+    let locale = host.ui_locale();
     match editor.pending_job {
         Some(EditorJob::Preview(PendingWork::CheckingSource)) => {
             if let Some(preview) = editor.source.as_ref().and_then(SourceWatch::candidate) {
-                prepare_preview(editor, &mut feedback, Some(preview));
+                prepare_preview(editor, &mut feedback, Some(preview), locale);
             } else {
                 editor.pending_job = None;
                 feedback.set_console_open(true);
-                feedback
-                    .set_diagnostic("没有可用于试玩的来源快照 / No verified source for preview");
+                feedback.set_diagnostic(locale.label(
+                    "没有可用于试玩的来源快照",
+                    "沒有可供試玩的來源快照",
+                    "No verified source is available for preview.",
+                ));
             }
             editor.invalidate_view();
         }
@@ -418,11 +426,21 @@ fn poll_source(
                 .filter(|source| source.status == SourceStatus::Valid)
                 .and_then(SourceWatch::candidate)
             {
-                prepare_publish(editor, &open_request, &mut feedback, Some(candidate));
+                prepare_publish(
+                    editor,
+                    &open_request,
+                    &mut feedback,
+                    Some(candidate),
+                    locale,
+                );
             } else {
                 editor.pending_job = None;
                 feedback.set_console_open(true);
-                feedback.set_diagnostic("来源校验失败，无法发布 / Save requires a verified source");
+                feedback.set_diagnostic(locale.label(
+                    "来源校验失败，无法发布",
+                    "來源驗證失敗，無法發布",
+                    "Publishing requires a verified source.",
+                ));
             }
             editor.invalidate_view();
         }
@@ -430,11 +448,7 @@ fn poll_source(
     }
 }
 
-fn poll_pending_work<T>(
-    work: &mut PendingWork<T>,
-    draft_revision: u64,
-    disconnected_message: &str,
-) -> PollOutcome<T> {
+fn poll_pending_work<T>(work: &mut PendingWork<T>, draft_revision: u64) -> PollOutcome<T> {
     let PendingWork::Running { revision, receiver } = work else {
         return PollOutcome::Pending;
     };
@@ -442,24 +456,22 @@ fn poll_pending_work<T>(
         Ok(receiver) => receiver.try_recv(),
         Err(_) => Err(TryRecvError::Disconnected),
     };
-    let result = match received {
-        Ok(result) => result,
-        Err(TryRecvError::Empty) => return PollOutcome::Pending,
-        Err(TryRecvError::Disconnected) => {
-            WorkResult::Complete(Err(disconnected_message.to_owned()))
-        }
-    };
+    if matches!(received, Err(TryRecvError::Empty)) {
+        return PollOutcome::Pending;
+    }
     if *revision != draft_revision {
         return PollOutcome::Stale;
     }
-    match result {
-        WorkResult::Complete(result) => PollOutcome::Completed(result),
-        WorkResult::SourceChanged => PollOutcome::SourceChanged,
+    match received {
+        Ok(WorkResult::Complete(result)) => PollOutcome::Completed(result),
+        Ok(WorkResult::SourceChanged) => PollOutcome::SourceChanged,
+        Err(_) => PollOutcome::Disconnected,
     }
 }
 
 fn poll_job(
     mut editor: Option<ResMut<Editor>>,
+    host: NonSend<Host>,
     mut command: ResMut<WorkshopCommand>,
     mut feedback: ResMut<WorkshopFeedback>,
 ) {
@@ -470,58 +482,89 @@ fn poll_job(
         return;
     };
     let draft_revision = editor.draft_revision;
+    let locale = host.ui_locale();
     match &mut job {
-        EditorJob::Preview(work) => {
-            match poll_pending_work(work, draft_revision, "后台试玩准备任务意外退出") {
-                PollOutcome::Pending => {
-                    editor.pending_job = Some(job);
-                    return;
-                }
-                PollOutcome::Stale => {
-                    feedback.set_diagnostic("准备试玩期间草稿发生变化，已保留当前编辑");
-                }
-                PollOutcome::SourceChanged => {
-                    if let Some(source) = &mut editor.source {
-                        source.request_check();
-                        editor.pending_job = Some(EditorJob::Preview(PendingWork::CheckingSource));
-                    }
-                }
-                PollOutcome::Completed(Ok(scenario)) => {
-                    command.prepared_preview = Some(scenario);
-                }
-                PollOutcome::Completed(Err(error)) => {
-                    feedback.set_console_open(true);
-                    feedback.set_diagnostic(error);
+        EditorJob::Preview(work) => match poll_pending_work(work, draft_revision) {
+            PollOutcome::Pending => {
+                editor.pending_job = Some(job);
+                return;
+            }
+            PollOutcome::Stale => {
+                feedback.set_diagnostic(locale.label(
+                    "准备试玩期间草稿发生变化，已保留当前编辑",
+                    "準備試玩期間草稿已變更，已保留目前的編輯",
+                    "The draft changed while preparing the preview. Your edits were kept.",
+                ));
+            }
+            PollOutcome::SourceChanged => {
+                if let Some(source) = &mut editor.source {
+                    source.request_check();
+                    editor.pending_job = Some(EditorJob::Preview(PendingWork::CheckingSource));
                 }
             }
-        }
-        EditorJob::Publish(work) => {
-            match poll_pending_work(work, draft_revision, "后台保存任务意外退出") {
-                PollOutcome::Pending => {
-                    editor.pending_job = Some(job);
-                    return;
-                }
-                PollOutcome::Stale => {
-                    feedback.set_diagnostic("保存期间草稿发生变化，已保留当前编辑");
-                }
-                PollOutcome::SourceChanged => {
-                    if let Some(source) = &mut editor.source {
-                        source.request_check();
-                        editor.pending_job = Some(EditorJob::Publish(PendingWork::CheckingSource));
-                    }
-                }
-                PollOutcome::Completed(Ok(path)) => {
-                    feedback.clear_diagnostic();
-                    command.rescan = true;
-                    editor.published_revision = Some(editor.draft_revision);
-                    editor.published_path = Some(path);
-                }
-                PollOutcome::Completed(Err(error)) => {
-                    feedback.set_console_open(true);
-                    feedback.set_diagnostic(error);
+            PollOutcome::Completed(Ok(scenario)) => {
+                command.prepared_preview = Some(scenario);
+            }
+            PollOutcome::Disconnected => {
+                tracing::warn!("workshop preview worker exited");
+                feedback.set_console_open(true);
+                feedback.set_diagnostic(locale.label(
+                    "后台试玩准备任务意外退出",
+                    "背景試玩準備工作意外結束",
+                    "Background preview preparation stopped unexpectedly.",
+                ));
+            }
+            PollOutcome::Completed(Err(error)) => report_work_failure(
+                &mut feedback,
+                locale,
+                locale.label(
+                    "无法准备试玩",
+                    "無法準備試玩",
+                    "Could not prepare the preview",
+                ),
+                error,
+            ),
+        },
+        EditorJob::Publish(work) => match poll_pending_work(work, draft_revision) {
+            PollOutcome::Pending => {
+                editor.pending_job = Some(job);
+                return;
+            }
+            PollOutcome::Stale => {
+                feedback.set_diagnostic(locale.label(
+                    "保存期间草稿发生变化，已保留当前编辑",
+                    "儲存期間草稿已變更，已保留目前的編輯",
+                    "The draft changed while saving. Your edits were kept.",
+                ));
+            }
+            PollOutcome::SourceChanged => {
+                if let Some(source) = &mut editor.source {
+                    source.request_check();
+                    editor.pending_job = Some(EditorJob::Publish(PendingWork::CheckingSource));
                 }
             }
-        }
+            PollOutcome::Completed(Ok(path)) => {
+                feedback.clear_diagnostic();
+                command.rescan = true;
+                editor.published_revision = Some(editor.draft_revision);
+                editor.published_path = Some(path);
+            }
+            PollOutcome::Disconnected => {
+                tracing::warn!("workshop save worker exited");
+                feedback.set_console_open(true);
+                feedback.set_diagnostic(locale.label(
+                    "后台保存任务意外退出",
+                    "背景儲存工作意外結束",
+                    "Background save stopped unexpectedly.",
+                ));
+            }
+            PollOutcome::Completed(Err(error)) => report_work_failure(
+                &mut feedback,
+                locale,
+                locale.label("模组保存失败", "模組儲存失敗", "Could not save the mod"),
+                error,
+            ),
+        },
     }
     editor.invalidate_view();
 }
@@ -530,6 +573,7 @@ fn prepare_preview(
     editor: &mut Editor,
     feedback: &mut WorkshopFeedback,
     source: Option<SourceCandidate>,
+    locale: UiLocale,
 ) {
     let draft = editor.draft.clone();
     let (sender, receiver) = mpsc::channel();
@@ -538,9 +582,7 @@ fn prepare_preview(
         .spawn(move || {
             let result = match source {
                 Some(source) => source.preview(&draft),
-                None => {
-                    WorkResult::Complete(draft.prepare_preview().map_err(|error| error.to_string()))
-                }
+                None => WorkResult::Complete(draft.prepare_preview().map_err(WorkFailure::from)),
             };
             let _ = sender.send(result);
         }) {
@@ -552,10 +594,15 @@ fn prepare_preview(
         }
         Err(error) => {
             editor.pending_job = None;
-            feedback.set_console_open(true);
-            feedback.set_diagnostic(format!(
-                "无法启动试玩准备 / Could not prepare preview: {error}"
-            ));
+            report_job_error(
+                feedback,
+                locale.label(
+                    "无法启动试玩准备",
+                    "無法啟動試玩準備",
+                    "Could not start preview preparation",
+                ),
+                &error,
+            );
         }
     }
 }
@@ -565,14 +612,23 @@ fn prepare_publish(
     open_request: &WorkshopOpenRequest,
     feedback: &mut WorkshopFeedback,
     source: Option<SourceCandidate>,
+    locale: UiLocale,
 ) {
     editor.pending_job = None;
     let Some(catalog) = open_request.catalog.clone() else {
-        feedback.set_diagnostic("未配置模组目录 / Mod directory is not configured");
+        feedback.set_diagnostic(locale.label(
+            "未配置模组目录",
+            "尚未設定模組目錄",
+            "The mod directory is not configured.",
+        ));
         return;
     };
     if editor.published_revision == Some(editor.draft_revision) {
-        feedback.set_diagnostic("模组已保存 / Mod already saved");
+        feedback.set_diagnostic(locale.label(
+            "模组已保存",
+            "模組已儲存",
+            "The mod is already saved.",
+        ));
         return;
     }
     let draft = editor.draft.clone();
@@ -586,7 +642,7 @@ fn prepare_publish(
                 None => WorkResult::Complete(
                     draft
                         .publish_with_official(&catalog, official.as_deref())
-                        .map_err(|error| error.to_string()),
+                        .map_err(WorkFailure::from),
                 ),
             };
             let _ = sender.send(result);
@@ -598,12 +654,48 @@ fn prepare_publish(
             }));
         }
         Err(error) => {
-            feedback.set_console_open(true);
-            feedback.set_diagnostic(format!(
-                "无法启动后台保存 / Could not start background save: {error}"
-            ));
+            report_job_error(
+                feedback,
+                locale.label(
+                    "无法启动后台保存",
+                    "無法啟動背景儲存",
+                    "Could not start the background save",
+                ),
+                &error,
+            );
         }
     }
+}
+
+fn report_work_failure(
+    feedback: &mut WorkshopFeedback,
+    locale: UiLocale,
+    label: String,
+    error: WorkFailure,
+) {
+    match error {
+        WorkFailure::DestinationExists(path) => {
+            tracing::warn!(path = %path.display(), "workshop destination version already exists");
+            let message = locale.label(
+                "目标版本已存在",
+                "目標版本已存在",
+                "The target version already exists",
+            );
+            feedback.set_console_open(true);
+            feedback.set_diagnostic(format!("{message} · {}", path.display()));
+        }
+        WorkFailure::Detail(error) => report_job_error(feedback, label, &error),
+    }
+}
+
+fn report_job_error(
+    feedback: &mut WorkshopFeedback,
+    label: String,
+    error: &impl std::fmt::Display,
+) {
+    tracing::warn!(%error, "workshop editor job failed");
+    feedback.set_console_open(true);
+    feedback.set_diagnostic(format!("{label}\n{error}"));
 }
 
 fn apply_layout(editor: &mut Editor, scene: Scene) {
@@ -682,7 +774,13 @@ fn push_undo(editor: &mut Editor) {
     }
 }
 
-fn add_button(parent: &mut ChildSpawnerCommands, label: String, action: Action, color: Color) {
+fn add_button(
+    parent: &mut ChildSpawnerCommands,
+    label: String,
+    action: Action,
+    color: Color,
+    locale: UiLocale,
+) {
     parent
         .spawn((
             Button,
@@ -699,7 +797,7 @@ fn add_button(parent: &mut ChildSpawnerCommands, label: String, action: Action, 
         ))
         .with_child((
             Text::new(label),
-            crate::theme::text_style(15.0),
+            crate::theme::text_style(15.0, locale),
             TextColor(Color::WHITE),
         ));
 }

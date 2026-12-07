@@ -45,8 +45,8 @@ fn workshop_preview_uses_the_runtime_and_returns_to_the_draft() -> Result<(), Bo
     );
     host.handle(&Action::Advance(Minute(5)), Page::InSession);
     assert!(
-        host.preview
-            .trace
+        host.take_preview_trace_update()
+            .unwrap_or_default()
             .iter()
             .any(|line| line.contains("conversation ← arrival"))
     );
@@ -128,10 +128,7 @@ fn hong_kong_chinese_uses_traditional_ui_and_scenario_text() -> Result<(), Box<d
     let catalog = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenarios"));
     let source = LocalScenarios::new(Some(catalog.clone()));
     let mut host = Host::new(source.clone(), "zh-hongkong".to_owned(), false);
-    assert_eq!(
-        host.publish(scan_catalog(&source, false, &[], host.ui_locale()))?,
-        Page::Menu
-    );
+    assert_eq!(host.publish(scan_catalog(&source, false, &[]))?, Page::Menu);
 
     let menu = host.view(Page::Menu);
     assert_eq!(menu.title, "往事錄");
@@ -171,10 +168,7 @@ fn regional_english_preferences_share_the_english_ui() -> Result<(), Box<dyn Err
     for language in ["en-US", "en-GB", "fr-CA"] {
         let source = LocalScenarios::new(Some(catalog.clone()));
         let mut host = Host::new(source.clone(), language.to_owned(), false);
-        assert_eq!(
-            host.publish(scan_catalog(&source, false, &[], host.ui_locale()))?,
-            Page::Menu
-        );
+        assert_eq!(host.publish(scan_catalog(&source, false, &[]))?, Page::Menu);
         let menu = host.view(Page::Menu);
         assert_eq!(menu.title, "Aoidos Historia");
         assert!(
@@ -229,7 +223,7 @@ fn reopening_reads_updates_and_retains_last_usable_scenario_on_error() -> Result
         false,
     );
     assert_eq!(
-        host.publish(scan_catalog(&host.source, false, &[], host.ui_locale()))?,
+        host.publish(scan_catalog(&host.source, false, &[]))?,
         Page::Menu
     );
     open_and_wait(&mut host, &root)?;
@@ -255,12 +249,8 @@ fn reopening_reads_updates_and_retains_last_usable_scenario_on_error() -> Result
     let updated = fs::read_to_string(&manifest)?.replace("0.1.0", "0.2.0");
     fs::write(manifest, updated)?;
     assert!(
-        load_selected(
-            &root,
-            Some((&Id::new("tea-at-the-ferry")?, "0.1.0")),
-            UiLocale::SimplifiedChinese,
-        )
-        .is_err_and(|error| error.contains("剧本身份已变更"))
+        load_selected(&root, Some((&Id::new("tea-at-the-ferry")?, "0.1.0")),)
+            .is_err_and(|error| matches!(error, CatalogDiagnostic::IdentityChanged(_)))
     );
     Ok(())
 }
@@ -298,7 +288,12 @@ fn refresh_retains_only_previous_packages_still_available_without_a_conflict()
         }];
         let loaded = Loaded::Catalog {
             entries: vec![],
-            diagnostics: vec!["目录无法读取".to_owned()],
+            diagnostics: vec![CatalogDiagnostic::Package(Box::new(
+                PackageError::Invalid {
+                    path: root.clone(),
+                    detail: "目录无法读取".to_owned(),
+                },
+            ))],
             refreshed: true,
             conflicts,
             retained,
@@ -391,18 +386,24 @@ fn workshop_trace_reports_a_rolled_back_intent() -> Result<(), Box<dyn Error>> {
     let mut host = Host::new(LocalScenarios::new(None), "en".to_owned(), false);
     host.preview_prepared(Arc::new(load(&path)?), false)?;
     host.handle(&Action::AdvanceTo("4".to_owned()), Page::InSession);
+    let trace = host.take_preview_trace_update().ok_or("缺少试玩轨迹")?;
     assert!(
-        host.preview
-            .trace
+        trace
             .iter()
             .any(|line| line.contains("arrive ← – · Rolled back"))
     );
+    assert!(trace.iter().any(|line| line.contains("undeclared")));
+    host.handle(&Action::Language("zh-Hant"), Page::InSession);
+    let trace = host
+        .take_preview_trace_update()
+        .ok_or("切換語言後缺少試玩軌跡")?;
     assert!(
-        host.preview
-            .trace
-            .iter()
-            .any(|line| line.contains("undeclared"))
+        trace
+            .first()
+            .is_some_and(|line| line.starts_with("#1 · 種子 "))
     );
+    assert!(trace.iter().any(|line| line.contains("arrive ← – · 回復")));
+    assert!(trace.iter().any(|line| line.contains("undeclared")));
     let snapshot = host.active.as_ref().ok_or("没有会话")?.session.snapshot();
     assert_eq!(snapshot.minute, Minute(0));
     assert!(snapshot.timeline.is_empty());
@@ -600,4 +601,75 @@ fn restore_slot_rejects_scenario_when_content_digest_differs() -> Result<(), Box
         "预期返回摘要不匹配错误，实际为 {error:?}"
     );
     Ok(())
+}
+
+#[test]
+fn intent_and_storage_errors_follow_session_language_changes() -> Result<(), Box<dyn Error>> {
+    let catalog = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenarios"));
+    let save_directory = Scratch::new("historia-localized-storage-failure")?;
+    let mut host = Host::new(
+        LocalScenarios::new(Some(catalog.clone())),
+        "zh-Hans".to_owned(),
+        false,
+    );
+    host.set_save_directory(save_directory.path().to_path_buf());
+    open_and_wait(&mut host, &catalog.join("tea-at-the-ferry"))?;
+    host.handle(&Action::Advance(Minute(5)), Page::InSession);
+    let active = host.active.as_ref().ok_or("没有会话")?;
+    assert!(matches!(
+        active.session.snapshot().phase,
+        Phase::AwaitingChoice { .. }
+    ));
+    fs::write(
+        save_directory.path().join("slot-1.sqlite3"),
+        b"invalid SQLite save payload",
+    )?;
+
+    for (language, domain_error, storage_error) in [
+        ("zh-Hans", "会话未运行，无法推进", "存档已损坏"),
+        ("zh-Hant", "會話未執行，無法推進", "存檔已損毀"),
+        ("en", "The session is not running.", "The save is corrupt"),
+    ] {
+        host.handle(&Action::Language(language), Page::InSession);
+        host.handle(&Action::AdvanceTo("6".to_owned()), Page::InSession);
+        assert_eq!(
+            host.view(Page::InSession).error.as_deref(),
+            Some(domain_error)
+        );
+
+        host.handle(&Action::InspectSave(Slot::One), Page::InSession);
+        let pending = host.pending.take().ok_or("未启动槽位检查")?;
+        let result = pending.receiver.recv_timeout(Duration::from_secs(10))?;
+        let (sender, receiver) = mpsc::sync_channel(1);
+        assert!(sender.send(result).is_ok(), "待发布的槽位检查结果应可用");
+        host.pending = Some(Pending {
+            receiver,
+            canceled: false,
+        });
+        assert_eq!(host.finish_pending(), Some(Page::InSession));
+        let error = host.view(Page::InSession).error.ok_or("损坏档应产生错误")?;
+        assert!(
+            error.starts_with(storage_error),
+            "{language} 存档错误为 {error:?}"
+        );
+        assert!(
+            error.ends_with("slot-1.sqlite3"),
+            "存档错误应保留路径，实际为 {error:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn no_active_session_error_remains_localized() {
+    let mut host = Host::new(LocalScenarios::new(None), "zh-Hans".to_owned(), false);
+    for (language, expected) in [
+        ("zh-Hans", "没有活动会话"),
+        ("zh-Hant", "沒有進行中的會話"),
+        ("en", "No active session."),
+    ] {
+        host.handle(&Action::Language(language), Page::InSession);
+        host.handle(&Action::AdvanceTo("1".to_owned()), Page::InSession);
+        assert_eq!(host.view(Page::InSession).error.as_deref(), Some(expected));
+    }
 }

@@ -9,7 +9,9 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use historia_core::{ChoiceInstance, Id, Intent, Minute, Phase, Session};
-use historia_luau::{Scenario, ScenarioSummary, Scene, Script, load, locale_preferences};
+use historia_luau::{
+    PackageError, Scenario, ScenarioSummary, Scene, Script, load, locale_preferences,
+};
 
 use crate::navigation::Page;
 #[cfg(feature = "workshop")]
@@ -18,10 +20,12 @@ use crate::scenario_source::LocalScenarios;
 use crate::session_clock::SessionClock;
 use crate::storage::{LoadedSave, SaveSummary, SessionId, Slot, Storage};
 
+mod errors;
 #[cfg(feature = "workshop")]
 mod preview;
 mod storage_flow;
 mod view;
+use errors::ScriptDiagnostic;
 #[cfg(feature = "workshop")]
 use preview::PreviewConsole;
 use storage_flow::SaveConfirmation;
@@ -67,7 +71,7 @@ pub(super) struct View {
     pub clock: Option<(Minute, String)>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum UiLocale {
     SimplifiedChinese,
     TraditionalChinese,
@@ -75,7 +79,7 @@ pub(super) enum UiLocale {
 }
 
 impl UiLocale {
-    fn label(self, simplified: &str, traditional: &str, english: &str) -> String {
+    pub(super) fn label(self, simplified: &str, traditional: &str, english: &str) -> String {
         match self {
             Self::SimplifiedChinese => simplified,
             Self::TraditionalChinese => traditional,
@@ -221,7 +225,7 @@ struct Active {
 enum Loaded {
     Catalog {
         entries: Vec<Entry>,
-        diagnostics: Vec<String>,
+        diagnostics: Vec<CatalogDiagnostic>,
         refreshed: bool,
         conflicts: BTreeSet<(Id, String)>,
         retained: BTreeSet<PathBuf>,
@@ -229,7 +233,7 @@ enum Loaded {
     Scenario {
         path: PathBuf,
         source_hint: Option<PathBuf>,
-        candidate: Result<Arc<Scenario>, String>,
+        candidate: Result<Arc<Scenario>, CatalogDiagnostic>,
         previous: Option<Arc<Scenario>>,
     },
     Restored {
@@ -244,6 +248,32 @@ enum Loaded {
     },
 }
 
+#[derive(Debug)]
+enum CatalogDiagnostic {
+    Package(Box<PackageError>),
+    Title(String),
+    IdentityChanged(PathBuf),
+    Script(ScriptDiagnostic),
+}
+
+impl CatalogDiagnostic {
+    fn render(&self, locale: UiLocale) -> String {
+        match self {
+            Self::Package(error) => locale.package_error(error),
+            Self::Title(detail) => {
+                let label = locale.label(
+                    "无法读取剧本标题",
+                    "無法讀取劇本標題",
+                    "Could not read the scenario title",
+                );
+                format!("{label}\n{detail}")
+            }
+            Self::IdentityChanged(path) => locale.scenario_identity_changed_error(path),
+            Self::Script(error) => locale.script_error(error),
+        }
+    }
+}
+
 struct Pending {
     receiver: Receiver<Result<Loaded, String>>,
     canceled: bool,
@@ -252,7 +282,7 @@ struct Pending {
 #[derive(Default)]
 struct CatalogState {
     entries: Vec<Entry>,
-    diagnostics: Vec<String>,
+    diagnostics: Vec<CatalogDiagnostic>,
 }
 
 impl CatalogState {
@@ -283,7 +313,7 @@ impl CatalogState {
 struct SaveState {
     storage: Option<Storage>,
     confirmation: Option<SaveConfirmation>,
-    notice: Option<String>,
+    notice: Option<Slot>,
 }
 
 impl SaveState {
@@ -519,12 +549,11 @@ impl Host {
         let expected =
             selected.map(|entry| (entry.summary.id.clone(), entry.summary.version.clone()));
         let previous = selected.and_then(|entry| entry.verified.clone());
-        let locale = self.ui_locale();
         self.start(move || {
             let identity = expected
                 .as_ref()
                 .map(|(id, version)| (id, version.as_str()));
-            let candidate = load_selected(&path, identity, locale).map(Arc::new);
+            let candidate = load_selected(&path, identity).map(Arc::new);
             Ok(Loaded::Scenario {
                 source_hint: path.canonicalize().ok(),
                 path,
@@ -537,8 +566,7 @@ impl Host {
     fn scan(&mut self, refreshed: bool) -> Result<Page, String> {
         let source = self.source.clone();
         let known = self.catalog.verified_roots();
-        let locale = self.ui_locale();
-        self.start(move || Ok(scan_catalog(&source, refreshed, &known, locale)))
+        self.start(move || Ok(scan_catalog(&source, refreshed, &known)))
     }
 
     fn start(
@@ -563,7 +591,14 @@ impl Host {
                 // 只有当前会话宿主可以决定是否发布后台结果。
                 let _ = sender.send(work());
             })
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| {
+                tracing::warn!(%error, "could not start background host task");
+                self.ui_locale().label(
+                    "无法启动后台加载任务",
+                    "無法啟動背景載入工作",
+                    "Could not start the background loader.",
+                )
+            })?;
         self.pending = Some(Pending {
             receiver,
             canceled: false,
@@ -602,7 +637,7 @@ impl Host {
     fn publish_catalog(
         &mut self,
         mut entries: Vec<Entry>,
-        diagnostics: Vec<String>,
+        diagnostics: Vec<CatalogDiagnostic>,
         refreshed: bool,
         conflicts: BTreeSet<(Id, String)>,
         retained: BTreeSet<PathBuf>,
@@ -635,17 +670,21 @@ impl Host {
         &mut self,
         path: PathBuf,
         source_hint: Option<PathBuf>,
-        candidate: Result<Arc<Scenario>, String>,
+        candidate: Result<Arc<Scenario>, CatalogDiagnostic>,
         previous: Option<Arc<Scenario>>,
     ) -> Result<Page, String> {
         let seed = self.next_seed();
-        let mut active = match candidate.and_then(|scenario| prepare(scenario, seed)) {
+        let locale = self.ui_locale();
+        let result = candidate
+            .map_err(|error| error.render(locale))
+            .and_then(|scenario| prepare(scenario, seed, locale));
+        let mut active = match result {
             Ok(active) => active,
             Err(error) => {
                 let Some(previous) = previous else {
                     return Err(error);
                 };
-                let active = prepare(previous, seed)?;
+                let active = prepare(previous, seed, locale)?;
                 self.error = Some(error);
                 active
             }
@@ -671,12 +710,7 @@ impl Host {
         if let Some(active) = &mut self.active {
             active.session_id = Some(summary.session_id);
         }
-        self.save.notice = Some(format!(
-            "{} {}",
-            self.ui_locale()
-                .label("已保存到槽位", "已儲存至欄位", "Saved to slot"),
-            slot.number()
-        ));
+        self.save.notice = Some(slot);
         Page::InSession
     }
 
@@ -756,7 +790,10 @@ impl Host {
         active
             .session
             .apply(intent, &mut active.script)
-            .map_err(|error| error.to_string())
+            .map_err(|error| {
+                tracing::warn!(%error, scenario = %active.scenario.id, "session intent failed");
+                locale.apply_error(&error)
+            })
     }
 
     pub fn advance_clock(&mut self, elapsed: Duration) {
@@ -800,11 +837,15 @@ impl Host {
     }
 }
 
-fn prepare(scenario: Arc<Scenario>, seed: u64) -> Result<Active, String> {
-    let script = Script::new(&scenario).map_err(|error| error.to_string())?;
-    let session = scenario
-        .new_session(seed)
-        .map_err(|error| error.to_string())?;
+fn prepare(scenario: Arc<Scenario>, seed: u64, locale: UiLocale) -> Result<Active, String> {
+    let script = Script::new(&scenario).map_err(|error| {
+        tracing::warn!(%error, scenario = %scenario.id, "scenario script could not be initialized");
+        locale.script_error(&ScriptDiagnostic::from(&error))
+    })?;
+    let session = scenario.new_session(seed).map_err(|error| {
+        tracing::warn!(%error, scenario = %scenario.id, "session could not be initialized");
+        locale.domain_error(&error)
+    })?;
     Ok(Active {
         scenario,
         script,
@@ -817,23 +858,21 @@ fn prepare(scenario: Arc<Scenario>, seed: u64) -> Result<Active, String> {
 fn load_selected(
     path: &Path,
     identity: Option<(&Id, &str)>,
-    locale: UiLocale,
-) -> Result<Scenario, String> {
-    let scenario = load(path).map_err(|error| error.to_string())?;
+) -> Result<Scenario, CatalogDiagnostic> {
+    let scenario = load(path).map_err(|error| {
+        tracing::warn!(%error, path = %path.display(), "scenario package could not be loaded");
+        CatalogDiagnostic::Package(Box::new(error))
+    })?;
     if let Some((id, version)) = identity
         && (id != &scenario.id || version != scenario.version)
     {
-        return Err(locale.scenario_identity_changed_error(path));
+        tracing::warn!(path = %path.display(), expected_scenario = %id, expected_version = version, "scenario identity changed");
+        return Err(CatalogDiagnostic::IdentityChanged(path.to_path_buf()));
     }
     Ok(scenario)
 }
 
-fn scan_catalog(
-    source: &LocalScenarios,
-    refreshed: bool,
-    known: &[PathBuf],
-    locale: UiLocale,
-) -> Loaded {
+fn scan_catalog(source: &LocalScenarios, refreshed: bool, known: &[PathBuf]) -> Loaded {
     let mut entries = Vec::new();
     let mut diagnostics = Vec::new();
     let mut conflicts = BTreeSet::new();
@@ -841,17 +880,23 @@ fn scan_catalog(
         let summary = match summary {
             Ok(summary) => summary,
             Err(error) => {
-                diagnostics.push(error.detail);
+                tracing::warn!(error = %error.error, "scenario package could not be discovered");
+                diagnostics.push(CatalogDiagnostic::Package(error.error));
                 conflicts.extend(error.conflict);
                 continue;
             }
         };
-        diagnostics.extend(summary.title_diagnostics.iter().cloned());
-        let result = (|| -> Result<Entry, String> {
+        for detail in &summary.title_diagnostics {
+            tracing::warn!(%detail, scenario = %summary.id, "scenario title could not be read");
+            diagnostics.push(CatalogDiagnostic::Title(detail.clone()));
+        }
+        let result = (|| -> Result<Entry, CatalogDiagnostic> {
             let verified = if refreshed {
-                let scenario =
-                    load_selected(&summary.root, Some((&summary.id, &summary.version)), locale)?;
-                Script::new(&scenario).map_err(|error| error.to_string())?;
+                let scenario = load_selected(&summary.root, Some((&summary.id, &summary.version)))?;
+                Script::new(&scenario).map_err(|error| {
+                    tracing::warn!(%error, scenario = %scenario.id, "scenario script could not be initialized");
+                    CatalogDiagnostic::Script(ScriptDiagnostic::from(&error))
+                })?;
                 Some(Arc::new(scenario))
             } else {
                 None

@@ -1,4 +1,6 @@
 use super::*;
+use crate::scenario_source::LocalScenarios;
+use crate::session_host::Action as SessionAction;
 use crate::test_support::Scratch;
 use std::error::Error;
 use std::fs;
@@ -41,8 +43,181 @@ fn speed_up_source_watch(app: &mut App) {
     }
 }
 
-fn working_editor(open_request: WorkshopOpenRequest) -> App {
+fn app_with_host(language: &str) -> App {
     let mut app = App::new();
+    app.insert_non_send(Host::new(
+        LocalScenarios::new(None),
+        language.to_owned(),
+        false,
+    ));
+    app
+}
+
+fn workshop_app(language: &str) -> App {
+    let mut app = app_with_host(language);
+    app.add_plugins(bevy::state::app::StatesPlugin)
+        .insert_state(Page::Workshop)
+        .add_plugins(WorkshopPlugin);
+    app
+}
+
+fn workshop_texts(app: &mut App) -> Vec<String> {
+    let world = app.world_mut();
+    let mut query = world.query::<&Text>();
+    query.iter(world).map(|text| text.0.clone()).collect()
+}
+
+#[test]
+fn workshop_uses_host_locale_for_controls_and_statuses() {
+    for (language, expected_labels, expected_error) in [
+        (
+            "zh-Hans",
+            [
+                "模组工坊",
+                "保存",
+                "试玩",
+                "故事",
+                "场景",
+                "树木",
+                "标题",
+                "版本",
+                "暂无试玩记录",
+            ],
+            "未配置模组目录",
+        ),
+        (
+            "zh-Hant",
+            [
+                "模組工坊",
+                "儲存",
+                "試玩",
+                "故事",
+                "場景",
+                "樹木",
+                "標題",
+                "版本",
+                "目前沒有試玩記錄",
+            ],
+            "尚未設定模組目錄",
+        ),
+        (
+            "en",
+            [
+                "Mod Workshop",
+                "Save",
+                "Preview",
+                "Story",
+                "Scene",
+                "Tree",
+                "Title",
+                "Version",
+                "No preview trace yet",
+            ],
+            "The mod directory is not configured.",
+        ),
+    ] {
+        let mut app = workshop_app(language);
+        app.update();
+        app.world_mut().resource_mut::<EditorInput>().0 = Some(Action::ToggleConsole);
+        app.update();
+        app.world_mut().resource_mut::<EditorInput>().0 = Some(Action::Save);
+        app.update();
+
+        let texts = workshop_texts(&mut app);
+        for label in expected_labels.into_iter().chain([expected_error]) {
+            assert!(
+                texts.iter().any(|actual| actual == label),
+                "{language} 工坊应显示 {label:?}，实际为 {texts:?}"
+            );
+        }
+        assert!(
+            !texts
+                .iter()
+                .any(|text| text.contains(" / ") || text == "模组工坊  ·  Mod Workshop"),
+            "{language} 工坊不应显示双语控件，实际为 {texts:?}",
+        );
+    }
+}
+
+#[test]
+fn existing_workshop_version_is_reported_in_the_current_language() -> Result<(), Box<dyn Error>> {
+    let scratch = new_scratch()?;
+    let published = Draft::default().publish(scratch.path())?;
+    for (language, expected) in [
+        ("zh-Hans", "目标版本已存在"),
+        ("zh-Hant", "目標版本已存在"),
+        ("en", "The target version already exists"),
+    ] {
+        let mut app = workshop_app(language);
+        *app.world_mut().resource_mut::<WorkshopOpen>() = WorkshopOpen(WorkshopOpenRequest {
+            catalog: Some(scratch.path().to_path_buf()),
+            fresh: true,
+            ..default()
+        });
+        app.update();
+        app.world_mut().resource_mut::<EditorInput>().0 = Some(Action::Save);
+        update_until(&mut app, |world| {
+            world.resource::<WorkshopFeedback>().diagnostic().is_some()
+        })?;
+        let diagnostic = app
+            .world()
+            .resource::<WorkshopFeedback>()
+            .diagnostic()
+            .ok_or("缺少工坊版本冲突诊断")?;
+        assert_eq!(diagnostic, format!("{expected} · {}", published.display()));
+    }
+    Ok(())
+}
+
+#[test]
+fn returning_from_preview_rebuilds_workshop_in_the_new_language() -> Result<(), Box<dyn Error>> {
+    let mut app = workshop_app("en");
+    app.update();
+    assert!(
+        workshop_texts(&mut app)
+            .iter()
+            .any(|text| text == "Mod Workshop")
+    );
+    let scenario = Draft::default().prepare_preview()?;
+    let page = app
+        .world_mut()
+        .non_send_mut::<Host>()
+        .preview_prepared(scenario, false)?;
+    app.world_mut().resource_mut::<NextState<Page>>().set(page);
+    app.update();
+    assert_eq!(
+        *app.world().resource::<State<Page>>().get(),
+        Page::InSession
+    );
+
+    let page = {
+        let mut host = app.world_mut().non_send_mut::<Host>();
+        host.handle(&SessionAction::Language("zh-Hant"), Page::InSession);
+        host.handle(&SessionAction::Exit, Page::InSession)
+            .ok_or("试玩未返回工坊")?
+    };
+    app.world_mut().resource_mut::<NextState<Page>>().set(page);
+    app.update();
+
+    assert_eq!(*app.world().resource::<State<Page>>().get(), Page::Workshop);
+    let texts = workshop_texts(&mut app);
+    assert!(texts.iter().any(|text| text == "模組工坊"));
+    assert!(!texts.iter().any(|text| text == "Mod Workshop"));
+    let world = app.world_mut();
+    let mut labels = world.query::<(&Text, &TextFont)>();
+    let (_, title_font) = labels
+        .iter(world)
+        .find(|(text, _)| text.0 == "模組工坊")
+        .ok_or("找不到繁體工坊標題字型")?;
+    assert_eq!(
+        title_font.font,
+        crate::theme::text_style(28.0, UiLocale::TraditionalChinese).font
+    );
+    Ok(())
+}
+
+fn working_editor(open_request: WorkshopOpenRequest) -> App {
+    let mut app = app_with_host("zh-Hans");
     app.insert_resource(WorkshopOpen(open_request))
         .init_resource::<WorkshopCommand>()
         .init_resource::<PreviewStatus>()
@@ -72,9 +247,11 @@ fn handwritten_package_exposes_title_and_hides_template_fields()
         "/../../scenarios/tea-at-the-ferry"
     ));
     let draft = Draft::open(source)?;
-    let visible: Vec<_> = fields(&draft).map(|(_, label, _)| label).collect();
-    assert_eq!(visible, ["ID", "Version", "标题 / Title"]);
-    assert_eq!(fields(&Draft::default()).count(), 8);
+    let visible: Vec<_> = fields(&draft, UiLocale::English)
+        .map(|(_, label, _)| label)
+        .collect();
+    assert_eq!(visible, ["ID", "Version", "Title"]);
+    assert_eq!(fields(&Draft::default(), UiLocale::English).count(), 8);
     Ok(())
 }
 
@@ -197,7 +374,7 @@ fn save_updates_published_path_without_routing_to_preview() {
     let (sender, receiver) = mpsc::channel();
     let path = PathBuf::from("published-story");
     assert!(sender.send(WorkResult::Complete(Ok(path.clone()))).is_ok());
-    let mut app = App::new();
+    let mut app = app_with_host("zh-Hans");
     app.insert_resource(Editor {
         pending_job: Some(EditorJob::Publish(PendingWork::Running {
             revision: 0,
@@ -230,12 +407,12 @@ fn save_updates_published_path_without_routing_to_preview() {
 fn stale_and_failed_publish_results_keep_the_draft_unpublished() {
     for (revision, result, expect_console_open) in [
         (1, Ok(PathBuf::from("stale")), false),
-        (0, Err("disk full".to_owned()), true),
+        (0, Err(WorkFailure::Detail("disk full".to_owned())), true),
     ] {
         let original = Draft::default();
         let (sender, receiver) = mpsc::channel();
         assert!(sender.send(WorkResult::Complete(result)).is_ok());
-        let mut app = App::new();
+        let mut app = app_with_host("zh-Hans");
         app.insert_resource(Editor {
             draft: original.clone(),
             draft_revision: 0,
@@ -353,7 +530,11 @@ fn save_uses_latest_source_and_refuses_to_publish_invalid_source() -> Result<(),
     })?;
     let editor = app.world().resource::<Editor>();
     assert!(editor.source.as_ref().is_some_and(|source| {
-        matches!(&source.status, SourceStatus::Invalid(error) if error.contains("main.luau"))
+        matches!(
+            &source.status,
+            SourceStatus::Invalid(super::source::SourceIssue::Validation(error))
+                if error.starts_with("my-story · main.luau") && error.contains("syntax error")
+        )
     }));
     assert!(!app.world().resource::<WorkshopCommand>().rescan);
     assert!(!scratch.0.join("my-story-0.3.0").exists());
@@ -523,7 +704,7 @@ fn source_watcher_keeps_validating_during_workshop_preview() -> Result<(), Box<d
         .world_mut()
         .remove_resource::<Editor>()
         .ok_or("找不到编辑中的工坊")?;
-    let mut preview_app = App::new();
+    let mut preview_app = app_with_host("zh-Hans");
     preview_app
         .add_plugins(bevy::state::app::StatesPlugin)
         .insert_state(Page::InSession)
@@ -550,7 +731,7 @@ fn manual_validation_keeps_the_title_input_and_draft_changes() -> Result<(), Box
 
     let scratch = new_scratch()?;
     let source = Draft::default().publish(&scratch.0)?;
-    let mut app = App::new();
+    let mut app = app_with_host("zh-Hans");
     app.add_plugins(bevy::state::app::StatesPlugin)
         .insert_state(Page::Workshop)
         .add_plugins(WorkshopPlugin);
