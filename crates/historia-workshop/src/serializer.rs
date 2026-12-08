@@ -2,7 +2,9 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
+
+use aoidos_platform::display_portable_path;
 
 use historia_luau::{
     ANCHORS_FILE, LOCALE_DIR, MANIFEST_FILE, Prefab, SCENE_FILE, SCENES_DIR, SCHEMA_VERSION,
@@ -147,13 +149,7 @@ fn catalog_toml(messages: &BTreeMap<String, String>) -> String {
 }
 
 fn manifest_entry(path: &Path) -> String {
-    path.components()
-        .filter_map(|component| match component {
-            Component::Normal(part) => Some(part.to_string_lossy()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("/")
+    display_portable_path(path)
 }
 
 fn write_scene(draft: &Draft, root: &Path) -> Result<(), WorkshopError> {

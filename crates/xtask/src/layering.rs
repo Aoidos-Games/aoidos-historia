@@ -30,6 +30,11 @@ const LAYERS: &[Layer] = &[
         allowed: &[],
     },
     Layer {
+        package: "aoidos-platform",
+        rank: 1,
+        allowed: &[],
+    },
+    Layer {
         package: "historia-core",
         rank: 1,
         allowed: &[],
@@ -37,18 +42,19 @@ const LAYERS: &[Layer] = &[
     Layer {
         package: "historia-luau",
         rank: 2,
-        allowed: &["historia-core"],
+        allowed: &["aoidos-platform", "historia-core"],
     },
     Layer {
         package: "historia-workshop",
         rank: 3,
-        allowed: &["historia-core", "historia-luau"],
+        allowed: &["aoidos-platform", "historia-core", "historia-luau"],
     },
     Layer {
         package: "historia-bevy",
         rank: 4,
         allowed: &[
             "aoidos-foundation",
+            "aoidos-platform",
             "historia-core",
             "historia-luau",
             "historia-workshop",
@@ -57,7 +63,7 @@ const LAYERS: &[Layer] = &[
     Layer {
         package: "xtask",
         rank: 5,
-        allowed: &["historia-luau"],
+        allowed: &["aoidos-platform", "historia-luau"],
     },
 ];
 

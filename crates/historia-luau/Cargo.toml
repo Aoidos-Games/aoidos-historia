@@ -21,6 +21,7 @@ name = "toulon_slice"
 path = "../../tests/rust/toulon_slice.rs"
 
 [dependencies]
+aoidos-platform = { path = "../aoidos-platform" }
 historia-core = { path = "../historia-core" }
 mlua = { version = "=0.12.3", default-features = false, features = ["luau"] }
 serde = { version = "=1.0.229", features = ["derive"] }

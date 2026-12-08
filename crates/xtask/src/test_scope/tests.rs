@@ -1382,7 +1382,9 @@ fn workspace_metadata_plan_matches_independent_lower_layer_dependencies() -> Res
 #[test]
 fn changed_paths_action_and_ci_workflow_expose_all_selector_outputs() -> Result {
     let action = include_str!("../../../../.github/actions/changed-paths/action.yml");
-    let workflow = include_str!("../../../../.github/workflows/ci.yml").replace("\r\n", "\n");
+    let workflow = aoidos_platform::normalize_line_endings(include_str!(
+        "../../../../.github/workflows/ci.yml"
+    ));
 
     let mut buffer = Vec::new();
     write_plan_output(&Plan::default(), &[], true, &mut buffer)?;

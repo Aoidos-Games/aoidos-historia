@@ -42,3 +42,4 @@
 | 018 | [空间基础与第一人称灰盒](task/018-first-person-graybox.md) | `implemented` | 016 | 米制数学、资源标识设计和独立灰盒入口 |
 | 019 | [历史锚点与表现设计](task/019-historical-anchor-design.md) | `implemented` | 011、018 | 土伦锚点草案、事件投影、演出指令与地图图层 |
 | 020 | [历史锚点运行时与土伦叙事首片](task/020-historical-anchor-runtime.md) | `implemented` | 011、013、019 | API v3 窗口与结局、逐节点推进、三语土伦首片 |
+| 021 | [L1 跨平台基础层 aoidos-platform](task/021-platform-abstraction-crate.md) | `implemented` | 016 | 纯标准库 L1 跨平台 crate，收口可移植路径、目录边界、换行规范化与系统标准目录 |

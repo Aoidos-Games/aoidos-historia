@@ -1,0 +1,18 @@
+[package]
+name = "aoidos-platform"
+description = "Cross-platform paths, containment, text normalization, and standard directories for Aoidos applications"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+path = "src/platform.rs"
+
+[lints.rust]
+unsafe_code = "forbid"
+warnings = "deny"
+
+[lints.clippy]
+expect_used = "deny"
+unwrap_used = "deny"

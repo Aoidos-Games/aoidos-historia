@@ -10,8 +10,13 @@ use std::error::Error;
 use std::fmt;
 use std::fs;
 use std::io::{self, Read};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+use aoidos_platform::{
+    ContainmentError, PortablePath, canonical_directory as platform_canonical_directory,
+    contained_path as platform_contained_path, exists_without_following,
+};
 
 use crate::anchors::AnchorProgram;
 use crate::locale::lookup;
@@ -707,23 +712,19 @@ fn scene_declarations(
 }
 
 fn entry_path(manifest: &Path, value: &str) -> Result<PathBuf, PackageError> {
-    let path = Path::new(value);
-    if value.contains(['\\', ':'])
-        || value.chars().any(char::is_control)
-        || path
-            .components()
-            .any(|component| !matches!(component, Component::Normal(_) | Component::CurDir))
-        || path.extension().is_none_or(|extension| extension != "luau")
-    {
+    let parsed = PortablePath::parse(value).map_err(|_| {
+        invalid(
+            manifest,
+            format_args!("entry must be a relative .luau path inside the package: {value:?}"),
+        )
+    })?;
+    if parsed.extension() != Some("luau") {
         return Err(invalid(
             manifest,
             format_args!("entry must be a relative .luau path inside the package: {value:?}"),
         ));
     }
-    Ok(path
-        .components()
-        .filter(|component| matches!(component, Component::Normal(_)))
-        .collect())
+    Ok(parsed.to_host_path())
 }
 
 pub(super) fn read_toml<T: DeserializeOwned>(
@@ -756,12 +757,9 @@ impl<'a> PackageFiles<'a> {
     }
 
     fn normalized_path(&self, relative: &Path) -> Result<String, PackageError> {
-        relative
-            .iter()
-            .map(|component| component.to_str())
-            .collect::<Option<Vec<_>>>()
-            .map(|parts| parts.join("/"))
-            .ok_or_else(|| invalid(&self.root.join(relative), "package path must be UTF-8"))
+        PortablePath::from_relative_path(relative)
+            .map(|path| path.as_str().to_owned())
+            .map_err(|error| invalid(&self.root.join(relative), error))
     }
 
     pub(super) fn text(&mut self, relative: &Path) -> Result<&str, PackageError> {
@@ -831,14 +829,7 @@ pub(super) fn read_text(root: &Path, relative: &Path) -> Result<String, PackageE
 }
 
 fn canonical_directory(path: &Path) -> Result<PathBuf, PackageError> {
-    let target = path
-        .canonicalize()
-        .map_err(|source| io_error(path, source))?;
-    let metadata = fs::metadata(&target).map_err(|source| io_error(path, source))?;
-    if !metadata.is_dir() {
-        return Err(invalid(path, "expected a directory"));
-    }
-    Ok(target)
+    platform_canonical_directory(path).map_err(|error| map_containment_error(path, error))
 }
 
 struct PackageLayout {
@@ -931,11 +922,7 @@ fn selected_scene(
 }
 
 fn optional_file(path: &Path) -> Result<bool, PackageError> {
-    match fs::symlink_metadata(path) {
-        Ok(_) => Ok(true),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(io_error(path, error)),
-    }
+    exists_without_following(path).map_err(|error| io_error(path, error))
 }
 
 /// 读取并计算指定场景受管文件的摘要，可与 [`Scenario::content_digest`] 比较。
@@ -955,13 +942,14 @@ pub fn source_digest(path: &Path, scene: Option<&Id>) -> Result<String, PackageE
 }
 
 pub(super) fn contained_path(root: &Path, path: &Path) -> Result<PathBuf, PackageError> {
-    let target = path
-        .canonicalize()
-        .map_err(|source| io_error(path, source))?;
-    if !target.starts_with(root) {
-        return Err(invalid(path, "path resolves outside its directory"));
+    platform_contained_path(root, path).map_err(|error| map_containment_error(path, error))
+}
+
+fn map_containment_error(path: &Path, error: ContainmentError) -> PackageError {
+    match error {
+        ContainmentError::Io(source) => io_error(path, source),
+        ContainmentError::NotDirectory | ContainmentError::OutsideRoot => invalid(path, error),
     }
-    Ok(target)
 }
 
 fn load_layout(files: &mut PackageFiles<'_>, layout_file: &Path) -> Result<Scene, PackageError> {

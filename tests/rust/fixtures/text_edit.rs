@@ -4,8 +4,11 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+use aoidos_platform::normalize_line_endings;
+
 pub(super) fn replace_once(path: &Path, original: &str, replacement: &str) -> io::Result<()> {
-    let source = fs::read_to_string(path)?.replace("\r\n", "\n");
+    let raw = fs::read_to_string(path)?;
+    let source = normalize_line_endings(&raw);
     assert_eq!(
         source.matches(original).count(),
         1,
