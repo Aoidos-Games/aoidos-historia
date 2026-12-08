@@ -7,6 +7,8 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
+use aoidos_platform::same_canonical_path;
+
 use crate::{Result, command};
 
 pub(crate) const MIRI_PACKAGES: [&str; 2] = ["historia-core", "xtask"];
@@ -147,9 +149,7 @@ impl Project {
 
 fn same_absolute_path(configured: &Path, expected: &Path) -> bool {
     configured.is_absolute()
-        && (configured == expected
-            || matches!((configured.canonicalize(), expected.canonicalize()),
-                (Ok(configured), Ok(expected)) if configured == expected))
+        && (configured == expected || same_canonical_path(configured, expected))
 }
 
 #[cfg(test)]

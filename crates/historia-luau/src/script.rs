@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use aoidos_platform::display_portable_path;
+
 use historia_core::{Command, Context, Event, Id, MAX_COMMANDS_PER_EVENT, RuleEvaluation, Rules};
 use mlua::chunk::{ChunkMode, Compiler};
 use mlua::{Error as LuaError, Function, Lua, MultiValue, Table, Value, VmState};
@@ -76,7 +78,11 @@ impl ScriptError {
     pub fn technical_detail(&self) -> String {
         use std::fmt::Write as _;
 
-        let mut location = format!("{} · {}", self.package, self.entry_path.display());
+        let mut location = format!(
+            "{} · {}",
+            self.package,
+            display_portable_path(&self.entry_path)
+        );
         if let Some(line) = self.line {
             let _ = write!(location, ":{line}");
         }
@@ -101,7 +107,7 @@ impl fmt::Display for ScriptError {
             formatter,
             "剧本 {} 的 {}",
             self.package,
-            self.entry_path.display()
+            display_portable_path(&self.entry_path)
         )?;
         if let Some(line) = self.line {
             write!(formatter, "（第 {line} 行）")?;

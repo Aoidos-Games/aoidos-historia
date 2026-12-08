@@ -453,3 +453,34 @@ fn rejects_command_text_exceeding_output_budget() {
         "{error}"
     );
 }
+
+#[test]
+fn formats_nested_entry_paths_with_forward_slashes() {
+    let nested_entry = Path::new("scenes")
+        .join("story")
+        .join("rules")
+        .join("main.luau");
+    let error = Script::build(
+        &id("sample"),
+        &nested_entry,
+        "return function(",
+        2,
+        Arc::default(),
+        false,
+    )
+    .err()
+    .expect("invalid syntax should fail");
+    assert!(
+        error
+            .technical_detail()
+            .starts_with("sample · scenes/story/rules/main.luau:1\n"),
+        "{}",
+        error.technical_detail()
+    );
+    assert!(
+        error
+            .to_string()
+            .starts_with("剧本 sample 的 scenes/story/rules/main.luau（第 1 行）"),
+        "{error}"
+    );
+}

@@ -5,6 +5,7 @@ use std::env;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use aoidos_platform::{data_dir_for, same_canonical_path};
 use historia_core::Id;
 use historia_luau::{PackageError, ScenarioSummary, discover};
 
@@ -140,9 +141,7 @@ fn primary_catalog(checkout: &Path, current: Option<&Path>, executable: Option<&
         .join(CATALOG);
     // 安装目录存在或出现访问错误时由扫描处理。只有从源码仓库根目录启动才回退到开发剧本。
     if !LocalScenarios::may_exist(&installed)
-        && current
-            .and_then(|path| path.canonicalize().ok())
-            .is_some_and(|current| checkout.canonicalize().is_ok_and(|known| known == current))
+        && current.is_some_and(|current| same_canonical_path(current, checkout))
     {
         return checkout.join(CATALOG);
     }
@@ -150,17 +149,7 @@ fn primary_catalog(checkout: &Path, current: Option<&Path>, executable: Option<&
 }
 
 fn player_catalog(os: &str, lookup: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
-    let absolute = |name| lookup(name).filter(|path| path.is_absolute());
-    let base = match os {
-        "windows" => absolute("LOCALAPPDATA")?,
-        "macos" => absolute("HOME")?
-            .join("Library")
-            .join("Application Support"),
-        "linux" => absolute("XDG_DATA_HOME")
-            .or_else(|| absolute("HOME").map(|home| home.join(".local").join("share")))?,
-        _ => return None,
-    };
-    Some(base.join(APP_DIRECTORY).join(CATALOG))
+    data_dir_for(os, APP_DIRECTORY, lookup).map(|dir| dir.join(CATALOG))
 }
 
 fn reject_cross_root_duplicates(results: &mut [Result<ScenarioSummary, PackageError>]) {

@@ -10,6 +10,7 @@ publish = false
 path = "src/workshop.rs"
 
 [dependencies]
+aoidos-platform = { path = "../aoidos-platform" }
 historia-core = { path = "../historia-core" }
 historia-luau = { path = "../historia-luau" }
 

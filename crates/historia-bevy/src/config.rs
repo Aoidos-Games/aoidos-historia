@@ -1,11 +1,11 @@
 //! 读取并校验桌面用户配置，保留未识别的字段名供启动入口报告。
 
-use std::env;
 use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
+use aoidos_platform::config_dir;
 use historia_luau::normalize_locale;
 use toml::{Table, Value};
 
@@ -140,21 +140,12 @@ impl UserConfig {
 }
 
 pub(super) fn default_path() -> Option<PathBuf> {
-    platform_path(env::consts::OS, |name| env::var_os(name).map(PathBuf::from))
+    config_dir(APP_DIRECTORY).map(|dir| dir.join("config.toml"))
 }
 
+#[cfg(test)]
 fn platform_path(os: &str, lookup: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
-    let absolute = |name| lookup(name).filter(|path| path.is_absolute());
-    let base = match os {
-        "windows" => absolute("APPDATA")?,
-        "macos" => absolute("HOME")?
-            .join("Library")
-            .join("Application Support"),
-        "linux" => absolute("XDG_CONFIG_HOME")
-            .or_else(|| absolute("HOME").map(|home| home.join(".config")))?,
-        _ => return None,
-    };
-    Some(base.join(APP_DIRECTORY).join("config.toml"))
+    aoidos_platform::config_dir_for(os, APP_DIRECTORY, lookup).map(|dir| dir.join("config.toml"))
 }
 
 fn take_string(

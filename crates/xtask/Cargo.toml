@@ -11,6 +11,7 @@ name = "historia-git-hook"
 path = "../../.githooks/hooks.rs"
 
 [dependencies]
+aoidos-platform = { path = "../aoidos-platform" }
 historia-luau = { path = "../historia-luau" }
 serde_json = "=1.0.157"
 sha2 = { version = "0.11.3", default-features = false }
