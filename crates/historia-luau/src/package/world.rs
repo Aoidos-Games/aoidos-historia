@@ -6,7 +6,9 @@ use historia_core::{
 };
 use serde::Deserialize;
 
-use super::{ANCHORS_API_VERSION, PackageError, PackageFiles, invalid, parse_id};
+use super::{
+    ANCHORS_API_VERSION, COMBINATORS_API_VERSION, PackageError, PackageFiles, invalid, parse_id,
+};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -81,6 +83,8 @@ pub(super) enum ConditionData {
     RelationshipAtMost { person: String, maximum: i32 },
     MinuteAtLeast { minute: u32 },
     MinuteBefore { minute: u32 },
+    Any { conditions: Vec<ConditionData> },
+    Not { condition: Box<ConditionData> },
 }
 
 pub(super) fn decode_conditions(
@@ -90,51 +94,77 @@ pub(super) fn decode_conditions(
     api_version: u32,
 ) -> Result<Vec<Condition>, PackageError> {
     data.into_iter()
-        .map(|condition| {
-            if api_version < ANCHORS_API_VERSION
-                && matches!(
-                    condition,
-                    ConditionData::FactAtLeast { .. }
-                        | ConditionData::FactAtMost { .. }
-                        | ConditionData::RelationshipAtMost { .. }
-                        | ConditionData::MinuteBefore { .. }
-                )
-            {
-                return Err(invalid(
-                    path,
-                    format_args!("{field}: condition requires api_version = {ANCHORS_API_VERSION}"),
-                ));
-            }
-            Ok(match condition {
-                ConditionData::FactIs { fact, value } => Condition::FactIs {
-                    fact: parse_id(path, field, fact)?,
-                    value: value.decode(path, field)?,
-                },
-                ConditionData::FactAtLeast { fact, minimum } => Condition::FactAtLeast {
-                    fact: parse_id(path, field, fact)?,
-                    minimum,
-                },
-                ConditionData::FactAtMost { fact, maximum } => Condition::FactAtMost {
-                    fact: parse_id(path, field, fact)?,
-                    maximum,
-                },
-                ConditionData::RelationshipAtLeast { person, minimum } => {
-                    Condition::RelationshipAtLeast {
-                        person: parse_id(path, field, person)?,
-                        minimum,
-                    }
-                }
-                ConditionData::MinuteAtLeast { minute } => Condition::MinuteAtLeast(Minute(minute)),
-                ConditionData::RelationshipAtMost { person, maximum } => {
-                    Condition::RelationshipAtMost {
-                        person: parse_id(path, field, person)?,
-                        maximum,
-                    }
-                }
-                ConditionData::MinuteBefore { minute } => Condition::MinuteBefore(Minute(minute)),
-            })
-        })
+        .map(|condition| decode_condition(condition, path, field, api_version))
         .collect()
+}
+
+fn decode_condition(
+    condition: ConditionData,
+    path: &Path,
+    field: &str,
+    api_version: u32,
+) -> Result<Condition, PackageError> {
+    if api_version < ANCHORS_API_VERSION
+        && matches!(
+            condition,
+            ConditionData::FactAtLeast { .. }
+                | ConditionData::FactAtMost { .. }
+                | ConditionData::RelationshipAtMost { .. }
+                | ConditionData::MinuteBefore { .. }
+        )
+    {
+        return Err(invalid(
+            path,
+            format_args!("{field}: condition requires api_version = {ANCHORS_API_VERSION}"),
+        ));
+    }
+    if api_version < COMBINATORS_API_VERSION
+        && matches!(
+            condition,
+            ConditionData::Any { .. } | ConditionData::Not { .. }
+        )
+    {
+        return Err(invalid(
+            path,
+            format_args!("{field}: condition requires api_version = {COMBINATORS_API_VERSION}"),
+        ));
+    }
+    Ok(match condition {
+        ConditionData::FactIs { fact, value } => Condition::FactIs {
+            fact: parse_id(path, field, fact)?,
+            value: value.decode(path, field)?,
+        },
+        ConditionData::FactAtLeast { fact, minimum } => Condition::FactAtLeast {
+            fact: parse_id(path, field, fact)?,
+            minimum,
+        },
+        ConditionData::FactAtMost { fact, maximum } => Condition::FactAtMost {
+            fact: parse_id(path, field, fact)?,
+            maximum,
+        },
+        ConditionData::RelationshipAtLeast { person, minimum } => Condition::RelationshipAtLeast {
+            person: parse_id(path, field, person)?,
+            minimum,
+        },
+        ConditionData::MinuteAtLeast { minute } => Condition::MinuteAtLeast(Minute(minute)),
+        ConditionData::RelationshipAtMost { person, maximum } => Condition::RelationshipAtMost {
+            person: parse_id(path, field, person)?,
+            maximum,
+        },
+        ConditionData::MinuteBefore { minute } => Condition::MinuteBefore(Minute(minute)),
+        ConditionData::Any { conditions } => Condition::Any(
+            conditions
+                .into_iter()
+                .map(|branch| decode_condition(branch, path, field, api_version))
+                .collect::<Result<Vec<_>, _>>()?,
+        ),
+        ConditionData::Not { condition } => Condition::Not(Box::new(decode_condition(
+            *condition,
+            path,
+            field,
+            api_version,
+        )?)),
+    })
 }
 
 pub(super) fn load(

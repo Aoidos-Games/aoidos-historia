@@ -16,6 +16,7 @@ use historia_luau::{
 const SCENARIO: &str = "scenarios/verification";
 const ROLLBACK: &str = "tests/luau/fixtures/positive/packages/rollback";
 const INCOMPATIBLE: &str = "tests/luau/fixtures/negative/packages/incompatible";
+const LEGACY_FLAT: &str = "tests/luau/fixtures/negative/packages/legacy-flat-schema-1";
 
 struct Recorded {
     script: Script,
@@ -153,6 +154,27 @@ fn an_incompatible_package_reports_its_manifest() {
         Err(PackageError::Version { field: "schema_version", found: 99, path, .. })
             if path.ends_with("incompatible/scenario.toml")
     ));
+}
+
+#[test]
+fn a_legacy_flat_schema_1_package_reports_migration_guidance() {
+    let Err(error) = load(&repository().join(LEGACY_FLAT)) else {
+        panic!("legacy flat schema_version = 1 package must be rejected");
+    };
+    assert!(matches!(
+        &error,
+        PackageError::Version {
+            field: "schema_version",
+            found: 1,
+            supported: 2,
+            path,
+        } if path.ends_with("legacy-flat-schema-1/scenario.toml")
+    ));
+    let message = error.to_string();
+    assert!(
+        message.contains("schema_version = 2") && message.contains("scenes/<id>/"),
+        "expected migration guidance in error message, got: {message}"
+    );
 }
 
 #[test]

@@ -18,7 +18,7 @@ fn manifest(path: &Path, version: &str) {
             r#"
 id = "test-scenario"
 version = "{version}"
-schema_version = 1
+schema_version = 2
 api_version = 1
 default_locale = "en"
 title_key = "scene.title"

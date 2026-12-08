@@ -5,6 +5,9 @@ use crate::{DomainError, Fact, Id, Minute, Snapshot, World};
 
 pub(super) const RANDOM_VERSION: u32 = 1;
 
+/// 组合条件允许的最大嵌套深度。
+pub const MAX_CONDITION_DEPTH: usize = 16;
+
 /// 对当前模拟分钟、事实或关系求值的条件。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Condition {
@@ -15,19 +18,35 @@ pub enum Condition {
     RelationshipAtMost { person: Id, maximum: i32 },
     MinuteAtLeast(Minute),
     MinuteBefore(Minute),
+    Any(Vec<Condition>),
+    Not(Box<Condition>),
 }
 
 impl Condition {
-    /// 校验条件引用和事实类型。
+    /// 校验条件引用、事实类型和组合嵌套深度。
     ///
     /// # Errors
     ///
-    /// 引用未声明的事实、事实值或人物，或条件与事实类型不符时返回错误。
+    /// 引用未声明的事实、事实值或人物，条件与事实类型不符，存在空 `Any` 分支，
+    /// 或组合嵌套超过 [`MAX_CONDITION_DEPTH`] 时返回错误。
     pub fn validate(&self, world: &World) -> Result<(), DomainError> {
         self.validate_declarations(world.declarations())
     }
 
     fn validate_declarations(&self, declarations: DeclarationView<'_>) -> Result<(), DomainError> {
+        self.validate_declarations_at_depth(declarations, 0)
+    }
+
+    fn validate_declarations_at_depth(
+        &self,
+        declarations: DeclarationView<'_>,
+        depth: usize,
+    ) -> Result<(), DomainError> {
+        if depth > MAX_CONDITION_DEPTH {
+            return Err(DomainError::ConditionDepthExceeded {
+                limit: MAX_CONDITION_DEPTH,
+            });
+        }
         match self {
             Self::FactIs { fact, value } => declarations.validate_fact_assignment(fact, value),
             Self::FactAtLeast {
@@ -42,6 +61,15 @@ impl Condition {
                 declarations.validate_person(person)
             }
             Self::MinuteAtLeast(_) | Self::MinuteBefore(_) => Ok(()),
+            Self::Any(branches) => {
+                if branches.is_empty() {
+                    return Err(DomainError::EmptyAnyCondition);
+                }
+                branches.iter().try_for_each(|branch| {
+                    branch.validate_declarations_at_depth(declarations, depth + 1)
+                })
+            }
+            Self::Not(inner) => inner.validate_declarations_at_depth(declarations, depth + 1),
         }
     }
 
@@ -66,6 +94,10 @@ impl Condition {
             Self::RelationshipAtMost { person, maximum } => relationship(person) <= *maximum,
             Self::MinuteAtLeast(start) => minute >= *start,
             Self::MinuteBefore(end) => minute < *end,
+            Self::Any(branches) => branches
+                .iter()
+                .any(|branch| branch.matches(minute, facts, relationships)),
+            Self::Not(inner) => !inner.matches(minute, facts, relationships),
         }
     }
 }

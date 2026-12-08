@@ -9,7 +9,7 @@ use serde::Deserialize;
 use crate::anchors::{Anchor, AnchorProgram, InvalidPolicy};
 
 use super::world::{ConditionData, decode_conditions};
-use super::{ANCHORS_API_VERSION, PackageError, PackageFiles, invalid, parse_id};
+use super::{PackageError, PackageFiles, invalid, parse_id};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -87,6 +87,7 @@ pub(super) fn load(
     anchors_file: &Path,
     world: &mut World,
     triggers: &TriggerRules,
+    api_version: u32,
 ) -> Result<AnchorProgram, PackageError> {
     let path = files.root.join(anchors_file);
     let data: AnchorFile = files.toml(anchors_file)?;
@@ -108,7 +109,7 @@ pub(super) fn load(
         if !ids.insert(id) {
             return Err(invalid(&path, format_args!("{field}: duplicate anchor ID")));
         }
-        let (anchor, callbacks) = data.compile(&path, &field, world)?;
+        let (anchor, callbacks) = data.compile(&path, &field, world, api_version)?;
         for generated in [&anchor.fact, &anchor.open, &anchor.close] {
             if authored.contains(generated) {
                 return Err(invalid(
@@ -170,6 +171,7 @@ impl AnchorData {
         path: &Path,
         field: &str,
         world: &World,
+        api_version: u32,
     ) -> Result<(Anchor, Vec<Id>), PackageError> {
         let fail = |detail| invalid(path, format_args!("{field}: {detail}"));
         if !world.messages.contains(&self.title_key) {
@@ -193,7 +195,7 @@ impl AnchorData {
             self.requires,
             path,
             &format!("{field}.requires"),
-            ANCHORS_API_VERSION,
+            api_version,
         )?;
         for (index, condition) in requires.iter().enumerate() {
             condition

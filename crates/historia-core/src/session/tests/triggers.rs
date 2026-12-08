@@ -376,3 +376,131 @@ fn rule_command_and_event_limit_failures_roll_back_draws_and_triggers() {
     };
     assert_eq!(run(&mut session), run(&mut build()));
 }
+
+#[test]
+fn combinator_conditions_drive_conditional_triggers_and_weighted_pools() {
+    let run = |seed| {
+        let mut session = Session::with_triggers(
+            world(&[("open", 1), ("later", 2)]),
+            TriggerRules {
+                conditional: vec![
+                    trigger(
+                        "not_delivered_initial",
+                        "same",
+                        vec![Condition::Not(Box::new(delivered()))],
+                    ),
+                    trigger(
+                        "any_ready",
+                        "chained",
+                        vec![Condition::Any(vec![
+                            delivered(),
+                            Condition::RelationshipAtLeast {
+                                person: id("neighbor"),
+                                minimum: 3,
+                            },
+                        ])],
+                    ),
+                ],
+                pools: BTreeMap::from([(
+                    id("combinator_pool"),
+                    vec![
+                        weighted(
+                            Some("chained"),
+                            1,
+                            vec![Condition::Not(Box::new(delivered()))],
+                        ),
+                        weighted(
+                            Some("same"),
+                            1,
+                            vec![Condition::Any(vec![
+                                delivered(),
+                                Condition::MinuteAtLeast(Minute(10)),
+                            ])],
+                        ),
+                        weighted(
+                            None,
+                            1,
+                            vec![Condition::Any(vec![
+                                delivered(),
+                                Condition::MinuteAtLeast(Minute(10)),
+                            ])],
+                        ),
+                    ],
+                )]),
+            },
+            seed,
+        )
+        .expect("valid combinator trigger rules");
+
+        let mut trace = Vec::new();
+        session
+            .apply_traced(
+                Intent::AdvanceTo(Minute(2)),
+                &mut rule(|event, _| {
+                    Ok(match event.id().as_str() {
+                        // 此时 delivered 为 false，随机池仅命中 Not(delivered) 分支。
+                        "same" if event.source().is_none() => vec![draw("combinator_pool")],
+                        // 设置 delivered 为 true，触发 Any 条件并再次抽池。
+                        "open" => vec![deliver(), draw("combinator_pool")],
+                        // 后续再满足 Any 的另一分支，不应重复触发已触发的规则。
+                        "later" => vec![Command::AdjustRelationship {
+                            person: id("neighbor"),
+                            delta: 3,
+                        }],
+                        _ => vec![],
+                    })
+                }),
+                &mut trace,
+            )
+            .expect("combinator rules advance deterministically");
+
+        (session.checkpoint(), trace)
+    };
+
+    let (checkpoint, trace) = run(42);
+    // 初始条件触发 "same"（分钟 0）且仅触发一次，随后抽中 "chained"（分钟 0）。
+    assert_eq!(
+        trace[0].event,
+        Event::ScheduledEvent {
+            event: id("same"),
+            minute: Minute(0),
+            source: None,
+        }
+    );
+    assert_eq!(
+        trace[1].event,
+        Event::ScheduledEvent {
+            event: id("chained"),
+            minute: Minute(0),
+            source: Some(id("same")),
+        }
+    );
+    // "any_ready" 在 "open" 后触发一次，后续关系升高不会二次触发。
+    assert_eq!(
+        checkpoint.triggered,
+        BTreeSet::from([id("not_delivered_initial"), id("any_ready")])
+    );
+    let chained_from_open = trace
+        .iter()
+        .filter(|step| {
+            step.event.id() == &id("chained") && step.event.source() == Some(&id("open"))
+        })
+        .count();
+    assert_eq!(
+        chained_from_open, 1,
+        "any_ready should schedule chained once from open"
+    );
+    let chained_from_later = trace
+        .iter()
+        .filter(|step| {
+            step.event.id() == &id("chained") && step.event.source() == Some(&id("later"))
+        })
+        .count();
+    assert_eq!(
+        chained_from_later, 0,
+        "any_ready must not fire a second time"
+    );
+
+    // 相同种子下结果完全确定。
+    assert_eq!(run(42), (checkpoint, trace));
+}

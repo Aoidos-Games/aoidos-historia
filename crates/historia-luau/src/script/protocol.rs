@@ -141,6 +141,14 @@ fn command(raw: Value, api_version: u32, text_bytes_left: &mut usize) -> Result<
                 value: fact(table.raw_get("value")?, text_bytes_left)?,
             },
         ),
+        "AdjustFact" if api_version >= 4 => (
+            &["fact", "delta"][..],
+            Command::AdjustFact {
+                fact: id(&table, "fact", text_bytes_left)?,
+                delta: signed_integer(&table.raw_get("delta")?, "delta")?,
+            },
+        ),
+        "AdjustFact" => return Err(Error::runtime("AdjustFact requires api_version = 4")),
         "AdjustRelationship" => (
             &["person", "delta"][..],
             Command::AdjustRelationship {

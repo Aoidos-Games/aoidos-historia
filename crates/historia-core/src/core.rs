@@ -15,4 +15,6 @@ pub use session::{
     ChoiceOriginCheckpoint, MAX_COMMANDS_PER_EVENT, MAX_EVENTS_PER_INTENT, QueuedEventCheckpoint,
     RngCheckpoint, Session, SessionCheckpoint,
 };
-pub use triggers::{Condition, ConditionalTrigger, TriggerRules, WeightedEvent};
+pub use triggers::{
+    Condition, ConditionalTrigger, MAX_CONDITION_DEPTH, TriggerRules, WeightedEvent,
+};

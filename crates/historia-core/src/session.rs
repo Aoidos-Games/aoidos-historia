@@ -406,6 +406,17 @@ impl State {
                 };
                 *current = value;
             }
+            Command::AdjustFact { fact, delta } => {
+                let Some(current) = self.snapshot.facts.get_mut(&fact) else {
+                    return Err(DomainError::UnknownFact(fact));
+                };
+                let Fact::Integer(value) = current else {
+                    return Err(DomainError::FactTypeMismatch(fact));
+                };
+                *value = value
+                    .checked_add(delta)
+                    .ok_or(DomainError::FactOverflow(fact))?;
+            }
             Command::AdjustRelationship { person, delta } => {
                 declarations
                     .view(&self.snapshot.facts)

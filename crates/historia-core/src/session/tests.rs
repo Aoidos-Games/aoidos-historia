@@ -901,3 +901,167 @@ fn delegated_commands_share_the_core_limit_with_the_host_transition() {
     );
     assert_eq!(session.snapshot().facts[&id("delivered")], Fact::Bool(true));
 }
+
+#[test]
+fn adjust_fact_applies_positive_negative_zero_and_boundary_deltas() {
+    let mut boundary_world = world(&[("open", 1), ("same", 2), ("later", 3)]);
+    boundary_world.facts.insert(id("score"), Fact::Integer(10));
+    let mut session = Session::new(boundary_world).expect("valid world");
+
+    session
+        .apply(
+            Intent::AdvanceTo(Minute(3)),
+            &mut rule(|event, _| match event.id().as_str() {
+                "open" => Ok(vec![
+                    Command::AdjustFact {
+                        fact: id("score"),
+                        delta: 5,
+                    },
+                    Command::AdjustFact {
+                        fact: id("score"),
+                        delta: -20,
+                    },
+                    Command::AdjustFact {
+                        fact: id("score"),
+                        delta: 0,
+                    },
+                ]),
+                "same" => Ok(vec![
+                    Command::SetFact {
+                        fact: id("score"),
+                        value: Fact::Integer(i32::MAX),
+                    },
+                    Command::AdjustFact {
+                        fact: id("score"),
+                        delta: 0,
+                    },
+                ]),
+                "later" => Ok(vec![
+                    Command::SetFact {
+                        fact: id("score"),
+                        value: Fact::Integer(i32::MIN),
+                    },
+                    Command::AdjustFact {
+                        fact: id("score"),
+                        delta: 0,
+                    },
+                ]),
+                other => panic!("unexpected event {other}"),
+            }),
+        )
+        .expect("valid adjust_fact deltas");
+
+    assert_eq!(
+        session.snapshot().facts[&id("score")],
+        Fact::Integer(i32::MIN)
+    );
+
+    // 单独验证正负与零增量结果精确生效。
+    let mut delta_world = world(&[("open", 1)]);
+    delta_world.facts.insert(id("score"), Fact::Integer(10));
+    let mut session = Session::new(delta_world).expect("valid world");
+    session
+        .apply(
+            Intent::AdvanceTo(Minute(1)),
+            &mut rule(|_, _| {
+                Ok(vec![
+                    Command::AdjustFact {
+                        fact: id("score"),
+                        delta: 5,
+                    },
+                    Command::AdjustFact {
+                        fact: id("score"),
+                        delta: -20,
+                    },
+                    Command::AdjustFact {
+                        fact: id("score"),
+                        delta: 0,
+                    },
+                ])
+            }),
+        )
+        .expect("positive, negative, and zero deltas");
+    assert_eq!(session.snapshot().facts[&id("score")], Fact::Integer(-5));
+}
+
+#[test]
+fn adjust_fact_rejects_invalid_targets_and_overflow_with_atomic_rollback() {
+    let mut world = world(&[("open", 1)]);
+    world.facts.insert(id("high"), Fact::Integer(i32::MAX));
+    world.facts.insert(id("low"), Fact::Integer(i32::MIN));
+    let mut session = Session::new(world).expect("valid world");
+    let before_snapshot = session.snapshot().clone();
+    let before_checkpoint = session.checkpoint();
+
+    let cases = [
+        (
+            "integer overflow",
+            Command::AdjustFact {
+                fact: id("high"),
+                delta: 1,
+            },
+            DomainError::FactOverflow(id("high")),
+        ),
+        (
+            "integer underflow",
+            Command::AdjustFact {
+                fact: id("low"),
+                delta: -1,
+            },
+            DomainError::FactOverflow(id("low")),
+        ),
+        (
+            "unknown fact",
+            Command::AdjustFact {
+                fact: id("missing"),
+                delta: 1,
+            },
+            DomainError::UnknownFact(id("missing")),
+        ),
+        (
+            "bool fact type mismatch",
+            Command::AdjustFact {
+                fact: id("delivered"),
+                delta: 1,
+            },
+            DomainError::FactTypeMismatch(id("delivered")),
+        ),
+        (
+            "id fact type mismatch",
+            Command::AdjustFact {
+                fact: id("route"),
+                delta: 1,
+            },
+            DomainError::FactTypeMismatch(id("route")),
+        ),
+    ];
+
+    for (case, command, expected) in cases {
+        // 先执行合法命令再执行非法 AdjustFact，确认整个意图原子回滚。
+        assert_invalid_command(
+            session.apply(
+                Intent::AdvanceTo(Minute(1)),
+                &mut rule(|_, _| Ok(vec![deliver(), command.clone()])),
+            ),
+            "open",
+            2,
+            expected,
+            case,
+        );
+        assert_eq!(
+            session.snapshot(),
+            &before_snapshot,
+            "snapshot changed for {case}"
+        );
+        assert_eq!(
+            session.checkpoint(),
+            before_checkpoint,
+            "checkpoint changed for {case}"
+        );
+        assert_eq!(
+            session.next_event_minute(),
+            Some(Minute(1)),
+            "schedule changed for {case}"
+        );
+    }
+}

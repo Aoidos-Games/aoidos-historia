@@ -61,9 +61,11 @@ fn scheduled() -> Event {
 
 #[test]
 fn translates_both_event_shapes_and_all_commands() {
-    let mut script = build(include_str!(
-        "../../../../tests/luau/fixtures/positive/script-api.luau"
-    ))
+    let mut script = build_for_version(
+        include_str!("../../../../tests/luau/fixtures/positive/script-api.luau"),
+        4,
+        false,
+    )
     .unwrap();
     assert_eq!(
         eval(&mut script, &scheduled()).unwrap(),
@@ -79,6 +81,10 @@ fn translates_both_event_shapes_and_all_commands() {
             Command::SetFact {
                 fact: id("score"),
                 value: Fact::Integer(i32::MIN),
+            },
+            Command::AdjustFact {
+                fact: id("score"),
+                delta: i32::MAX,
             },
             Command::AdjustRelationship {
                 person: id("friend"),
@@ -158,6 +164,10 @@ fn command_types_match_the_exhaustive_rust_protocol() {
             fact: id("fact"),
             value: Fact::Bool(true),
         },
+        Command::AdjustFact {
+            fact: id("score"),
+            delta: 1,
+        },
         Command::AdjustRelationship {
             person: id("person"),
             delta: 0,
@@ -177,6 +187,7 @@ fn command_types_match_the_exhaustive_rust_protocol() {
         .iter()
         .map(|command| match command {
             Command::SetFact { fact: _, value: _ } => ("SetFact", vec!["fact", "value"]),
+            Command::AdjustFact { fact: _, delta: _ } => ("AdjustFact", vec!["fact", "delta"]),
             Command::AdjustRelationship {
                 person: _,
                 delta: _,
@@ -435,6 +446,46 @@ fn decodes_draw_event_since_api_version_two() {
             .contains("DrawEvent requires api_version = 2"),
         "{error}"
     );
+}
+
+#[test]
+fn decodes_adjust_fact_since_api_version_four() {
+    let source = "return function() return {{kind = 'AdjustFact', fact = 'score', delta = -5}} end";
+    let mut v4 = build_for_version(source, 4, false).expect("compile api_version 4 script");
+    assert_eq!(
+        eval(&mut v4, &scheduled()).expect("decode AdjustFact"),
+        vec![Command::AdjustFact {
+            fact: id("score"),
+            delta: -5,
+        }]
+    );
+
+    for api_version in [1, 2, 3] {
+        let mut legacy =
+            build_for_version(source, api_version, false).expect("compile older api_version");
+        let error = eval(&mut legacy, &scheduled()).expect_err("reject AdjustFact before v4");
+        assert_eq!(error.phase, ScriptPhase::Decode);
+        assert!(
+            error
+                .to_string()
+                .contains("AdjustFact requires api_version = 4"),
+            "api_version {api_version}: {error}"
+        );
+    }
+
+    for invalid in [
+        "{{kind='AdjustFact', fact='score', delta='1'}}",
+        "{{kind='AdjustFact', fact='score', delta=-2147483649}}",
+        "{{kind='AdjustFact', fact='score', delta=2147483648}}",
+        "{{kind='AdjustFact', fact='score', delta=1.5}}",
+        "{{kind='AdjustFact', fact='score', delta=1, extra=true}}",
+    ] {
+        let mut script =
+            build_for_version(&format!("return function() return {invalid} end"), 4, false)
+                .expect("compile invalid AdjustFact");
+        let error = eval(&mut script, &scheduled()).expect_err(invalid);
+        assert_eq!(error.phase, ScriptPhase::Decode, "{invalid}: {error}");
+    }
 }
 
 #[test]

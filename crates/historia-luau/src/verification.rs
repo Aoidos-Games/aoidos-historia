@@ -252,7 +252,7 @@ mod tests {
             r#"
 id = "verify-sample"
 version = "0.1.0"
-schema_version = 1
+schema_version = 2
 api_version = 2
 default_locale = "zh-Hans"
 title_key = "scene.title"

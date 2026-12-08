@@ -11,7 +11,7 @@ use super::{
 };
 
 const APPLICATION_ID: i64 = 0x414F4849;
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 const FORMAT_VERSION: i64 = 1;
 const RULES_VERSION: i64 = 1;
 

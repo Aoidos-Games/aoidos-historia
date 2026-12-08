@@ -62,7 +62,7 @@ fn manifest(version: &str, entry: &str) -> String {
         r#"
 id = "first-encounter"
 version = "{version}"
-schema_version = 1
+schema_version = 2
 api_version = 1
 default_locale = "zh-Hans"
 title_key = "scene.title"
@@ -323,7 +323,7 @@ fn discovers_manifests_without_reading_package_content_and_isolates_errors() {
         fs::create_dir(&root).expect("create package directory");
         let manifest = manifest(version, "scenes/main/main.luau");
         let manifest = if name == "d-incompatible" {
-            manifest.replace("schema_version = 1", "schema_version = 2")
+            manifest.replace("schema_version = 2", "schema_version = 3")
         } else {
             manifest
         };
@@ -378,7 +378,7 @@ fn rejects_invalid_manifest_and_non_utf8_entry() {
     }
     fs::write(
         &manifest_path,
-        manifest("1.0.0", "main.luau").replace("api_version = 1", "api_version = 4"),
+        manifest("1.0.0", "main.luau").replace("api_version = 1", "api_version = 5"),
     )
     .expect("write unsupported API version");
     assert!(matches!(
@@ -564,7 +564,7 @@ fn multi_scene_package_keeps_isolated_worlds_and_digests() {
         r#"
 id = "verification"
 version = "0.1.0"
-schema_version = 1
+schema_version = 2
 api_version = 1
 default_locale = "zh-Hans"
 title_key = "scene.title"
@@ -612,4 +612,40 @@ entry = "scenes/letter/main.luau"
     ids.sort();
     assert_eq!(ids, ["ferry".to_owned(), "letter".to_owned()]);
     assert_eq!(load_all(&root).expect("load every scene").len(), 2);
+}
+
+#[test]
+fn rejects_legacy_flat_schema_1_with_migration_guidance() {
+    let scratch = new_scratch();
+    let root = scratch.0.join("legacy-flat");
+    fs::create_dir(&root).expect("create package directory");
+    fs::write(
+        root.join(MANIFEST_FILE),
+        r#"
+id = "legacy-flat"
+version = "0.1.0"
+schema_version = 1
+api_version = 1
+default_locale = "en"
+title_key = "scene.title"
+entry = "main.luau"
+"#,
+    )
+    .expect("write legacy flat manifest");
+
+    let error = load(&root).expect_err("legacy flat schema_version = 1 should fail");
+    assert!(matches!(
+        &error,
+        PackageError::Version {
+            field: "schema_version",
+            found: 1,
+            supported: 2,
+            path,
+        } if path.ends_with(MANIFEST_FILE)
+    ));
+    let message = error.to_string();
+    assert!(
+        message.contains("schema_version = 2") && message.contains("scenes/<id>/"),
+        "expected migration guidance, got: {message}"
+    );
 }

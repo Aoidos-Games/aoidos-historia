@@ -19,6 +19,10 @@ pub enum DomainError {
     UnknownPool(Id),
     ZeroEventWeight,
     WeightOverflow(Id),
+    EmptyAnyCondition,
+    ConditionDepthExceeded {
+        limit: usize,
+    },
     InvalidConditionalTrigger {
         trigger: Id,
         error: Box<DomainError>,
@@ -34,6 +38,7 @@ pub enum DomainError {
         current: Minute,
         requested: Minute,
     },
+    FactOverflow(Id),
     RelationshipOverflow(Id),
     SequenceOverflow,
     ChoiceInstanceOverflow,
@@ -69,6 +74,12 @@ impl fmt::Display for DomainError {
             Self::UnknownPool(id) => write!(formatter, "undeclared random pool {id}"),
             Self::ZeroEventWeight => formatter.write_str("event weight must be positive"),
             Self::WeightOverflow(id) => write!(formatter, "total weight overflows in pool {id}"),
+            Self::EmptyAnyCondition => {
+                formatter.write_str("any condition must contain at least one branch")
+            }
+            Self::ConditionDepthExceeded { limit } => {
+                write!(formatter, "condition nesting exceeds limit of {limit}")
+            }
             Self::InvalidConditionalTrigger { trigger, error } => {
                 write!(formatter, "conditional trigger {trigger}: {error}")
             }
@@ -91,6 +102,7 @@ impl fmt::Display for DomainError {
                 "minute {} precedes current minute {}",
                 requested.0, current.0
             ),
+            Self::FactOverflow(id) => write!(formatter, "fact overflow for {id}"),
             Self::RelationshipOverflow(id) => write!(formatter, "relationship overflow for {id}"),
             Self::SequenceOverflow => formatter.write_str("event sequence exhausted"),
             Self::ChoiceInstanceOverflow => formatter.write_str("choice instances exhausted"),
