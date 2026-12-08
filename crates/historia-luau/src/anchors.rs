@@ -128,7 +128,9 @@ impl AnchorProgram {
 
     pub(crate) fn validate_command(&self, command: &Command) -> Result<(), String> {
         match command {
-            Command::SetFact { fact, .. } if self.facts.contains(fact) => {
+            Command::SetFact { fact, .. } | Command::AdjustFact { fact, .. }
+                if self.facts.contains(fact) =>
+            {
                 Err(format!("禁止写入锚点状态事实 {fact}"))
             }
             Command::ScheduleEvent { event, .. }

@@ -1,0 +1,7 @@
+id = "legacy-flat"
+version = "0.1.0"
+schema_version = 1
+api_version = 1
+default_locale = "en"
+title_key = "scene.title"
+entry = "main.luau"

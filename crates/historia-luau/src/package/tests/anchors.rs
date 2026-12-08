@@ -273,6 +273,109 @@ fn new_world_conditions_require_v3_in_conditional_and_random_rules() {
 }
 
 #[test]
+fn any_and_not_conditions_require_api_version_four_in_world_and_anchors() {
+    let scratch = new_scratch();
+    let root = package(&scratch.0);
+    let any_cond = r#"{ kind = "any", conditions = [{ kind = "fact_is", fact = "ready", value = true }, { kind = "fact_at_least", fact = "visits", minimum = 2 }] }"#;
+    let not_cond =
+        r#"{ kind = "not", condition = { kind = "fact_is", fact = "ready", value = true } }"#;
+
+    for rule in [
+        "[[conditional]]\nid = \"combinator-rule\"\nevent = \"arrive\"",
+        "[[random.pool]]\nevent = \"arrive\"\nweight = 1",
+    ] {
+        for condition in [any_cond, not_cond] {
+            fs::write(
+                scene_root(&root).join(WORLD_FILE),
+                format!("{WORLD}\n{rule}\nconditions = [{condition}]\n"),
+            )
+            .expect("write combinator condition");
+            set_api(&root, 3);
+            assert!(
+                matches!(load(&root), Err(PackageError::Invalid { path, detail })
+                if path.ends_with(WORLD_FILE) && detail.contains("requires api_version = 4")),
+                "{rule}: {condition}"
+            );
+            set_api(&root, 4);
+            load(&root).expect("v4 must accept any/not conditions");
+        }
+    }
+
+    // 空 any 条件在 v4 也会被领域校验拒绝。
+    fs::write(
+        scene_root(&root).join(WORLD_FILE),
+        format!(
+            "{WORLD}\n[[conditional]]\nid = \"empty-any\"\nevent = \"arrive\"\nconditions = [{{ kind = \"any\", conditions = [] }}]\n"
+        ),
+    )
+    .expect("write empty any condition");
+    set_api(&root, 4);
+    assert!(matches!(
+        load(&root),
+        Err(PackageError::Domain { path, source: DomainError::InvalidConditionalTrigger { error, .. } })
+            if path.ends_with(WORLD_FILE) && matches!(*error, DomainError::EmptyAnyCondition)
+    ));
+
+    // 嵌套深度上限沿用 historia_core::MAX_CONDITION_DEPTH，超限时保留触发规则上下文。
+    let nest_not = |levels: usize| {
+        let mut expr = r#"{ kind = "fact_is", fact = "ready", value = true }"#.to_owned();
+        for _ in 0..levels {
+            expr = format!(r#"{{ kind = "not", condition = {expr} }}"#);
+        }
+        expr
+    };
+    fs::write(
+        scene_root(&root).join(WORLD_FILE),
+        format!(
+            "{WORLD}\n[[conditional]]\nid = \"max-depth\"\nevent = \"arrive\"\nconditions = [{}]\n",
+            nest_not(historia_core::MAX_CONDITION_DEPTH)
+        ),
+    )
+    .expect("write max-depth condition");
+    set_api(&root, 4);
+    load(&root).expect("condition at MAX_CONDITION_DEPTH should load");
+
+    fs::write(
+        scene_root(&root).join(WORLD_FILE),
+        format!(
+            "{WORLD}\n[[conditional]]\nid = \"too-deep\"\nevent = \"arrive\"\nconditions = [{}]\n",
+            nest_not(historia_core::MAX_CONDITION_DEPTH + 1)
+        ),
+    )
+    .expect("write too-deep condition");
+    assert!(matches!(
+        load(&root),
+        Err(PackageError::Domain {
+            path,
+            source: DomainError::InvalidConditionalTrigger { trigger, error },
+        }) if path.ends_with(WORLD_FILE)
+            && trigger.as_str() == "too-deep"
+            && matches!(
+                *error,
+                DomainError::ConditionDepthExceeded {
+                    limit: historia_core::MAX_CONDITION_DEPTH
+                }
+            )
+    ));
+
+    // 锚点 requires 同样按 api_version = 4 门控。
+    fs::write(scene_root(&root).join(WORLD_FILE), world()).expect("write anchor world");
+    let anchor_toml = ANCHORS.replace(
+        r#"requires = [{ kind = "fact_at_least", fact = "visits", minimum = 0 }]"#,
+        &format!("requires = [{any_cond}, {not_cond}]"),
+    );
+    fs::write(scene_root(&root).join(ANCHORS_FILE), anchor_toml).expect("write v4 anchors");
+    set_api(&root, 3);
+    assert!(matches!(
+        load(&root),
+        Err(PackageError::Invalid { path, detail })
+            if path.ends_with(ANCHORS_FILE) && detail.contains("requires api_version = 4")
+    ));
+    set_api(&root, 4);
+    load(&root).expect("v4 anchors must accept any/not requires");
+}
+
+#[test]
 fn anchors_require_known_choices_outcomes_catalog_keys_and_valid_windows() {
     let scratch = new_scratch();
     let root = package(&scratch.0);
@@ -511,7 +614,7 @@ fn anchors_cannot_share_choice_offer_or_outcome_control() {
 fn luau_cannot_write_or_dispatch_managed_anchor_state() {
     let scratch = new_scratch();
     let root = package(&scratch.0);
-    set_api(&root, 3);
+    set_api(&root, 4);
     fs::write(
         scene_root(&root).join(WORLD_FILE),
         world().replace(
@@ -524,6 +627,10 @@ fn luau_cannot_write_or_dispatch_managed_anchor_state() {
     for (command, target) in [
         (
             r#"{ kind = "SetFact", fact = "anchor-crossing-state", value = 2 }"#,
+            "anchor-crossing-state",
+        ),
+        (
+            r#"{ kind = "AdjustFact", fact = "anchor-crossing-state", delta = 1 }"#,
             "anchor-crossing-state",
         ),
         (

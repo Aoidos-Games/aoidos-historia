@@ -10,7 +10,7 @@
 
 ## 设计与实施
 
-`historia-core` 扩展合取条件类型。`historia-luau` 读取 API v3 的锚点声明，生成窗口边界，把结局命令和状态转换放进同一模拟意图。锚点文件纳入 API v3 内容摘要，原有 API v1/v2 包照常加载。工坊按手写包路径保留原始锚点文件。[包格式](../architecture/scenarios/package-format.md#历史锚点) · [工坊契约](../architecture/scenarios/workshop.md)
+`historia-core` 扩展合取条件类型。`historia-luau` 读取 API v3 的锚点声明，生成窗口边界，把结局命令和状态转换放进同一模拟意图。锚点文件纳入 API v3 内容摘要，采用场景目录布局（`schema_version = 2`）的 API v1/v2 包照常加载，旧平铺 `schema_version = 1` 包报告版本迁移诊断。工坊按手写包路径保留原始锚点文件。[包格式](../architecture/scenarios/package-format.md#历史锚点) · [工坊契约](../architecture/scenarios/workshop.md)
 
 ## 验收与验证
 

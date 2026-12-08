@@ -352,3 +352,152 @@ fn validates_weighted_event_candidates_and_total_weight_overflow() {
         Err(DomainError::WeightOverflow(id("pool")))
     );
 }
+
+#[test]
+fn any_and_not_combinators_match_and_invert_nested_conditions() {
+    let world = fixture_world();
+    let truthy = Condition::FactIs {
+        fact: id("flag"),
+        value: Fact::Bool(true),
+    };
+    let falsy = Condition::FactAtLeast {
+        fact: id("score"),
+        minimum: 1,
+    };
+
+    assert!(Condition::Any(vec![falsy.clone(), truthy.clone()]).matches(
+        Minute(0),
+        &world.facts,
+        &world.relationships
+    ));
+    assert!(
+        !Condition::Any(vec![falsy.clone(), Condition::MinuteAtLeast(Minute(1))]).matches(
+            Minute(0),
+            &world.facts,
+            &world.relationships
+        )
+    );
+
+    assert!(!Condition::Not(Box::new(truthy.clone())).matches(
+        Minute(0),
+        &world.facts,
+        &world.relationships
+    ));
+    assert!(Condition::Not(Box::new(falsy.clone())).matches(
+        Minute(0),
+        &world.facts,
+        &world.relationships
+    ));
+
+    // 验证 Not(Any(...)) 与 Any(Not(...)) 的嵌套求值。
+    let not_any_false = Condition::Not(Box::new(Condition::Any(vec![
+        falsy.clone(),
+        Condition::MinuteAtLeast(Minute(5)),
+    ])));
+    let not_any_true = Condition::Not(Box::new(Condition::Any(vec![
+        falsy.clone(),
+        truthy.clone(),
+    ])));
+    assert!(not_any_false.matches(Minute(0), &world.facts, &world.relationships));
+    assert!(!not_any_true.matches(Minute(0), &world.facts, &world.relationships));
+
+    let any_with_not_false =
+        Condition::Any(vec![falsy.clone(), Condition::Not(Box::new(falsy.clone()))]);
+    let any_with_not_true = Condition::Any(vec![falsy, Condition::Not(Box::new(truthy))]);
+    assert!(any_with_not_false.matches(Minute(0), &world.facts, &world.relationships));
+    assert!(!any_with_not_true.matches(Minute(0), &world.facts, &world.relationships));
+}
+
+#[test]
+fn validates_combinator_branches_inner_references_and_depth_limit() {
+    let world = fixture_world();
+
+    assert_eq!(
+        Condition::Any(vec![]).validate(&world),
+        Err(DomainError::EmptyAnyCondition)
+    );
+
+    for (case, condition, expected) in [
+        (
+            "unknown fact inside Any",
+            Condition::Any(vec![
+                Condition::FactIs {
+                    fact: id("flag"),
+                    value: Fact::Bool(true),
+                },
+                Condition::FactIs {
+                    fact: id("unknown"),
+                    value: Fact::Bool(true),
+                },
+            ]),
+            DomainError::UnknownFact(id("unknown")),
+        ),
+        (
+            "fact type mismatch inside Not",
+            Condition::Not(Box::new(Condition::FactAtLeast {
+                fact: id("flag"),
+                minimum: 1,
+            })),
+            DomainError::FactTypeMismatch(id("flag")),
+        ),
+        (
+            "unknown person inside nested Not(Any)",
+            Condition::Not(Box::new(Condition::Any(vec![
+                Condition::RelationshipAtMost {
+                    person: id("unknown"),
+                    maximum: 0,
+                },
+            ]))),
+            DomainError::UnknownPerson(id("unknown")),
+        ),
+        (
+            "empty Any inside Not",
+            Condition::Not(Box::new(Condition::Any(vec![]))),
+            DomainError::EmptyAnyCondition,
+        ),
+    ] {
+        assert_eq!(condition.validate(&world), Err(expected), "{case}");
+    }
+
+    let leaf = Condition::FactIs {
+        fact: id("flag"),
+        value: Fact::Bool(true),
+    };
+    let nest_not =
+        |levels: usize| (0..levels).fold(leaf.clone(), |inner, _| Condition::Not(Box::new(inner)));
+    let nest_any =
+        |levels: usize| (0..levels).fold(leaf.clone(), |inner, _| Condition::Any(vec![inner]));
+
+    assert_eq!(nest_not(MAX_CONDITION_DEPTH).validate(&world), Ok(()));
+    assert_eq!(nest_any(MAX_CONDITION_DEPTH).validate(&world), Ok(()));
+    assert_eq!(
+        nest_not(MAX_CONDITION_DEPTH + 1).validate(&world),
+        Err(DomainError::ConditionDepthExceeded {
+            limit: MAX_CONDITION_DEPTH,
+        })
+    );
+    assert_eq!(
+        nest_any(MAX_CONDITION_DEPTH + 1).validate(&world),
+        Err(DomainError::ConditionDepthExceeded {
+            limit: MAX_CONDITION_DEPTH,
+        })
+    );
+
+    // 触发规则校验应透传组合条件的空分支与超深错误。
+    let invalid_trigger = TriggerRules {
+        conditional: vec![ConditionalTrigger {
+            conditions: vec![nest_not(MAX_CONDITION_DEPTH + 1)],
+            ..base_trigger()
+        }],
+        ..TriggerRules::default()
+    };
+    assert_eq!(
+        invalid_trigger.validate(&world),
+        Err(DomainError::InvalidConditionalTrigger {
+            trigger: id("once"),
+            error: Box::new(DomainError::ConditionDepthExceeded {
+                limit: MAX_CONDITION_DEPTH,
+            }),
+        })
+    );
+}

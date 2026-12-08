@@ -197,6 +197,20 @@ impl UiLocale {
                     "Relationship value overflowed"
                 )
             ),
+            DomainError::FactOverflow(id) => format!(
+                "{} · {id}",
+                self.label("事实数值溢出", "事實數值溢位", "Fact value overflowed")
+            ),
+            DomainError::EmptyAnyCondition => self.label(
+                "any 条件至少需要一个分支",
+                "any 條件至少需要一個分支",
+                "An any condition must contain at least one branch.",
+            ),
+            DomainError::ConditionDepthExceeded { limit } => match self {
+                Self::SimplifiedChinese => format!("条件嵌套深度超过上限（{limit} 层）"),
+                Self::TraditionalChinese => format!("條件巢狀深度超過上限（{limit} 層）"),
+                Self::English => format!("Condition nesting exceeds the limit of {limit}."),
+            },
             DomainError::SequenceOverflow => self.label(
                 "事件序号已用尽",
                 "事件序號已用盡",
@@ -370,6 +384,17 @@ impl UiLocale {
                     "不支援的劇本格式版本",
                     "Unsupported scenario format version",
                 );
+                if *field == "schema_version" && *found == 1 && *supported == 2 {
+                    let hint = self.label(
+                        "请迁移到 schema_version = 2 的场景目录布局（scenes/<id>/）",
+                        "請遷移至 schema_version = 2 的場景目錄配置（scenes/<id>/）",
+                        "Migrate this flat package to schema_version = 2 with scenes/<id>/ directories.",
+                    );
+                    return format!(
+                        "{label} · {} · {field} {found} ({supported})\n{hint}",
+                        path.display()
+                    );
+                }
                 return format!(
                     "{label} · {} · {field} {found} ({supported})",
                     path.display()

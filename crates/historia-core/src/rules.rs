@@ -48,6 +48,7 @@ pub struct Context<'a> {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Command {
     SetFact { fact: Id, value: Fact },
+    AdjustFact { fact: Id, delta: i32 },
     AdjustRelationship { person: Id, delta: i32 },
     ScheduleEvent { event: Id, minute: Minute },
     DrawEvent { pool: Id },

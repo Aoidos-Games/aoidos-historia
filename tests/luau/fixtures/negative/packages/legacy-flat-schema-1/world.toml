@@ -1,0 +1,7 @@
+protagonist = "player"
+people = ["player"]
+events = ["start"]
+
+[[schedule]]
+event = "start"
+minute = 0

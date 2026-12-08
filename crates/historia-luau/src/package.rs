@@ -40,9 +40,10 @@ pub const SCENES_DIR: &str = "scenes";
 /// 受管剧本包的词表子目录名。
 pub const LOCALE_DIR: &str = "locales";
 /// 受支持的包清单格式版本。
-pub const SCHEMA_VERSION: u32 = 1;
-const API_VERSION: u32 = 3;
+pub const SCHEMA_VERSION: u32 = 2;
+const API_VERSION: u32 = 4;
 const ANCHORS_API_VERSION: u32 = 3;
+const COMBINATORS_API_VERSION: u32 = 4;
 /// 包中单个 UTF-8 文件的读取上限。
 pub const MAX_TEXT_BYTES: usize = 1024 * 1024;
 
@@ -225,11 +226,21 @@ impl fmt::Display for PackageError {
                 field,
                 found,
                 supported,
-            } => write!(
-                formatter,
-                "{}: unsupported {field} {found}, expected {supported}",
-                path.display()
-            ),
+            } => {
+                if *field == "schema_version" && *found == 1 && *supported == 2 {
+                    write!(
+                        formatter,
+                        "{}: unsupported schema_version 1, expected 2 (migrate flat package to schema_version = 2 with default_scene, [[scenes]], and scenes/<id>/ directories)",
+                        path.display()
+                    )
+                } else {
+                    write!(
+                        formatter,
+                        "{}: unsupported {field} {found}, expected {supported}",
+                        path.display()
+                    )
+                }
+            }
             Self::Invalid { path, detail } => write!(formatter, "{}: {detail}", path.display()),
             Self::Domain { path, source } => write!(formatter, "{}: {source}", path.display()),
             Self::DuplicateVersion {
@@ -294,9 +305,9 @@ pub fn load_scene_named(path: &Path, scene: Option<&str>) -> Result<Scenario, Pa
 pub fn load_all(path: &Path) -> Result<Vec<Scenario>, PackageError> {
     let root = canonical_directory(path)?;
     let mut files = PackageFiles::new(&root);
-    let manifest = Manifest::validate(
+    let manifest = Manifest::parse(
         root.join(MANIFEST_FILE),
-        files.toml(Path::new(MANIFEST_FILE))?,
+        files.text(Path::new(MANIFEST_FILE))?,
     )?;
     let scenes = manifest
         .scenes
@@ -393,7 +404,13 @@ fn read_scenario(
         &world,
     )?;
     let anchors = if layout.has_anchors {
-        anchors::load(files, &layout.anchors_file, &mut world, &triggers)?
+        anchors::load(
+            files,
+            &layout.anchors_file,
+            &mut world,
+            &triggers,
+            layout.manifest.api_version,
+        )?
     } else {
         AnchorProgram::default()
     };
@@ -608,8 +625,29 @@ struct ManifestData {
 
 impl Manifest {
     fn load(root: &Path) -> Result<Self, PackageError> {
-        let data: ManifestData = read_toml(root, Path::new(MANIFEST_FILE))?;
-        Self::validate(root.join(MANIFEST_FILE), data)
+        let path = root.join(MANIFEST_FILE);
+        let text = read_text(root, Path::new(MANIFEST_FILE))?;
+        Self::parse(path, &text)
+    }
+
+    fn parse(path: PathBuf, text: &str) -> Result<Self, PackageError> {
+        let table: toml::Table = parse_toml(path.clone(), text)?;
+        // 先检查 schema_version，避免旧平铺包因缺少 default_scene/scenes 误报 TOML 字段缺失。
+        if let Some(found) = table
+            .get("schema_version")
+            .and_then(toml::Value::as_integer)
+            .and_then(|value| u32::try_from(value).ok())
+            && found != SCHEMA_VERSION
+        {
+            return Err(PackageError::Version {
+                path,
+                field: "schema_version",
+                found,
+                supported: SCHEMA_VERSION,
+            });
+        }
+        let data: ManifestData = parse_toml(path.clone(), text)?;
+        Self::validate(path, data)
     }
 
     fn validate(path: PathBuf, data: ManifestData) -> Result<Self, PackageError> {
@@ -867,9 +905,9 @@ fn collect_layout(
     requested: Option<&Id>,
 ) -> Result<PackageLayout, PackageError> {
     let root = files.root;
-    let manifest = Manifest::validate(
+    let manifest = Manifest::parse(
         root.join(MANIFEST_FILE),
-        files.toml(Path::new(MANIFEST_FILE))?,
+        files.text(Path::new(MANIFEST_FILE))?,
     )?;
     let (scene_id, title_key, directory, entry_path) = selected_scene(root, &manifest, requested)?;
     let locale_dir = directory.join(LOCALE_DIR);

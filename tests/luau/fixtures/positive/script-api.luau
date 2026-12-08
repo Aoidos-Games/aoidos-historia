@@ -15,6 +15,7 @@ local rule: HistoriaRule = function(event: HistoriaEvent, context: HistoriaConte
 			{ kind = "SetFact", fact = "flag", value = false },
 			{ kind = "SetFact", fact = "person", value = "player" },
 			{ kind = "SetFact", fact = "score", value = -2147483648 },
+			{ kind = "AdjustFact", fact = "score", delta = 2147483647 },
 			{ kind = "AdjustRelationship", person = "friend", delta = 2147483647 },
 			{ kind = "ScheduleEvent", event = "later", minute = 4294967295 },
 			{ kind = "OfferChoice", choice = "decision" },

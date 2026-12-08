@@ -437,19 +437,22 @@ fn rejects_bad_and_unsupported_slot_files_without_rewriting_them() {
     let initial = storage
         .save(request(checkpoint.clone()))
         .expect("write save");
-    for (component, set, reset) in [
+    for (component, expected_version, set, reset) in [
         (
             "SQLite schema",
+            3,
+            "PRAGMA user_version = 3;",
             "PRAGMA user_version = 2;",
-            "PRAGMA user_version = 1;",
         ),
         (
             "save format",
+            2,
             "UPDATE save_meta SET format_version = 2;",
             "UPDATE save_meta SET format_version = 1;",
         ),
         (
             "rules",
+            2,
             "UPDATE save_meta SET rules_version = 2;",
             "UPDATE save_meta SET rules_version = 1;",
         ),
@@ -466,9 +469,9 @@ fn rejects_bad_and_unsupported_slot_files_without_rewriting_them() {
                 result,
                 Err(StorageError::Unsupported {
                     component: actual,
-                    version: 2,
+                    version,
                     ..
-                }) if actual == component
+                }) if actual == component && version == expected_version
             ));
         }
         assert_eq!(fs::read(&path).expect("read untouched fixture"), before);
@@ -497,4 +500,111 @@ fn rejects_bad_and_unsupported_slot_files_without_rewriting_them() {
         Err(StorageError::Corrupt { .. })
     ));
     assert_eq!(fs::read(&path).expect("read untouched checkpoint"), before);
+}
+
+#[test]
+fn rejects_v1_schema_without_scenario_scene_as_unsupported() {
+    let scratch = new_scratch();
+    let storage = scratch.storage();
+    fs::create_dir_all(&storage.directory).expect("create save directory");
+    let path = storage.slot_path(Slot::One);
+
+    let mut checkpoint = awaiting_choice().checkpoint();
+    let timeline = std::mem::take(&mut checkpoint.snapshot.timeline);
+    let payload = serde_json::to_vec(&checkpoint).expect("encode v1 checkpoint");
+    let session_id = SessionId::new().expect("allocate session ID");
+
+    // 构造 PR #40 之前的 v1 结构存档：save_meta 不含 scenario_scene 列。
+    let connection = Connection::open(&path).expect("create v1 SQLite fixture");
+    connection
+        .execute_batch(
+            "CREATE TABLE save_meta (
+                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                slot_name TEXT NOT NULL,
+                format_version INTEGER NOT NULL,
+                rules_version INTEGER NOT NULL,
+                scenario_id TEXT NOT NULL,
+                scenario_version TEXT NOT NULL CHECK (length(scenario_version) > 0),
+                scenario_digest TEXT NOT NULL CHECK (length(scenario_digest) > 0),
+                saved_at INTEGER NOT NULL CHECK (saved_at >= 0),
+                revision INTEGER NOT NULL CHECK (revision > 0),
+                source_hint TEXT
+            ) STRICT;
+            CREATE TABLE checkpoint (
+                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                session_id TEXT NOT NULL,
+                timeline_end INTEGER NOT NULL CHECK (timeline_end >= 0),
+                payload BLOB NOT NULL
+            ) STRICT;
+            CREATE TABLE timeline_entries (
+                sequence INTEGER PRIMARY KEY CHECK (sequence > 0),
+                minute INTEGER NOT NULL CHECK (minute BETWEEN 0 AND 4294967295),
+                kind TEXT NOT NULL CHECK (kind = 'message'),
+                entry_key TEXT NOT NULL
+            ) STRICT;",
+        )
+        .expect("create v1 tables");
+    connection
+        .pragma_update(None, "application_id", 0x414F_4849_i64)
+        .expect("set application_id");
+    connection
+        .pragma_update(None, "user_version", 1_i64)
+        .expect("set v1 user_version");
+    connection
+        .execute(
+            "INSERT INTO save_meta VALUES (1, ?1, 1, 1, 'test-scenario', '1.0.0', ?2, 1, 1, NULL)",
+            rusqlite::params![Slot::One.name(), "a".repeat(64)],
+        )
+        .expect("insert v1 save_meta");
+    connection
+        .execute(
+            "INSERT INTO checkpoint VALUES (1, ?1, ?2, ?3)",
+            rusqlite::params![
+                session_id.0,
+                i64::try_from(timeline.len()).expect("timeline length"),
+                payload
+            ],
+        )
+        .expect("insert v1 checkpoint");
+    for (index, moment) in timeline.iter().enumerate() {
+        connection
+            .execute(
+                "INSERT INTO timeline_entries (sequence, minute, kind, entry_key)
+                 VALUES (?1, ?2, 'message', ?3)",
+                rusqlite::params![
+                    i64::try_from(index + 1).expect("timeline sequence"),
+                    moment.minute.0,
+                    moment.key
+                ],
+            )
+            .expect("insert v1 timeline entry");
+    }
+    drop(connection);
+
+    let before = fs::read(&path).expect("read v1 fixture");
+    assert!(matches!(
+        storage.summary(Slot::One),
+        Err(StorageError::Unsupported {
+            component: "SQLite schema",
+            version: 1,
+            ..
+        })
+    ));
+    assert!(matches!(
+        storage.load(Slot::One),
+        Err(StorageError::Unsupported {
+            component: "SQLite schema",
+            version: 1,
+            ..
+        })
+    ));
+    assert!(matches!(
+        storage.save(request(awaiting_choice().checkpoint())),
+        Err(StorageError::Unsupported {
+            component: "SQLite schema",
+            version: 1,
+            ..
+        })
+    ));
+    assert_eq!(fs::read(&path).expect("read untouched v1 fixture"), before);
 }
