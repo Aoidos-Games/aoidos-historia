@@ -1364,17 +1364,17 @@ fn workspace_metadata_plan_matches_independent_lower_layer_dependencies() -> Res
     assert_flags(
         "workspace metadata historia-core 变更",
         &[
-            ("full_tests", core_plan.full_tests, false),
+            ("full_tests", core_plan.full_tests, true),
             ("full", core_plan.full, false),
         ],
     );
-    let foundation_plan = make_plan(
-        &["crates/aoidos-foundation/src/foundation.rs".to_owned()],
+    let workshop_plan = make_plan(
+        &["crates/historia-workshop/src/workshop.rs".to_owned()],
         &project,
     )?;
     assert_eq!(
-        foundation_plan.packages(),
-        BTreeSet::from(["aoidos-foundation".to_owned(), "historia-bevy".to_owned()])
+        workshop_plan.packages(),
+        BTreeSet::from(["historia-workshop".to_owned(), "historia-bevy".to_owned()])
     );
     Ok(())
 }

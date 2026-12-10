@@ -398,10 +398,6 @@ impl Staging {
             }
         }
     }
-
-    pub(crate) fn path(&self) -> &Path {
-        &self.0
-    }
 }
 
 impl Drop for Staging {

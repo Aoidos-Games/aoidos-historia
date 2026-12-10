@@ -4,13 +4,13 @@
 
 | 工作区 crate | 职责 | 对外边界 |
 | --- | --- | --- |
-| `aoidos-foundation` | 可复用的世界坐标、向量与旋转数学 | 第一人称灰盒消费的无引擎数学接口 |
-| `aoidos-platform` | 可移植相对路径、目录包含边界、换行规范化与系统标准目录 | 纯标准库的跨平台基础接口，供剧本、工坊、桌面与工程工具复用 |
 | `historia-core` | 人物状态、时钟、事件队列、选择、结局、模拟规则及领域记录类型 | 会话入口、规则接口、领域事件和命令 |
 | `historia-luau` | 剧本清单、初始数据和本地化内容的加载与校验，语言路由与 Luau 宿主解码 | 剧本装载、包校验和规则实现 |
 | `historia-workshop` | 模板生成、草稿编辑、来源校验与暂存发布 | 独立创作工具 API |
 | `historia-bevy` | Bevy 应用与界面、会话宿主装配、本地目录适配、界面本地化及存档适配器 | 游戏桌面入口，按构建 feature 提供工坊和独立灰盒 |
 | `xtask` | 聚合质量检查、调用剧本校验 | 可独立运行的开发命令 |
+
+跨平台基础抽象（`aoidos-platform`）、世界空间数学（`aoidos-foundation`）与通用工程调度库（`aoidos-xtask`）已迁出至组织级基础库仓库 `Aoidos-Games/aoidos-kit`，由本工作区通过根 `[workspace.dependencies]` 锁定提交消费。
 
 `historia-core` 定义规则求值接口，由 `historia-luau` 实现。Bevy 插件把输入转为领域意图，并把已提交的状态投影到界面。存档通过 Rust DTO 读写，SQLite 细节放在 `historia-bevy` 的 `storage` 模块内。
 

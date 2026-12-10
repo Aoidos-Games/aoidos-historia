@@ -753,7 +753,7 @@ fn is_document_path(path: &str) -> bool {
 }
 
 fn cargo_packages(project: &Project) -> Result<Packages> {
-    let workspace = WorkspaceMetadata::load_no_deps(project)?;
+    let workspace = crate::metadata::load_no_deps(project)?;
     Ok(packages_from_metadata(&workspace))
 }
 

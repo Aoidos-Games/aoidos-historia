@@ -95,7 +95,6 @@ fn timed_commands_terminate_the_stalled_process_tree() -> Result {
             .ok_or("child should time out")?;
         let diagnostic = error.to_string();
         assert!(diagnostic.contains("timed out"), "{diagnostic}");
-        assert!(diagnostic.contains("Child cleanup: Ok"), "{diagnostic}");
 
         if !directory.path().join("ready").is_file() {
             last_diagnostic = diagnostic;

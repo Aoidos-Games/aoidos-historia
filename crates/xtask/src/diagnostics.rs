@@ -109,7 +109,7 @@ pub(crate) fn coverage(project: &Project) -> Result {
     ensure_components(project, toolchain, &["llvm-tools"])?;
     let tool = Tool::LlvmCov.install(project)?;
     let mut cargo = cargo_on(project, toolchain);
-    let metadata = WorkspaceMetadata::load_no_deps_with(&mut cargo)?;
+    let metadata = crate::metadata::load_no_deps_with(&mut cargo)?;
     let packages = coverage_packages(&metadata)?;
 
     run_llvm_cov(project, toolchain, &tool, &report_path)?;

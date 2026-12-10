@@ -1,7 +1,5 @@
 [workspace]
 members = [
-    "crates/aoidos-foundation",
-    "crates/aoidos-platform",
     "crates/historia-core",
     "crates/historia-luau",
     "crates/historia-workshop",
@@ -14,6 +12,11 @@ resolver = "3"
 [workspace.package]
 edition = "2024"
 license = "Apache-2.0"
+
+[workspace.dependencies]
+aoidos-foundation = { git = "https://github.com/Aoidos-Games/aoidos-kit.git", rev = "ba95774e2f8976809588247ec21d27d06805709a" }
+aoidos-platform = { git = "https://github.com/Aoidos-Games/aoidos-kit.git", rev = "ba95774e2f8976809588247ec21d27d06805709a" }
+aoidos-xtask = { git = "https://github.com/Aoidos-Games/aoidos-kit.git", rev = "ba95774e2f8976809588247ec21d27d06805709a" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

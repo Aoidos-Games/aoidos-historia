@@ -6,28 +6,21 @@
 
 | 等级 | 成员 | 允许直接依赖的 workspace 成员 | 外部能力边界 |
 | --- | --- | --- | --- |
-| L1 空间基础 | `aoidos-foundation` | 无 | 通过 glam 提供世界空间数学。 |
-| L1 平台基础 | `aoidos-platform` | 无 | 纯标准库，统一可移植相对路径、目录包含边界、换行规范化与系统标准目录。 |
 | L1 模拟领域 | `historia-core` | 无 | 模拟用标准库，可选 `serde` 用于快照 DTO 编解码。输入、模拟、领域状态机和命令协议均可无窗口运行。 |
-| L2 剧本适配 | `historia-luau` | `aoidos-platform`、`historia-core` | TOML、包内容校验、Luau VM、规则解码。引擎、渲染、桌面和 SQLite 留在上层。 |
-| L3 创作工具 | `historia-workshop` | `aoidos-platform`、`historia-core`、`historia-luau` | 无窗口模板生成、草稿管理、来源校验和发布。 |
-| L4 桌面组合 | `historia-bevy` | `aoidos-platform`、`historia-core`、`historia-luau`，可选普通依赖 `historia-workshop`、`aoidos-foundation` | Bevy UI 与输入、宿主装配和 SQLite 存档适配器，按 feature 构建创作工具和 3D 灰盒。 |
-| L5 工程工具 | `xtask` | `aoidos-platform`、`historia-luau`，限复用平台工具、包检查与脚本 API 工具 | 进程与工具供给、Cargo 元数据和质量验证。 |
+| L2 剧本适配 | `historia-luau` | `historia-core` | TOML、包内容校验、Luau VM、规则解码，消费 `aoidos-kit` 的 `aoidos-platform`。引擎、渲染、桌面和 SQLite 留在上层。 |
+| L3 创作工具 | `historia-workshop` | `historia-core`、`historia-luau` | 无窗口模板生成、草稿管理、来源校验和发布，消费 `aoidos-platform`。 |
+| L4 桌面组合 | `historia-bevy` | `historia-core`、`historia-luau`，可选普通依赖 `historia-workshop` | Bevy UI 与输入、宿主装配和 SQLite 存档适配器，消费 `aoidos-platform`，按 `graybox` feature 消费 `aoidos-kit` 的 `aoidos-foundation`。 |
+| L5 工程工具 | `xtask` | `historia-luau`，限复用包检查与脚本 API 工具 | 进程与工具供给、Cargo 元数据和质量验证，消费 `aoidos-platform` 与 `aoidos-xtask`。 |
 
 ```mermaid
 flowchart TD
-    Bevy["L4 historia-bevy"] --> Platform["L1 aoidos-platform"]
-    Bevy --> Core["L1 historia-core"]
+    Bevy["L4 historia-bevy"] --> Core["L1 historia-core"]
     Bevy --> Luau["L2 historia-luau"]
     Bevy -. workshop .-> Workshop["L3 historia-workshop"]
-    Bevy -. graybox .-> Foundation["L1 aoidos-foundation"]
-    Workshop --> Platform
     Workshop --> Core
     Workshop --> Luau
-    Luau --> Platform
     Luau --> Core
-    Tool["L5 xtask"] --> Platform
-    Tool --> Luau
+    Tool["L5 xtask"] --> Luau
 ```
 
 ## 模块内边界
