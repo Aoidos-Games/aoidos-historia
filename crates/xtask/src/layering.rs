@@ -25,16 +25,6 @@ const BEVY_ADAPTERS: &[&str] = &["historia-bevy"];
 // 与 ai-docs/standards/layering.md 的允许边一同维护。
 const LAYERS: &[Layer] = &[
     Layer {
-        package: "aoidos-foundation",
-        rank: 1,
-        allowed: &[],
-    },
-    Layer {
-        package: "aoidos-platform",
-        rank: 1,
-        allowed: &[],
-    },
-    Layer {
         package: "historia-core",
         rank: 1,
         allowed: &[],
@@ -42,28 +32,22 @@ const LAYERS: &[Layer] = &[
     Layer {
         package: "historia-luau",
         rank: 2,
-        allowed: &["aoidos-platform", "historia-core"],
+        allowed: &["historia-core"],
     },
     Layer {
         package: "historia-workshop",
         rank: 3,
-        allowed: &["aoidos-platform", "historia-core", "historia-luau"],
+        allowed: &["historia-core", "historia-luau"],
     },
     Layer {
         package: "historia-bevy",
         rank: 4,
-        allowed: &[
-            "aoidos-foundation",
-            "aoidos-platform",
-            "historia-core",
-            "historia-luau",
-            "historia-workshop",
-        ],
+        allowed: &["historia-core", "historia-luau", "historia-workshop"],
     },
     Layer {
         package: "xtask",
         rank: 5,
-        allowed: &["aoidos-platform", "historia-luau"],
+        allowed: &["historia-luau"],
     },
 ];
 
@@ -74,7 +58,7 @@ struct Member<'a> {
 }
 
 pub(crate) fn check(project: &Project) -> crate::Result {
-    let metadata = WorkspaceMetadata::load_no_deps(project)?;
+    let metadata = metadata::load_no_deps(project)?;
     let validate = |error| format!("Cargo 分层检查失败：\n{error}");
     let members = map_workspace_members(metadata, LAYERS).map_err(validate)?;
     if validate_declared_edges(&members).map_err(validate)? {

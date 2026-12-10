@@ -2,12 +2,12 @@
 
 use std::env;
 use std::ffi::OsStr;
-use std::fs;
-use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
+pub(crate) use aoidos_platform::remove_file_if_exists;
 use aoidos_platform::same_canonical_path;
+pub(crate) use aoidos_xtask::paths::normalize_path;
 
 use crate::{Result, command};
 
@@ -57,32 +57,6 @@ pub(crate) fn changed_luau_sources(root: &Path, paths: &[String]) -> Vec<PathBuf
     files.sort();
     files.dedup();
     files
-}
-
-/// 删除已存在的单个文件；若目标不存在则视为空操作。
-pub(crate) fn remove_file_if_exists(path: &Path) -> io::Result<()> {
-    match fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error),
-    }
-}
-
-/// 折叠路径中的 `.` 与 `..` 片段而不访问文件系统。
-pub(crate) fn normalize_path(path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if !normalized.pop() && !path.is_absolute() {
-                    normalized.push(component.as_os_str());
-                }
-            }
-            component => normalized.push(component.as_os_str()),
-        }
-    }
-    normalized
 }
 
 pub(crate) struct Project {
