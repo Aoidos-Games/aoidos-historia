@@ -202,7 +202,7 @@ dependencies = [
 [[package]]
 name = "aoidos-foundation"
 version = "0.1.0"
-source = "git+https://github.com/Aoidos-Games/aoidos-kit.git?rev=ba95774e2f8976809588247ec21d27d06805709a#ba95774e2f8976809588247ec21d27d06805709a"
+source = "git+https://github.com/Aoidos-Games/aoidos-kit.git?rev=86bb7f29b3301abad744d09600693cd7e0b4d9bc#86bb7f29b3301abad744d09600693cd7e0b4d9bc"
 dependencies = [
  "glam",
 ]
@@ -210,15 +210,16 @@ dependencies = [
 [[package]]
 name = "aoidos-platform"
 version = "0.1.0"
-source = "git+https://github.com/Aoidos-Games/aoidos-kit.git?rev=ba95774e2f8976809588247ec21d27d06805709a#ba95774e2f8976809588247ec21d27d06805709a"
+source = "git+https://github.com/Aoidos-Games/aoidos-kit.git?rev=86bb7f29b3301abad744d09600693cd7e0b4d9bc#86bb7f29b3301abad744d09600693cd7e0b4d9bc"
 
 [[package]]
 name = "aoidos-xtask"
 version = "0.1.0"
-source = "git+https://github.com/Aoidos-Games/aoidos-kit.git?rev=ba95774e2f8976809588247ec21d27d06805709a#ba95774e2f8976809588247ec21d27d06805709a"
+source = "git+https://github.com/Aoidos-Games/aoidos-kit.git?rev=86bb7f29b3301abad744d09600693cd7e0b4d9bc#86bb7f29b3301abad744d09600693cd7e0b4d9bc"
 dependencies = [
  "aoidos-platform",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]
@@ -5441,7 +5442,6 @@ dependencies = [
  "aoidos-xtask",
  "historia-luau",
  "serde_json",
- "sha2",
 ]
 
 [[package]]

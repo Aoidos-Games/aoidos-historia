@@ -28,17 +28,7 @@ const USAGE: &str = "cargo bootstrap [all|stylua|luau-lsp] | cargo format [--che
 
 fn main() -> ExitCode {
     let arguments = env::args_os().skip(1).collect::<Vec<_>>();
-    match dispatch(&arguments) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("xtask: {error}");
-            error
-                .downcast_ref::<command::Failure>()
-                .and_then(|failure| failure.status.code())
-                .and_then(|code| u8::try_from(code).ok())
-                .map_or(ExitCode::FAILURE, ExitCode::from)
-        }
-    }
+    aoidos_xtask::report_exit(dispatch(&arguments))
 }
 
 fn dispatch(arguments: &[OsString]) -> Result {
