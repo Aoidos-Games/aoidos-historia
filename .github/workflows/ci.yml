@@ -116,11 +116,15 @@ jobs:
           mode: save
 
   lint-clippy:
-    name: Clippy lint (ubuntu-24.04)
+    name: Clippy (${{ matrix.package }}, ubuntu-24.04)
     needs: [changes]
     if: needs.changes.outputs.rust_lint_packages != '[]'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(needs.changes.outputs.rust_lint_packages) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -130,21 +134,20 @@ jobs:
         with:
           components: "clippy"
 
-      - if: needs.changes.outputs.needs_desktop_prereqs == 'true'
+      - if: matrix.package == 'historia-bevy'
         uses: ./.github/actions/linux-desktop-prereqs
 
       - uses: ./.github/actions/rust-deps-cache
         with:
           profile: ci-clippy
 
-      - name: Run changed Clippy lints
+      - name: Run Clippy for ${{ matrix.package }}
         shell: bash
         env:
-          HISTORIA_CHANGED_PATHS_JSON: ${{ needs.changes.outputs.changed_paths }}
-          HISTORIA_FORCE_FULL: ${{ needs.changes.outputs.full_scope }}
-        run: cargo lint clippy --changed --check
+          CLIPPY_PACKAGE: ${{ matrix.package }}
+        run: cargo lint clippy --package "$CLIPPY_PACKAGE" --check
 
-      - if: success() && needs.changes.outputs.needs_desktop_prereqs == 'true'
+      - if: success() && matrix.package == 'historia-bevy'
         uses: ./.github/actions/rust-deps-cache
         with:
           profile: ci-clippy
@@ -276,53 +279,75 @@ jobs:
         shell: bash
         run: cargo test --locked --package xtask
 
-  check:
-    name: Affected Rust tests and hooks (ubuntu-24.04)
+  test-crate:
+    name: Rust test (${{ matrix.package }}, ubuntu-24.04)
     needs: [changes]
-    if: needs.changes.outputs.test_packages != '[]' || needs.changes.outputs.hooks == 'true'
+    if: needs.changes.outputs.test_packages != '[]'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(needs.changes.outputs.test_packages) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      # 仅在验证 Git hooks 时附加 rustfmt，供 pre-push 钩子执行 cargo format --check。
       - uses: ./.github/actions/project-toolchain
-        with:
-          components: ${{ needs.changes.outputs.hooks == 'true' && 'rustfmt' || '' }}
 
-      - if: needs.changes.outputs.needs_desktop_prereqs == 'true'
+      - if: matrix.package == 'historia-bevy'
         uses: ./.github/actions/linux-desktop-prereqs
 
       - uses: ./.github/actions/rust-deps-cache
         with:
           profile: ci-check
 
-      - name: Test affected Rust packages
-        if: needs.changes.outputs.test_packages != '[]'
+      - name: Test Rust crate ${{ matrix.package }}
         shell: bash
         env:
-          TEST_PACKAGES: ${{ needs.changes.outputs.test_packages }}
-        run: cargo run --quiet --locked --package xtask -- test-rust "$TEST_PACKAGES"
+          TEST_PACKAGE: ${{ matrix.package }}
+        run: cargo run --quiet --locked --package xtask -- test-rust "[\"$TEST_PACKAGE\"]"
 
-      - if: needs.changes.outputs.hooks == 'true'
-        uses: ./.github/actions/cargo-tool-cache
+      - if: success() && needs.changes.outputs.full_tests == 'true' && matrix.package == 'historia-bevy'
+        uses: ./.github/actions/rust-deps-cache
+        with:
+          profile: ci-check
+          mode: save
+          save-downloads: "true"
+
+  git-hooks:
+    name: Git hooks (ubuntu-24.04)
+    needs: [changes]
+    if: needs.changes.outputs.hooks == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/project-toolchain
+        with:
+          components: "rustfmt"
+
+      - uses: ./.github/actions/rust-deps-cache
+        with:
+          profile: ci-check
+
+      - uses: ./.github/actions/cargo-tool-cache
         with:
           tool: stylua
 
       - name: Bootstrap StyLua for Git hook check
-        if: needs.changes.outputs.hooks == 'true'
         shell: bash
         run: cargo bootstrap stylua
 
       - name: Install the native Git hooks
-        if: needs.changes.outputs.hooks == 'true'
         shell: bash
         run: cargo hooks install
 
       - name: Verify the native Git hooks
-        if: needs.changes.outputs.hooks == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -334,18 +359,11 @@ jobs:
           fi
           git hook run pre-push
 
-      - if: ${{ !cancelled() && needs.changes.outputs.hooks == 'true' }}
+      - if: ${{ !cancelled() }}
         uses: ./.github/actions/cargo-tool-cache
         with:
           tool: stylua
           mode: save
-
-      - if: success() && needs.changes.outputs.full_tests == 'true'
-        uses: ./.github/actions/rust-deps-cache
-        with:
-          profile: ci-check
-          mode: save
-          save-downloads: "true"
 
   miri:
     name: Miri UB checks (ubuntu-24.04)
@@ -406,14 +424,14 @@ jobs:
 
   main-full-tests:
     name: Full workspace tests (main, ubuntu-24.04)
-    needs: [changes, check]
+    needs: [changes, test-crate]
     if: >-
       !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main'
       && needs.changes.result == 'success'
       && (needs.changes.outputs.code == 'true' || needs.changes.outputs.cargo_deps == 'true'
           || needs.changes.outputs.runner_tests == 'true')
       && needs.changes.outputs.full_tests != 'true'
-      && (needs.check.result == 'success' || needs.check.result == 'skipped')
+      && (needs.test-crate.result == 'success' || needs.test-crate.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:

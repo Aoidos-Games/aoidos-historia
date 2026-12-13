@@ -24,7 +24,7 @@ use tools::Tool;
 
 pub(crate) type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-const USAGE: &str = "cargo bootstrap [all|stylua|luau-lsp] | cargo format [--check] [--changed] | cargo lint [clippy|luau|layering|scenarios|negative-luau] --check [--changed] | cargo scenario check <路径> | cargo quality | cargo test-plan [--ci|--base <ref>] | cargo test-scope [l1|l2|all] [--base <ref>] | cargo verify-changed [--base <ref>] | cargo run --locked -p xtask -- test-rust <JSON|--workspace> | cargo ub-check | cargo sanitize | cargo coverage | cargo luau-coverage | cargo performance [--samples 1..=1000] | cargo dependency-audit | cargo hooks install";
+const USAGE: &str = "cargo bootstrap [all|stylua|luau-lsp] | cargo format [--check] [--changed] | cargo lint [clippy|luau|layering|scenarios|negative-luau] --check [--changed|--package <crate>] | cargo scenario check <路径> | cargo quality | cargo test-plan [--ci|--base <ref>] | cargo test-scope [l1|l2|all] [--base <ref>] | cargo verify-changed [--base <ref>] | cargo run --locked -p xtask -- test-rust <JSON|--workspace> | cargo ub-check | cargo sanitize | cargo coverage | cargo luau-coverage | cargo performance [--samples 1..=1000] | cargo dependency-audit | cargo hooks install";
 
 fn main() -> ExitCode {
     let arguments = env::args_os().skip(1).collect::<Vec<_>>();
@@ -96,6 +96,7 @@ enum BootstrapTarget {
 enum LintTarget {
     All { changed: bool },
     Clippy { changed: bool },
+    ClippyPackage(String),
     Luau { changed: bool },
     Layering,
     Scenarios,
@@ -129,11 +130,22 @@ fn parse_lint_args(rest: &[&str]) -> Result<LintTarget> {
     let check = take_flag(&mut remaining, "--check");
     let changed = take_flag(&mut remaining, "--changed");
     if !check {
-        return Err("lint 必须传入 --check（只读检查）；用法：cargo lint [clippy|luau|layering|scenarios|negative-luau] --check [--changed]".into());
+        return Err("lint 必须传入 --check（只读检查）；用法：cargo lint [clippy|luau|layering|scenarios|negative-luau] --check [--changed|--package <crate>]".into());
     }
     match remaining.as_slice() {
         [] => Ok(LintTarget::All { changed }),
         ["clippy"] => Ok(LintTarget::Clippy { changed }),
+        ["clippy", "--package", package]
+            if !changed && !package.is_empty() && !package.starts_with('-') =>
+        {
+            Ok(LintTarget::ClippyPackage((*package).to_owned()))
+        }
+        ["clippy", "--package", ..] if changed => {
+            Err("--package 与 --changed 不能同时用于 lint clippy".into())
+        }
+        ["clippy", "--package", ..] => {
+            Err("lint clippy --package 需要传入有效的 crate 名称".into())
+        }
         ["luau"] => Ok(LintTarget::Luau { changed }),
         ["layering"] if !changed => Ok(LintTarget::Layering),
         ["scenarios"] if !changed => Ok(LintTarget::Scenarios),
@@ -169,6 +181,7 @@ fn dispatch_lint(project: &Project, rest: &[&str]) -> Result {
         LintTarget::All { changed: true } => checks::lint_changed(project, DEFAULT_BASE_REF),
         LintTarget::All { changed: false } => checks::lint(project),
         LintTarget::Clippy { changed } => checks::lint_clippy(project, changed, DEFAULT_BASE_REF),
+        LintTarget::ClippyPackage(package) => checks::lint_clippy_package(project, &package),
         LintTarget::Luau { changed } => checks::lint_luau(project, changed, DEFAULT_BASE_REF),
         LintTarget::Layering => layering::check(project),
         LintTarget::Scenarios => checks::scenarios(project),
@@ -245,6 +258,33 @@ mod tests {
         assert_eq!(
             parse_lint_args(&["--changed", "clippy", "--check"])?,
             LintTarget::Clippy { changed: true }
+        );
+        assert_eq!(
+            parse_lint_args(&["clippy", "--package", "historia-core", "--check"])?,
+            LintTarget::ClippyPackage("historia-core".to_owned())
+        );
+        assert!(
+            parse_lint_args(&[
+                "clippy",
+                "--package",
+                "historia-core",
+                "--changed",
+                "--check"
+            ])
+            .is_err(),
+            "--package 与 --changed 组合应报错"
+        );
+        assert!(
+            parse_lint_args(&["clippy", "--package", "--check"]).is_err(),
+            "缺少 package 名称应报错"
+        );
+        assert!(
+            parse_lint_args(&["clippy", "--package", "", "--check"]).is_err(),
+            "空 package 名称应报错"
+        );
+        assert!(
+            parse_lint_args(&["clippy", "--package", "-bad", "--check"]).is_err(),
+            "flag 形态的 package 名称应报错"
         );
         assert_eq!(
             parse_lint_args(&["luau", "--check", "--changed"])?,

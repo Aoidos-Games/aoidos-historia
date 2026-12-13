@@ -141,6 +141,10 @@ pub(super) fn lint_clippy(project: &Project, changed: bool, base: &str) -> Resul
     }
 }
 
+pub(super) fn lint_clippy_package(project: &Project, package: &str) -> Result {
+    lint_clippy_packages(project, &BTreeSet::from([package.to_owned()]))
+}
+
 pub(super) fn lint_luau(project: &Project, changed: bool, base: &str) -> Result {
     require_luau_definitions(project)?;
     if !changed {
