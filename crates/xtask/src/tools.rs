@@ -1,32 +1,27 @@
-//! 安装、验证和查找项目锁定的工具。
+//! 安装、验证和查找项目锁定的 Luau 工具，并复用 `aoidos-xtask` 的公共工具原语。
 
 mod lock;
 
 use std::env;
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read};
+use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use sha2::{Digest, Sha256};
+pub(crate) use aoidos_xtask::tools::{
+    InstallLock, LLVM_COV, Staging, download_and_verify, sha256_file, verify_sha256,
+};
 
 use crate::{Result, command, paths::Project};
 
-pub(crate) use lock::NIGHTLY;
-
 const DOWNLOAD_TIME: Duration = Duration::from_secs(300);
 const INSTALL_TIME: Duration = Duration::from_secs(900);
-static NEXT_STAGING_ID: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Tool {
     StyLua,
     LuauLsp,
     Luau,
-    LlvmCov,
-    CargoDeny,
 }
 
 impl Tool {
@@ -35,8 +30,6 @@ impl Tool {
             Self::StyLua => "stylua",
             Self::LuauLsp => "luau-lsp",
             Self::Luau => "luau",
-            Self::LlvmCov => "cargo-llvm-cov",
-            Self::CargoDeny => "cargo-deny",
         }
     }
 
@@ -45,8 +38,6 @@ impl Tool {
             Self::StyLua => lock::STYLUA,
             Self::LuauLsp => lock::LUAU_LSP,
             Self::Luau => lock::LUAU,
-            Self::LlvmCov => lock::LLVM_COV,
-            Self::CargoDeny => lock::CARGO_DENY,
         }
     }
 
@@ -54,7 +45,7 @@ impl Tool {
         let asset = match self {
             Self::Luau => lock::luau(),
             Self::LuauLsp => lock::luau_lsp(),
-            Self::StyLua | Self::LlvmCov | Self::CargoDeny => return Ok(None),
+            Self::StyLua => return Ok(None),
         };
         asset.map(Some).ok_or_else(|| {
             format!(
@@ -89,10 +80,8 @@ impl Tool {
             .join(self.identity()?);
         self.validate(project, &directory).map_err(|error| {
             let recovery = match self {
-                Self::LlvmCov => "cargo coverage",
                 Self::Luau => "cargo luau-coverage",
-                Self::CargoDeny => "cargo dependency-audit",
-                _ => "cargo bootstrap",
+                Self::StyLua | Self::LuauLsp => "cargo bootstrap",
             };
             format!(
                 "{} {} in {}: {error}. Run `{recovery}`.",
@@ -108,7 +97,7 @@ impl Tool {
         let binary = self.executable(directory);
         let expected = fs::read_to_string(directory.join(".complete"))
             .map_err(|error| format!("installation marker unavailable: {error}"))?;
-        verify_file(&binary, expected.trim())?;
+        verify_regular_file(&binary, expected.trim())?;
         self.check_version(project, &binary)?;
         Ok(binary)
     }
@@ -122,9 +111,6 @@ impl Tool {
                 return Err(format!("{} does not expose --coverage", binary.display()).into());
             }
             return Ok(());
-        }
-        if matches!(self, Self::LlvmCov) {
-            check.arg("llvm-cov");
         }
         let output = command::output(check.arg("--version"))?;
         let actual = String::from_utf8(output.stdout)?;
@@ -153,11 +139,11 @@ impl Tool {
 
         let staging = Staging::create(&parent, &identity)?;
         println!("Installing {name} {}", self.version());
-        publish(staging, &destination, |staging| {
+        staging.publish(&destination, |staging| {
             let binary = self.executable(staging);
             match self.asset()? {
                 Some(asset) => install_release(project, self.version(), &asset, &binary)?,
-                None => self.install_cargo_tool(project, staging)?,
+                None => self.install_stylua(project, staging)?,
             }
             self.check_version(project, &binary)?;
             fs::write(staging.join(".complete"), sha256_file(&binary)?)?;
@@ -167,7 +153,7 @@ impl Tool {
         Ok(self.executable(&destination))
     }
 
-    fn install_cargo_tool(self, project: &Project, staging: &Path) -> Result {
+    fn install_stylua(self, project: &Project, staging: &Path) -> Result {
         let toolchain = project.rust_toolchain()?;
         let mut install = project.cargo();
         install
@@ -181,6 +167,7 @@ impl Tool {
             ])
             .arg(staging)
             .arg(self.name())
+            .args(["--features", "luau"])
             .env(
                 "CARGO_TARGET_DIR",
                 project
@@ -193,9 +180,6 @@ impl Tool {
         let paths = env::split_paths(&inherited_path).chain([staging.join("bin")]);
         if let Ok(path) = env::join_paths(paths) {
             install.env("PATH", path);
-        }
-        if matches!(self, Self::StyLua) {
-            install.args(["--features", "luau"]);
         }
         command::timed(&mut install, INSTALL_TIME)
     }
@@ -223,27 +207,8 @@ pub(crate) fn bootstrap_tool(project: &Project, tool: Tool) -> Result {
     Ok(())
 }
 
-pub(crate) fn install_lock(project: &Project, name: &str) -> Result<File> {
-    let locks = project.cache().join("locks");
-    fs::create_dir_all(&locks)?;
-    let file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(locks.join(format!("{name}.lock")))?;
-    let started = Instant::now();
-    loop {
-        match file.try_lock() {
-            Ok(()) => return Ok(file),
-            Err(fs::TryLockError::WouldBlock) if started.elapsed() < INSTALL_TIME => {
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            Err(error) => {
-                return Err(format!("Could not acquire {name} installation lock: {error}").into());
-            }
-        }
-    }
+pub(crate) fn install_lock(project: &Project, name: &str) -> Result<InstallLock> {
+    aoidos_xtask::tools::install_lock(project.kit(), name)
 }
 
 fn install_release(project: &Project, version: &str, asset: &lock::Asset, binary: &Path) -> Result {
@@ -259,43 +224,13 @@ fn ensure_release_archive(
     let archives = project.cache().join("archives");
     fs::create_dir_all(&archives)?;
     let archive = archives.join(format!("{}-{}", asset.sha256, asset.archive));
-    if verify_file(&archive, asset.sha256).is_ok() {
-        return Ok(archive);
-    }
-
-    let download = Staging::create(&archives, asset.archive)?;
-    let partial = download.0.join("download.partial");
-    let curl = if cfg!(windows) { "curl.exe" } else { "curl" };
     let url = format!(
         "https://github.com/{}/releases/download/{version}/{}",
         asset.repository, asset.archive
     );
-    command::timed(
-        project
-            .command(curl)
-            .args([
-                "-q",
-                "--fail",
-                "--location",
-                "--silent",
-                "--show-error",
-                "--retry",
-                "2",
-                "--connect-timeout",
-                "30",
-                "--proto",
-                "=https",
-                "--proto-redir",
-                "=https",
-                "--output",
-            ])
-            .arg(&partial)
-            .arg(url),
-        DOWNLOAD_TIME,
-    )?;
-    verify_file(&partial, asset.sha256)?;
-    remove_entry(&archive)?;
-    fs::rename(&partial, &archive)?;
+    download_and_verify(project.kit(), &url, &archive, asset.sha256, DOWNLOAD_TIME)?;
+    // 复核归档为普通文件而非符号链接，防止缓存目录被外部链接替换。
+    verify_regular_file(&archive, asset.sha256)?;
     Ok(archive)
 }
 
@@ -332,78 +267,11 @@ fn extract_release_binary(project: &Project, archive: &Path, binary: &Path) -> R
     Ok(())
 }
 
-fn verify_file(path: &Path, expected: &str) -> Result {
+fn verify_regular_file(path: &Path, expected: &str) -> Result {
     if !fs::symlink_metadata(path)?.is_file() {
         return Err(format!("Expected a regular file at {}", path.display()).into());
     }
-    let actual = sha256_file(path)?;
-    if actual == expected {
-        return Ok(());
-    }
-    Err(format!(
-        "SHA-256 mismatch for {}: expected {expected}, got {actual}",
-        path.display()
-    )
-    .into())
-}
-
-fn sha256_file(path: &Path) -> Result<String> {
-    let mut file = File::open(path)?;
-    let mut hasher = Sha256::new();
-    let mut buffer = [0; 16 * 1024];
-    loop {
-        let size = file.read(&mut buffer)?;
-        if size == 0 {
-            break;
-        }
-        hasher.update(&buffer[..size]);
-    }
-    Ok(hasher
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
-}
-
-fn remove_entry(path: &Path) -> io::Result<()> {
-    match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.is_dir() => fs::remove_dir_all(path),
-        Ok(_) => fs::remove_file(path),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error),
-    }
-}
-
-fn publish(staging: Staging, destination: &Path, prepare: impl FnOnce(&Path) -> Result) -> Result {
-    prepare(&staging.0)?;
-    // 调用方已判定原目录失效。先完成新安装，以便中断后仍可重试。
-    remove_entry(destination)?;
-    fs::rename(&staging.0, destination)?;
-    Ok(())
-}
-
-pub(crate) struct Staging(PathBuf);
-
-impl Staging {
-    pub(crate) fn create(parent: &Path, identity: &str) -> io::Result<Self> {
-        fs::create_dir_all(parent)?;
-        // 调度器意外退出后，外部进程可能仍在写入。重试使用独立目录。
-        loop {
-            let id = NEXT_STAGING_ID.fetch_add(1, Ordering::Relaxed);
-            let path = parent.join(format!(".{identity}.staging.{}.{id}", std::process::id()));
-            match fs::create_dir(&path) {
-                Ok(()) => return Ok(Self(path)),
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(error) => return Err(error),
-            }
-        }
-    }
-}
-
-impl Drop for Staging {
-    fn drop(&mut self) {
-        let _ = remove_entry(&self.0);
-    }
+    verify_sha256(path, expected)
 }
 
 #[cfg(all(test, not(miri)))]

@@ -20,11 +20,10 @@ runs:
       run: |
         set -euo pipefail
         case "$TOOL" in
-          stylua) constant=STYLUA ;;
-          luau-lsp) constant=LUAU_LSP ;;
-          luau) constant=LUAU ;;
-          cargo-deny) constant=CARGO_DENY ;;
-          cargo-llvm-cov) constant=LLVM_COV ;;
+          stylua) source=lock; constant=STYLUA ;;
+          luau-lsp) source=lock; constant=LUAU_LSP ;;
+          luau) source=lock; constant=LUAU ;;
+          cargo-deny|cargo-llvm-cov) source=kit ;;
           *)
             printf 'Unsupported tool: %s\n' "$TOOL" >&2
             exit 1
@@ -37,21 +36,39 @@ runs:
             exit 1
             ;;
         esac
-        version="$(awk -F'"' -v name="$constant" '$1 ~ ("const[[:space:]]+" name "[[:space:]]*:") {print $2; exit}' crates/xtask/src/tools/lock.rs)"
-        [[ "$version" =~ ^[0-9]+(\.[0-9]+)+$ ]] || {
-          printf 'Invalid %s version: %s\n' "$TOOL" "$version" >&2
-          exit 1
-        }
+        if [[ "$source" == "lock" ]]; then
+          version="$(awk -F'"' -v name="$constant" '$1 ~ ("const[[:space:]]+" name "[[:space:]]*:") {print $2; exit}' crates/xtask/src/tools/lock.rs)"
+          [[ "$version" =~ ^[0-9]+(\.[0-9]+)+$ ]] || {
+            printf 'Invalid %s version: %s\n' "$TOOL" "$version" >&2
+            exit 1
+          }
+        else
+          # cargo-deny 与 cargo-llvm-cov 版本由 aoidos-xtask 统一锁定，使用根 Cargo.toml 的 rev 作为缓存版本键。
+          version="$(sed -nE 's/^aoidos-xtask[[:space:]]*=.*rev[[:space:]]*=[[:space:]]*"([0-9a-f]{7,40})".*/\1/p' Cargo.toml | head -n 1 | cut -c1-12)"
+          [[ "$version" =~ ^[0-9a-f]{7,12}$ ]] || {
+            printf 'Invalid aoidos-xtask rev for %s: %s\n' "$TOOL" "$version" >&2
+            exit 1
+          }
+        fi
         directory=".toolchain/tools/$TOOL/[0-9]*"
         complete=false
         if [[ "$MODE" == "save" ]]; then
           shopt -s nullglob
-          for marker in ".toolchain/tools/$TOOL"/[0-9]*/.complete; do
-            if [[ -f "$marker" ]]; then
-              complete=true
-              break
-            fi
-          done
+          if [[ "$source" == "lock" ]]; then
+            for marker in ".toolchain/tools/$TOOL"/[0-9]*/.complete; do
+              if [[ -f "$marker" ]]; then
+                complete=true
+                break
+              fi
+            done
+          else
+            for binary in ".toolchain/tools/$TOOL"/[0-9]*/bin/"$TOOL" ".toolchain/tools/$TOOL"/[0-9]*/bin/"$TOOL".exe; do
+              if [[ -f "$binary" ]]; then
+                complete=true
+                break
+              fi
+            done
+          fi
         fi
         printf 'version=%s\npath=%s\ncomplete=%s\n' "$version" "$directory" "$complete" >> "$GITHUB_OUTPUT"
 
@@ -59,11 +76,11 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.identity.outputs.path }}
-        key: historia-tool-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.tool }}-${{ steps.identity.outputs.version }}-${{ hashFiles('rust-toolchain.toml', 'crates/xtask/src/tools/lock.rs') }}
+        key: historia-tool-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.tool }}-${{ steps.identity.outputs.version }}-${{ hashFiles('rust-toolchain.toml', 'crates/xtask/src/tools/lock.rs', 'Cargo.toml') }}
 
     - if: ${{ inputs.mode == 'save' && steps.identity.outputs.complete == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
       continue-on-error: true
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.identity.outputs.path }}
-        key: historia-tool-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.tool }}-${{ steps.identity.outputs.version }}-${{ hashFiles('rust-toolchain.toml', 'crates/xtask/src/tools/lock.rs') }}
+        key: historia-tool-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.tool }}-${{ steps.identity.outputs.version }}-${{ hashFiles('rust-toolchain.toml', 'crates/xtask/src/tools/lock.rs', 'Cargo.toml') }}

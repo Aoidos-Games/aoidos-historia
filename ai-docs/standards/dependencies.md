@@ -16,7 +16,7 @@
 | Luau 夹具运行覆盖率 | Luau CLI `0.740` | `cargo luau-coverage` 按需获取相应平台的官方 ZIP，以 `--coverage` 收集解释执行的行覆盖率。[Luau 0.740](https://github.com/luau-lang/luau/releases/tag/0.740) |
 | Rust 依赖审计 | cargo-deny `0.22.3` | `cargo dependency-audit` 按需使用锁文件安装。此独立工具可按 MIT 或 Apache-2.0 使用，要求 Rust 1.95.0。仓库的 `deny.toml` 覆盖三平台依赖的公告、许可证和来源。[cargo-deny](https://github.com/EmbarkStudios/cargo-deny/tree/0.22.3) |
 
-`xtask` 当前使用 `serde_json` 读取 Cargo 和 LLVM 元数据，只用默认的 `std` 支持。`sha2` 关闭默认 feature，用于验证下载归档和已安装二进制。两项依赖均可按 MIT 或 Apache-2.0 使用。
+`xtask` 当前使用 `serde_json` 读取 Cargo 和 LLVM 元数据，只用默认的 `std` 支持；SHA-256 下载与二进制摘要校验经由 `aoidos-xtask` 的 `download` feature（底层 `sha2` 关闭默认 feature）复用。两项依赖均可按 MIT 或 Apache-2.0 使用。
 
 `historia-luau` 使用 `serde` 的 `derive` 与 TOML 的 `parse`、`serde`、`std` 读取清单、世界和词表。`mlua` 的 `luau` feature 编译内置 Luau C++ 源码，宿主需提供 C++ 编译器。Bevy、Serde 和 TOML 可用 MIT 或 Apache-2.0，mlua 与 Luau 使用 MIT，`rusqlite` 使用 MIT，SQLite 随 `bundled` 编译。
 

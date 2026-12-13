@@ -1,15 +1,13 @@
 //! 工作区路径与项目本地的子进程环境。
 
-use std::env;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub(crate) use aoidos_platform::remove_file_if_exists;
-use aoidos_platform::same_canonical_path;
 pub(crate) use aoidos_xtask::paths::normalize_path;
 
-use crate::{Result, command};
+use crate::Result;
 
 pub(crate) const MIRI_PACKAGES: [&str; 2] = ["historia-core", "xtask"];
 pub(crate) const ASAN_PACKAGES: [&str; 4] = [
@@ -60,77 +58,46 @@ pub(crate) fn changed_luau_sources(root: &Path, paths: &[String]) -> Vec<PathBuf
 }
 
 pub(crate) struct Project {
-    root: PathBuf,
-    cache: PathBuf,
+    inner: aoidos_xtask::paths::Project,
 }
 
 impl Project {
     pub(crate) fn load() -> Result<Self> {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .ancestors()
-            .nth(2)
-            .ok_or("xtask must be located at crates/xtask under the workspace")?
-            .to_path_buf();
-        let cache = root.join(".toolchain");
-        for (variable, path) in [("CARGO_HOME", "cargo"), ("RUSTUP_HOME", "rustup")] {
-            let expected = cache.join(path);
-            let configured = env::var_os(variable).map(PathBuf::from);
-            if !configured.is_some_and(|value| same_absolute_path(&value, &expected)) {
-                return Err(format!(
-                    "Set {variable}={} before starting Cargo. See ai-docs/standards/dependencies.md.",
-                    expected.display()
-                )
-                .into());
-            }
-        }
-        Ok(Self { root, cache })
+        let inner = aoidos_xtask::paths::Project::from_xtask_manifest(env!("CARGO_MANIFEST_DIR"))?
+            .require_local_toolchain()?;
+        Ok(Self { inner })
+    }
+
+    pub(crate) fn kit(&self) -> &aoidos_xtask::paths::Project {
+        &self.inner
     }
 
     pub(crate) fn root(&self) -> &Path {
-        &self.root
+        self.inner.root()
     }
 
     pub(crate) fn cache(&self) -> &Path {
-        &self.cache
+        self.inner.cache()
     }
 
     pub(crate) fn command(&self, program: impl AsRef<OsStr>) -> Command {
-        let mut command = Command::new(program);
-        command
-            .current_dir(&self.root)
-            .env("CARGO_HOME", self.cache.join("cargo"))
-            .env("RUSTUP_HOME", self.cache.join("rustup"));
-        command
+        self.inner.command(program)
     }
 
     pub(crate) fn cargo(&self) -> Command {
-        self.command("cargo")
+        self.inner.cargo()
     }
 
     pub(crate) fn rust_toolchain(&self) -> Result<String> {
-        let output = command::output(
-            self.command("rustup")
-                .env_remove("RUSTUP_TOOLCHAIN")
-                .args(["show", "active-toolchain"]),
-        )?;
-        String::from_utf8(output.stdout)?
-            .split_whitespace()
-            .next()
-            .map(str::to_owned)
-            .ok_or_else(|| "找不到当前工作区的 Rust 工具链".into())
+        self.inner.active_rust_toolchain()
     }
-}
-
-fn same_absolute_path(configured: &Path, expected: &Path) -> bool {
-    configured.is_absolute()
-        && (configured == expected || same_canonical_path(configured, expected))
 }
 
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
-    use super::{is_luau_source_relative, normalize_path};
+    use super::is_luau_source_relative;
 
     #[test]
     fn luau_source_relative_accepts_positive_sources_and_excludes_negative_and_declarations() {
@@ -162,19 +129,5 @@ mod tests {
                 "{rejected} 不应被识别为受检 Luau 源码"
             );
         }
-    }
-
-    #[test]
-    fn normalize_path_collapses_dot_and_parent_components() {
-        assert_eq!(
-            normalize_path(Path::new(
-                "/repo/crates/xtask/../historia-luau/./Cargo.toml"
-            )),
-            Path::new("/repo/crates/historia-luau/Cargo.toml")
-        );
-        assert_eq!(
-            normalize_path(Path::new("../crates/./xtask")),
-            Path::new("../crates/xtask")
-        );
     }
 }
