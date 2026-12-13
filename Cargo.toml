@@ -14,9 +14,9 @@ edition = "2024"
 license = "Apache-2.0"
 
 [workspace.dependencies]
-aoidos-foundation = { git = "https://github.com/Aoidos-Games/aoidos-kit.git", rev = "86bb7f29b3301abad744d09600693cd7e0b4d9bc" }
-aoidos-platform = { git = "https://github.com/Aoidos-Games/aoidos-kit.git", rev = "86bb7f29b3301abad744d09600693cd7e0b4d9bc" }
-aoidos-xtask = { git = "https://github.com/Aoidos-Games/aoidos-kit.git", rev = "86bb7f29b3301abad744d09600693cd7e0b4d9bc" }
+aoidos-foundation = { git = "https://github.com/Aoidos-Games/aoidos-kit.git", rev = "3f533369b355716f67163d22db8f3137b558adc5" }
+aoidos-platform = { git = "https://github.com/Aoidos-Games/aoidos-kit.git", rev = "3f533369b355716f67163d22db8f3137b558adc5" }
+aoidos-xtask = { git = "https://github.com/Aoidos-Games/aoidos-kit.git", rev = "3f533369b355716f67163d22db8f3137b558adc5" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

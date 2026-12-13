@@ -14,7 +14,7 @@
 | --- | --- |
 | `cargo bootstrap [all\|stylua\|luau-lsp]` | 用 Rust runner 统一安装全部或指定脚本工具，复用[锁定供给约定](dependencies.md#工具供给与主机前置)。 |
 | `cargo format [--check] [--changed]` | 只读或就地运行 `cargo fmt` 与 StyLua；`--changed` 仅检查变更包与变更 `.luau` 源码。 |
-| `cargo lint [clippy\|luau\|layering\|scenarios\|negative-luau] --check [--changed]` | 分域或全量运行分层、Clippy、Luau 类型检查、剧本包校验与负向夹具。Clippy 检查选中包的所有目标，涉及桌面时追加工坊配置。 |
+| `cargo lint [clippy\|luau\|layering\|scenarios\|negative-luau] --check [--changed\|--package <crate>]` | 分域或全量运行分层、Clippy、Luau 类型检查、剧本包校验与负向夹具。Clippy 检查选中包的所有目标（`--package <crate>` 限单包 Clippy），涉及桌面时追加全量桌面 feature 配置。 |
 | `cargo scenario check <path>` | 对指定目录执行与桌面应用同源的包校验，并装配每一个已声明场景的脚本入口。 |
 | `cargo scenario run <path> [--scene <场景>] [--seed <整数>] [--choice <选项 ID>]... [--expect-ending <词条键>]` | 用正式会话无窗口试跑一个场景。省略 `--scene` 时打开 `default_scene`。输出包含摘要、实际种子、完整选择序列、事件和停止状态的 JSON。执行失败、排程提前耗尽或结局断言失败时返回非零状态。 |
 | `cargo test --locked --workspace` | 运行默认配置的 workspace Rust 测试，含独立工坊与嵌入 Luau 测试。 |

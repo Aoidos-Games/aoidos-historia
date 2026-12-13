@@ -2,11 +2,11 @@
 
 CI 复用[Cargo 工具链](toolchain.md)，共享平台来源、工具版本、锁文件与 feature 选择。流程存在、实际运行通过和完成桌面冒烟分别记录。
 
-工作流定义触发条件和作业依赖。[变更路径 Action](../../.github/actions/changed-paths/action.yml)调用 `cargo test-plan --ci` 计算变更域、受影响包闭包与诊断开关，[Rust 工具链 Action](../../.github/actions/project-toolchain/action.yml)按作业请求恢复共享下载缓存并安装最小 Rust 工具链及所需组件，[工具缓存 Action](../../.github/actions/cargo-tool-cache/action.yml)按工具单独恢复/保存锁定外部工具，[依赖缓存 Action](../../.github/actions/rust-deps-cache/action.yml)按 profile 恢复/保存 `target/debug` 第三方依赖层并在保存前清理一方产物，[Linux APT Action](../../.github/actions/linux-apt-install/action.yml)与[桌面宿主前置 Action](../../.github/actions/linux-desktop-prereqs/action.yml)提供带重试的 Ubuntu 系统依赖安装。
+工作流定义触发条件和作业依赖。[变更路径 Action](../../.github/actions/changed-paths/action.yml)调用 `cargo test-plan --ci` 计算变更域、L1/L2 分层包闭包与诊断开关，[桌面宿主前置 Action](../../.github/actions/linux-desktop-prereqs/action.yml)提供 Ubuntu 桌面构建与冒烟依赖；通用的 `project-toolchain`、`rust-deps-cache`、`cargo-tool-cache` 与 `linux-apt-install` 通过锁定提交复用 `Aoidos-Games/aoidos-kit/.github/actions/*`。
 
 | 工作流 / 触发 | 当前检查 | 后续扩展 |
 | --- | --- | --- |
-| `ci.yml`（PR、主分支推送） | 顶层 `paths-ignore` 跳过纯 Markdown 与根目录 `LICENSE`。`changes` 计算路径计划后并行调度 `format`（`cargo format --changed --check`）、`lint-clippy`（受影响 Rust 包）、`lint-luau`（`layering` / `luau` / `scenarios` / `negative-luau`）、`dependency-audit`（PR 与 `main` 均在清单/配置变更时运行）、`runner-tests`、`check`（受影响包 `test-rust` 及受影响时的 Git hooks）、条件 `miri` 与 `sanitize-asan`。`main` 上代码、依赖或调度检查范围未全量覆盖时，由 `main-full-tests` 补跑 `--workspace`。 | 按实际需要补充条件增量性能或打包检查。 |
+| `ci.yml`（PR、主分支推送） | 顶层 `paths-ignore` 跳过纯 Markdown 与根目录 `LICENSE`。`changes` 计算路径计划后并行调度 `format`（`cargo format --changed --check`）、按 crate 独立矩阵运行的 `lint-clippy`（`cargo lint clippy --package <crate> --check`）、`lint-luau`（`layering` / `luau` / `scenarios` / `negative-luau`）、`dependency-audit`（PR 与 `main` 均在清单/配置变更时运行）、`runner-tests`、按 crate 独立矩阵分阶段运行的 `test-l1`（直接改动包）→ `test-l2`（反向依赖下游包）、独立 `git-hooks`，以及条件 `miri` 与 `sanitize-asan`。`main` 上代码、依赖或调度检查范围未全量覆盖时，由 `main-full-tests` 补跑 `--workspace`。 | 按实际需要补充条件增量性能或打包检查。 |
 | `nightly.yml`（每日与手动触发） | 每天北京时间 01:23 同时调度三平台 `full-tests`（Ubuntu / Windows / macOS ARM64 的 `test-rust --workspace`）、Ubuntu `full-lint`（`format`、`lint`、`scenarios`、`negative-luau`、`dependency-audit`、Git hooks）、`desktop-smoke` 与 `diagnostics`（Miri、AddressSanitizer、Rust 覆盖率和 Luau 覆盖率）。 | 补充原生边界、模拟和加载基准。 |
 | `cold-start.yml`（每周与手动触发） | 每周日北京时间 01:43 调度。Ubuntu x64、Windows x64 和 macOS ARM64 从空项目缓存运行 `cargo bootstrap`、`cargo quality` 与 Git hooks 验证。 | 以同一提交的冷启动作为缓存效果对照。 |
 | 桌面发布（规划） | 发布工作流待接入。 | 通过 [Cargo 打包入口](toolchain.md)从同一提交生成三平台便携包。对下载的归档在 checkout 外验证启动和数据路径，由维护者批准发布通过验收的同一批产物。记录源提交、版本、目标平台与归档 SHA-256。 |

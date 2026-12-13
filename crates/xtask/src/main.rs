@@ -263,29 +263,31 @@ mod tests {
             parse_lint_args(&["clippy", "--package", "historia-core", "--check"])?,
             LintTarget::ClippyPackage("historia-core".to_owned())
         );
-        assert!(
-            parse_lint_args(&[
-                "clippy",
-                "--package",
-                "historia-core",
-                "--changed",
-                "--check"
-            ])
-            .is_err(),
-            "--package 与 --changed 组合应报错"
-        );
-        assert!(
-            parse_lint_args(&["clippy", "--package", "--check"]).is_err(),
-            "缺少 package 名称应报错"
-        );
-        assert!(
-            parse_lint_args(&["clippy", "--package", "", "--check"]).is_err(),
-            "空 package 名称应报错"
-        );
-        assert!(
-            parse_lint_args(&["clippy", "--package", "-bad", "--check"]).is_err(),
-            "flag 形态的 package 名称应报错"
-        );
+        let conflict = parse_lint_args(&[
+            "clippy",
+            "--package",
+            "historia-core",
+            "--changed",
+            "--check",
+        ])
+        .err()
+        .ok_or("--package 与 --changed 组合应报错")?
+        .to_string();
+        assert!(conflict.contains("--changed"), "实际错误：{conflict}");
+        for invalid in [
+            &["clippy", "--package", "--check"][..],
+            &["clippy", "--package", "", "--check"][..],
+            &["clippy", "--package", "-bad", "--check"][..],
+        ] {
+            let error = parse_lint_args(invalid)
+                .err()
+                .ok_or_else(|| format!("无效 --package 参数应报错：{invalid:?}"))?
+                .to_string();
+            assert!(
+                error.contains("有效的 crate 名称"),
+                "参数 {invalid:?} 实际错误：{error}"
+            );
+        }
         assert_eq!(
             parse_lint_args(&["luau", "--check", "--changed"])?,
             LintTarget::Luau { changed: true }
