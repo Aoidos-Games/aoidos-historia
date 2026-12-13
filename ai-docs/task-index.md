@@ -45,3 +45,4 @@
 | 021 | [L1 跨平台基础层 aoidos-platform](task/021-platform-abstraction-crate.md) | `done` | 016 | 纯标准库 L1 跨平台 crate，收口可移植路径、目录边界、换行规范化与系统标准目录 |
 | 022 | [接入组织基础库 aoidos-kit 并清理本地 L1 副本](task/022-adopt-aoidos-kit.md) | `in-progress` | 016、018、021 | `aoidos-platform`、`aoidos-foundation` 与 `aoidos-xtask` 切换至 `Aoidos-Games/aoidos-kit` 锁定提交、清理本地副本并同步分层与评审规范 |
 | 023 | [桌面端进程崩溃日志接入](task/023-desktop-crash-reporting.md) | `planned` | 022 | 为 `historia-bevy` 启用 `aoidos-platform` 的 `crash-reporting` feature，在发版前补齐原生崩溃日志 |
+| 024 | [统一委派职责与独立评审条件](task/024-review-routing.md) | `done` | 无 | 区分验证与评审，明确子代理权限和豁免依据 |
