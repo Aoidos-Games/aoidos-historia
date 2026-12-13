@@ -78,10 +78,9 @@ fn reverse_dependency_closure_is_transitive() {
         ("base".to_owned(), BTreeSet::from(["middle".to_owned()])),
         ("middle".to_owned(), BTreeSet::from(["app".to_owned()])),
     ]);
-    assert_eq!(
-        dependency_closure(BTreeSet::from(["base".to_owned()]), &reverse),
-        BTreeSet::from(["base".to_owned(), "middle".to_owned(), "app".to_owned()])
-    );
+    let (l1, l2) = split_l1_l2(&BTreeSet::from(["base".to_owned()]), &reverse);
+    assert_eq!(l1, BTreeSet::from(["base".to_owned()]));
+    assert_eq!(l2, BTreeSet::from(["middle".to_owned(), "app".to_owned()]));
 }
 
 #[test]
@@ -831,32 +830,6 @@ fn github_actions_for_desktop_and_toolchain_route_to_owned_packages() {
         desktop_action.packages_l1,
         BTreeSet::from(["historia-bevy".to_owned()])
     );
-
-    let toolchain_action = make_plan_with_packages(
-        &[".github/actions/project-toolchain/action.yml".to_owned()],
-        root,
-        &packages,
-    );
-    assert_flags(
-        "project-toolchain action 变更",
-        &[
-            ("runner_tests", toolchain_action.runner_tests, true),
-            ("cargo_deps", toolchain_action.cargo_deps, true),
-            ("luau_format", toolchain_action.luau_format, true),
-            ("luau_format_all", toolchain_action.luau_format_all, true),
-            ("luau_lint", toolchain_action.luau_lint, true),
-            ("luau_lint_all", toolchain_action.luau_lint_all, true),
-            ("rust", toolchain_action.rust, true),
-        ],
-    );
-    assert_eq!(
-        toolchain_action.packages_l1,
-        BTreeSet::from(["xtask".to_owned()])
-    );
-    assert_eq!(
-        toolchain_action.rust_lint_packages,
-        BTreeSet::from(["xtask".to_owned()])
-    );
 }
 
 #[test]
@@ -1416,12 +1389,19 @@ fn changed_paths_action_and_ci_workflow_expose_all_selector_outputs() -> Result 
         "HISTORIA_CHANGED_PATHS_JSON: ${{ needs.changes.outputs.changed_paths }}",
         "HISTORIA_FORCE_FULL: ${{ needs.changes.outputs.full_scope }}",
         "cargo format --changed --check",
-        "cargo lint clippy --changed --check",
+        "if: needs.changes.outputs.rust_lint_packages != '[]'",
+        "package: ${{ fromJSON(needs.changes.outputs.rust_lint_packages) }}",
+        "cargo lint clippy --package \"$CLIPPY_PACKAGE\" --check",
         "cargo lint luau --changed --check",
         "cargo lint layering --check",
         "cargo lint scenarios --check",
         "cargo lint negative-luau --check",
-        "cargo run --quiet --locked --package xtask -- test-rust \"$TEST_PACKAGES\"",
+        "if: needs.changes.outputs.test_packages_l1 != '[]'",
+        "package: ${{ fromJSON(needs.changes.outputs.test_packages_l1) }}",
+        "&& needs.changes.outputs.test_packages_l2 != '[]'",
+        "package: ${{ fromJSON(needs.changes.outputs.test_packages_l2) }}",
+        "cargo run --quiet --locked --package xtask -- test-rust \"[\\\"$TEST_PACKAGE\\\"]\"",
+        "needs: [changes, test-l1, test-l2]",
         "cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
     ] {
         assert!(

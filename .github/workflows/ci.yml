@@ -1,7 +1,6 @@
-# 按变更路径拆分门禁与测试闭包。公共步骤封装在 .github/actions/*：
-# changed-paths（路径分类与测试闭包）、project-toolchain（Rust 工具链与 Cargo 下载恢复）、
-# rust-deps-cache（target/debug 依赖层与 downloads 仅在 main 保存）、
-# cargo-tool-cache（外部质量工具按版本独立缓存）、linux-desktop-prereqs（Fontconfig 开发包）。
+# 按变更路径拆分门禁与 L1/L2 分层测试闭包。
+# 通用构建与缓存步骤复用 Aoidos-Games/aoidos-kit/.github/actions/*（锁定提交）；
+# 本仓仅保留产品专属的 changed-paths（路径分类与闭包）与 linux-desktop-prereqs（桌面系统前置）。
 # 纯 Markdown 和根目录 LICENSE 变更在启动路径选择器之前跳过。
 name: CI
 
@@ -64,9 +63,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: ./.github/actions/project-toolchain
+      - uses: Aoidos-Games/aoidos-kit/.github/actions/project-toolchain@3f533369b355716f67163d22db8f3137b558adc5
 
-      - uses: ./.github/actions/rust-deps-cache
+      - uses: Aoidos-Games/aoidos-kit/.github/actions/rust-deps-cache@3f533369b355716f67163d22db8f3137b558adc5
         with:
           profile: ci-check
 
@@ -84,18 +83,21 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/project-toolchain
+      - uses: Aoidos-Games/aoidos-kit/.github/actions/project-toolchain@3f533369b355716f67163d22db8f3137b558adc5
         with:
           components: "rustfmt"
 
-      - uses: ./.github/actions/rust-deps-cache
+      - uses: Aoidos-Games/aoidos-kit/.github/actions/rust-deps-cache@3f533369b355716f67163d22db8f3137b558adc5
         with:
           profile: ci-check
 
-      - if: needs.changes.outputs.luau_format == 'true' || needs.changes.outputs.luau_format_all == 'true' || needs.changes.outputs.full_scope == 'true'
-        uses: ./.github/actions/cargo-tool-cache
+      - id: stylua-cache
+        if: needs.changes.outputs.luau_format == 'true' || needs.changes.outputs.luau_format_all == 'true' || needs.changes.outputs.full_scope == 'true'
+        uses: Aoidos-Games/aoidos-kit/.github/actions/cargo-tool-cache@3f533369b355716f67163d22db8f3137b558adc5
         with:
           tool: stylua
+          lock-file: crates/xtask/src/tools/lock.rs
+          version-constant: STYLUA
 
       - name: Bootstrap StyLua
         if: needs.changes.outputs.luau_format == 'true' || needs.changes.outputs.luau_format_all == 'true' || needs.changes.outputs.full_scope == 'true'
@@ -110,45 +112,53 @@ jobs:
         run: cargo format --changed --check
 
       - if: ${{ !cancelled() && (needs.changes.outputs.luau_format == 'true' || needs.changes.outputs.luau_format_all == 'true' || needs.changes.outputs.full_scope == 'true') }}
-        uses: ./.github/actions/cargo-tool-cache
+        uses: Aoidos-Games/aoidos-kit/.github/actions/cargo-tool-cache@3f533369b355716f67163d22db8f3137b558adc5
         with:
           tool: stylua
+          lock-file: crates/xtask/src/tools/lock.rs
+          version-constant: STYLUA
           mode: save
+          cache-hit: ${{ steps.stylua-cache.outputs.cache-hit }}
 
   lint-clippy:
-    name: Clippy lint (ubuntu-24.04)
+    name: Clippy (${{ matrix.package }}, ubuntu-24.04)
     needs: [changes]
     if: needs.changes.outputs.rust_lint_packages != '[]'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(needs.changes.outputs.rust_lint_packages) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/project-toolchain
+      - uses: Aoidos-Games/aoidos-kit/.github/actions/project-toolchain@3f533369b355716f67163d22db8f3137b558adc5
         with:
           components: "clippy"
 
-      - if: needs.changes.outputs.needs_desktop_prereqs == 'true'
+      - if: matrix.package == 'historia-bevy'
         uses: ./.github/actions/linux-desktop-prereqs
 
-      - uses: ./.github/actions/rust-deps-cache
+      - id: deps-cache
+        uses: Aoidos-Games/aoidos-kit/.github/actions/rust-deps-cache@3f533369b355716f67163d22db8f3137b558adc5
         with:
           profile: ci-clippy
 
-      - name: Run changed Clippy lints
+      - name: Run Clippy for ${{ matrix.package }}
         shell: bash
         env:
-          HISTORIA_CHANGED_PATHS_JSON: ${{ needs.changes.outputs.changed_paths }}
-          HISTORIA_FORCE_FULL: ${{ needs.changes.outputs.full_scope }}
-        run: cargo lint clippy --changed --check
+          CLIPPY_PACKAGE: ${{ matrix.package }}
+        run: cargo lint clippy --package "$CLIPPY_PACKAGE" --check
 
-      - if: success() && needs.changes.outputs.needs_desktop_prereqs == 'true'
-        uses: ./.github/actions/rust-deps-cache
+      - if: success() && matrix.package == 'historia-bevy'
+        uses: Aoidos-Games/aoidos-kit/.github/actions/rust-deps-cache@3f533369b355716f67163d22db8f3137b558adc5
         with:
           profile: ci-clippy
           mode: save
+          cache-hit: ${{ steps.deps-cache.outputs.cache-hit }}
 
   lint-luau:
     name: Luau and layering lint (ubuntu-24.04)
@@ -165,21 +175,27 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/project-toolchain
+      - uses: Aoidos-Games/aoidos-kit/.github/actions/project-toolchain@3f533369b355716f67163d22db8f3137b558adc5
 
-      - uses: ./.github/actions/rust-deps-cache
+      - uses: Aoidos-Games/aoidos-kit/.github/actions/rust-deps-cache@3f533369b355716f67163d22db8f3137b558adc5
         with:
           profile: ci-check
 
-      - if: needs.changes.outputs.luau_lint == 'true' || needs.changes.outputs.negative_luau == 'true'
-        uses: ./.github/actions/cargo-tool-cache
+      - id: luau-lsp-cache
+        if: needs.changes.outputs.luau_lint == 'true' || needs.changes.outputs.negative_luau == 'true'
+        uses: Aoidos-Games/aoidos-kit/.github/actions/cargo-tool-cache@3f533369b355716f67163d22db8f3137b558adc5
         with:
           tool: luau-lsp
+          lock-file: crates/xtask/src/tools/lock.rs
+          version-constant: LUAU_LSP
 
-      - if: needs.changes.outputs.negative_luau == 'true'
-        uses: ./.github/actions/cargo-tool-cache
+      - id: stylua-cache
+        if: needs.changes.outputs.negative_luau == 'true'
+        uses: Aoidos-Games/aoidos-kit/.github/actions/cargo-tool-cache@3f533369b355716f67163d22db8f3137b558adc5
         with:
           tool: stylua
+          lock-file: crates/xtask/src/tools/lock.rs
+          version-constant: STYLUA
 
       - id: bootstrap-luau-lsp
         name: Bootstrap Luau LSP
@@ -217,16 +233,22 @@ jobs:
         run: cargo lint negative-luau --check
 
       - if: ${{ !cancelled() && (needs.changes.outputs.luau_lint == 'true' || needs.changes.outputs.negative_luau == 'true') }}
-        uses: ./.github/actions/cargo-tool-cache
+        uses: Aoidos-Games/aoidos-kit/.github/actions/cargo-tool-cache@3f533369b355716f67163d22db8f3137b558adc5
         with:
           tool: luau-lsp
+          lock-file: crates/xtask/src/tools/lock.rs
+          version-constant: LUAU_LSP
           mode: save
+          cache-hit: ${{ steps.luau-lsp-cache.outputs.cache-hit }}
 
       - if: ${{ !cancelled() && needs.changes.outputs.negative_luau == 'true' }}
-        uses: ./.github/actions/cargo-tool-cache
+        uses: Aoidos-Games/aoidos-kit/.github/actions/cargo-tool-cache@3f533369b355716f67163d22db8f3137b558adc5
         with:
           tool: stylua
+          lock-file: crates/xtask/src/tools/lock.rs
+          version-constant: STYLUA
           mode: save
+          cache-hit: ${{ steps.stylua-cache.outputs.cache-hit }}
 
   dependency-audit:
     name: Cargo dependency audit (ubuntu-24.04)
@@ -239,9 +261,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/project-toolchain
+      - uses: Aoidos-Games/aoidos-kit/.github/actions/project-toolchain@3f533369b355716f67163d22db8f3137b558adc5
 
-      - uses: ./.github/actions/cargo-tool-cache
+      - id: deny-cache
+        uses: Aoidos-Games/aoidos-kit/.github/actions/cargo-tool-cache@3f533369b355716f67163d22db8f3137b558adc5
         with:
           tool: cargo-deny
 
@@ -250,10 +273,11 @@ jobs:
         run: cargo dependency-audit
 
       - if: ${{ !cancelled() }}
-        uses: ./.github/actions/cargo-tool-cache
+        uses: Aoidos-Games/aoidos-kit/.github/actions/cargo-tool-cache@3f533369b355716f67163d22db8f3137b558adc5
         with:
           tool: cargo-deny
           mode: save
+          cache-hit: ${{ steps.deny-cache.outputs.cache-hit }}
 
   runner-tests:
     name: xtask selector self-test (ubuntu-24.04)
@@ -266,9 +290,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/project-toolchain
+      - uses: Aoidos-Games/aoidos-kit/.github/actions/project-toolchain@3f533369b355716f67163d22db8f3137b558adc5
 
-      - uses: ./.github/actions/rust-deps-cache
+      - uses: Aoidos-Games/aoidos-kit/.github/actions/rust-deps-cache@3f533369b355716f67163d22db8f3137b558adc5
         with:
           profile: ci-check
 
@@ -276,53 +300,126 @@ jobs:
         shell: bash
         run: cargo test --locked --package xtask
 
-  check:
-    name: Affected Rust tests and hooks (ubuntu-24.04)
+  test-l1:
+    name: Rust test L1 (${{ matrix.package }}, ubuntu-24.04)
     needs: [changes]
-    if: needs.changes.outputs.test_packages != '[]' || needs.changes.outputs.hooks == 'true'
+    if: needs.changes.outputs.test_packages_l1 != '[]'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(needs.changes.outputs.test_packages_l1) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      # 仅在验证 Git hooks 时附加 rustfmt，供 pre-push 钩子执行 cargo format --check。
-      - uses: ./.github/actions/project-toolchain
-        with:
-          components: ${{ needs.changes.outputs.hooks == 'true' && 'rustfmt' || '' }}
+      - id: toolchain
+        uses: Aoidos-Games/aoidos-kit/.github/actions/project-toolchain@3f533369b355716f67163d22db8f3137b558adc5
 
-      - if: needs.changes.outputs.needs_desktop_prereqs == 'true'
+      - if: matrix.package == 'historia-bevy'
         uses: ./.github/actions/linux-desktop-prereqs
 
-      - uses: ./.github/actions/rust-deps-cache
+      - id: deps-cache
+        uses: Aoidos-Games/aoidos-kit/.github/actions/rust-deps-cache@3f533369b355716f67163d22db8f3137b558adc5
         with:
           profile: ci-check
 
-      - name: Test affected Rust packages
-        if: needs.changes.outputs.test_packages != '[]'
+      - name: Test L1 Rust crate ${{ matrix.package }}
         shell: bash
         env:
-          TEST_PACKAGES: ${{ needs.changes.outputs.test_packages }}
-        run: cargo run --quiet --locked --package xtask -- test-rust "$TEST_PACKAGES"
+          TEST_PACKAGE: ${{ matrix.package }}
+        run: cargo run --quiet --locked --package xtask -- test-rust "[\"$TEST_PACKAGE\"]"
 
-      - if: needs.changes.outputs.hooks == 'true'
-        uses: ./.github/actions/cargo-tool-cache
+      - if: success() && needs.changes.outputs.full_tests == 'true' && matrix.package == 'historia-bevy'
+        uses: Aoidos-Games/aoidos-kit/.github/actions/rust-deps-cache@3f533369b355716f67163d22db8f3137b558adc5
+        with:
+          profile: ci-check
+          mode: save
+          save-downloads: "true"
+          cache-hit: ${{ steps.deps-cache.outputs.cache-hit }}
+          downloads-hit: ${{ steps.toolchain.outputs.download-cache-hit }}
+
+  test-l2:
+    name: Rust test L2 (${{ matrix.package }}, ubuntu-24.04)
+    needs: [changes, test-l1]
+    if: >-
+      !cancelled() && needs.changes.result == 'success'
+      && (needs.test-l1.result == 'success' || needs.test-l1.result == 'skipped')
+      && needs.changes.outputs.test_packages_l2 != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(needs.changes.outputs.test_packages_l2) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - id: toolchain
+        uses: Aoidos-Games/aoidos-kit/.github/actions/project-toolchain@3f533369b355716f67163d22db8f3137b558adc5
+
+      - if: matrix.package == 'historia-bevy'
+        uses: ./.github/actions/linux-desktop-prereqs
+
+      - id: deps-cache
+        uses: Aoidos-Games/aoidos-kit/.github/actions/rust-deps-cache@3f533369b355716f67163d22db8f3137b558adc5
+        with:
+          profile: ci-check
+
+      - name: Test L2 Rust crate ${{ matrix.package }}
+        shell: bash
+        env:
+          TEST_PACKAGE: ${{ matrix.package }}
+        run: cargo run --quiet --locked --package xtask -- test-rust "[\"$TEST_PACKAGE\"]"
+
+      - if: success() && needs.changes.outputs.full_tests == 'true' && matrix.package == 'historia-bevy'
+        uses: Aoidos-Games/aoidos-kit/.github/actions/rust-deps-cache@3f533369b355716f67163d22db8f3137b558adc5
+        with:
+          profile: ci-check
+          mode: save
+          save-downloads: "true"
+          cache-hit: ${{ steps.deps-cache.outputs.cache-hit }}
+          downloads-hit: ${{ steps.toolchain.outputs.download-cache-hit }}
+
+  git-hooks:
+    name: Git hooks (ubuntu-24.04)
+    needs: [changes]
+    if: needs.changes.outputs.hooks == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: Aoidos-Games/aoidos-kit/.github/actions/project-toolchain@3f533369b355716f67163d22db8f3137b558adc5
+        with:
+          components: "rustfmt"
+
+      - uses: Aoidos-Games/aoidos-kit/.github/actions/rust-deps-cache@3f533369b355716f67163d22db8f3137b558adc5
+        with:
+          profile: ci-check
+
+      - id: stylua-cache
+        uses: Aoidos-Games/aoidos-kit/.github/actions/cargo-tool-cache@3f533369b355716f67163d22db8f3137b558adc5
         with:
           tool: stylua
+          lock-file: crates/xtask/src/tools/lock.rs
+          version-constant: STYLUA
 
       - name: Bootstrap StyLua for Git hook check
-        if: needs.changes.outputs.hooks == 'true'
         shell: bash
         run: cargo bootstrap stylua
 
       - name: Install the native Git hooks
-        if: needs.changes.outputs.hooks == 'true'
         shell: bash
         run: cargo hooks install
 
       - name: Verify the native Git hooks
-        if: needs.changes.outputs.hooks == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -334,18 +431,14 @@ jobs:
           fi
           git hook run pre-push
 
-      - if: ${{ !cancelled() && needs.changes.outputs.hooks == 'true' }}
-        uses: ./.github/actions/cargo-tool-cache
+      - if: ${{ !cancelled() }}
+        uses: Aoidos-Games/aoidos-kit/.github/actions/cargo-tool-cache@3f533369b355716f67163d22db8f3137b558adc5
         with:
           tool: stylua
+          lock-file: crates/xtask/src/tools/lock.rs
+          version-constant: STYLUA
           mode: save
-
-      - if: success() && needs.changes.outputs.full_tests == 'true'
-        uses: ./.github/actions/rust-deps-cache
-        with:
-          profile: ci-check
-          mode: save
-          save-downloads: "true"
+          cache-hit: ${{ steps.stylua-cache.outputs.cache-hit }}
 
   miri:
     name: Miri UB checks (ubuntu-24.04)
@@ -381,7 +474,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/project-toolchain
+      - uses: Aoidos-Games/aoidos-kit/.github/actions/project-toolchain@3f533369b355716f67163d22db8f3137b558adc5
 
       - name: Run Miri UB checks
         shell: bash
@@ -398,7 +491,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/project-toolchain
+      - uses: Aoidos-Games/aoidos-kit/.github/actions/project-toolchain@3f533369b355716f67163d22db8f3137b558adc5
 
       - name: Run AddressSanitizer test suite
         shell: bash
@@ -406,14 +499,15 @@ jobs:
 
   main-full-tests:
     name: Full workspace tests (main, ubuntu-24.04)
-    needs: [changes, check]
+    needs: [changes, test-l1, test-l2]
     if: >-
       !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main'
       && needs.changes.result == 'success'
       && (needs.changes.outputs.code == 'true' || needs.changes.outputs.cargo_deps == 'true'
           || needs.changes.outputs.runner_tests == 'true')
       && needs.changes.outputs.full_tests != 'true'
-      && (needs.check.result == 'success' || needs.check.result == 'skipped')
+      && (needs.test-l1.result == 'success' || needs.test-l1.result == 'skipped')
+      && (needs.test-l2.result == 'success' || needs.test-l2.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -421,11 +515,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/project-toolchain
+      - id: toolchain
+        uses: Aoidos-Games/aoidos-kit/.github/actions/project-toolchain@3f533369b355716f67163d22db8f3137b558adc5
 
       - uses: ./.github/actions/linux-desktop-prereqs
 
-      - uses: ./.github/actions/rust-deps-cache
+      - id: deps-cache
+        uses: Aoidos-Games/aoidos-kit/.github/actions/rust-deps-cache@3f533369b355716f67163d22db8f3137b558adc5
         with:
           profile: ci-check
 
@@ -434,8 +530,10 @@ jobs:
         run: cargo run --quiet --locked --package xtask -- test-rust --workspace
 
       - if: success()
-        uses: ./.github/actions/rust-deps-cache
+        uses: Aoidos-Games/aoidos-kit/.github/actions/rust-deps-cache@3f533369b355716f67163d22db8f3137b558adc5
         with:
           profile: ci-check
           mode: save
           save-downloads: "true"
+          cache-hit: ${{ steps.deps-cache.outputs.cache-hit }}
+          downloads-hit: ${{ steps.toolchain.outputs.download-cache-hit }}

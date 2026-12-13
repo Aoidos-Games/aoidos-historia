@@ -32,12 +32,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/project-toolchain
+      - id: toolchain
+        uses: Aoidos-Games/aoidos-kit/.github/actions/project-toolchain@3f533369b355716f67163d22db8f3137b558adc5
 
       - if: runner.os == 'Linux'
         uses: ./.github/actions/linux-desktop-prereqs
 
-      - uses: ./.github/actions/rust-deps-cache
+      - id: deps-cache
+        uses: Aoidos-Games/aoidos-kit/.github/actions/rust-deps-cache@3f533369b355716f67163d22db8f3137b558adc5
         with:
           profile: nightly-tests
 
@@ -46,11 +48,13 @@ jobs:
         run: cargo run --quiet --locked --package xtask -- test-rust --workspace
 
       - if: success()
-        uses: ./.github/actions/rust-deps-cache
+        uses: Aoidos-Games/aoidos-kit/.github/actions/rust-deps-cache@3f533369b355716f67163d22db8f3137b558adc5
         with:
           profile: nightly-tests
           mode: save
           save-downloads: "true"
+          cache-hit: ${{ steps.deps-cache.outputs.cache-hit }}
+          downloads-hit: ${{ steps.toolchain.outputs.download-cache-hit }}
 
   full-lint:
     name: Full lint, format and audit (ubuntu-24.04)
@@ -61,25 +65,33 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/project-toolchain
+      - uses: Aoidos-Games/aoidos-kit/.github/actions/project-toolchain@3f533369b355716f67163d22db8f3137b558adc5
         with:
           components: "rustfmt,clippy"
 
       - uses: ./.github/actions/linux-desktop-prereqs
 
-      - uses: ./.github/actions/rust-deps-cache
+      - id: deps-cache
+        uses: Aoidos-Games/aoidos-kit/.github/actions/rust-deps-cache@3f533369b355716f67163d22db8f3137b558adc5
         with:
           profile: nightly-lint
 
-      - uses: ./.github/actions/cargo-tool-cache
+      - id: stylua-cache
+        uses: Aoidos-Games/aoidos-kit/.github/actions/cargo-tool-cache@3f533369b355716f67163d22db8f3137b558adc5
         with:
           tool: stylua
+          lock-file: crates/xtask/src/tools/lock.rs
+          version-constant: STYLUA
 
-      - uses: ./.github/actions/cargo-tool-cache
+      - id: luau-lsp-cache
+        uses: Aoidos-Games/aoidos-kit/.github/actions/cargo-tool-cache@3f533369b355716f67163d22db8f3137b558adc5
         with:
           tool: luau-lsp
+          lock-file: crates/xtask/src/tools/lock.rs
+          version-constant: LUAU_LSP
 
-      - uses: ./.github/actions/cargo-tool-cache
+      - id: deny-cache
+        uses: Aoidos-Games/aoidos-kit/.github/actions/cargo-tool-cache@3f533369b355716f67163d22db8f3137b558adc5
         with:
           tool: cargo-deny
 
@@ -133,28 +145,36 @@ jobs:
           git hook run pre-push
 
       - if: ${{ !cancelled() }}
-        uses: ./.github/actions/cargo-tool-cache
+        uses: Aoidos-Games/aoidos-kit/.github/actions/cargo-tool-cache@3f533369b355716f67163d22db8f3137b558adc5
         with:
           tool: stylua
+          lock-file: crates/xtask/src/tools/lock.rs
+          version-constant: STYLUA
           mode: save
+          cache-hit: ${{ steps.stylua-cache.outputs.cache-hit }}
 
       - if: ${{ !cancelled() }}
-        uses: ./.github/actions/cargo-tool-cache
+        uses: Aoidos-Games/aoidos-kit/.github/actions/cargo-tool-cache@3f533369b355716f67163d22db8f3137b558adc5
         with:
           tool: luau-lsp
+          lock-file: crates/xtask/src/tools/lock.rs
+          version-constant: LUAU_LSP
           mode: save
+          cache-hit: ${{ steps.luau-lsp-cache.outputs.cache-hit }}
 
       - if: ${{ !cancelled() }}
-        uses: ./.github/actions/cargo-tool-cache
+        uses: Aoidos-Games/aoidos-kit/.github/actions/cargo-tool-cache@3f533369b355716f67163d22db8f3137b558adc5
         with:
           tool: cargo-deny
           mode: save
+          cache-hit: ${{ steps.deny-cache.outputs.cache-hit }}
 
       - if: success()
-        uses: ./.github/actions/rust-deps-cache
+        uses: Aoidos-Games/aoidos-kit/.github/actions/rust-deps-cache@3f533369b355716f67163d22db8f3137b558adc5
         with:
           profile: nightly-lint
           mode: save
+          cache-hit: ${{ steps.deps-cache.outputs.cache-hit }}
 
   desktop-smoke:
     name: Desktop smoke (Linux x64)
@@ -167,13 +187,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/project-toolchain
+      - uses: Aoidos-Games/aoidos-kit/.github/actions/project-toolchain@3f533369b355716f67163d22db8f3137b558adc5
 
       - uses: ./.github/actions/linux-desktop-prereqs
         with:
           smoke: "true"
 
-      - uses: ./.github/actions/rust-deps-cache
+      - uses: Aoidos-Games/aoidos-kit/.github/actions/rust-deps-cache@3f533369b355716f67163d22db8f3137b558adc5
         with:
           profile: ci-check
 
@@ -213,32 +233,43 @@ jobs:
           - name: Miri
             command: ub-check
             tool: ""
+            lock_file: ""
+            version_constant: ""
             report: ""
           - name: AddressSanitizer
             command: sanitize
             tool: ""
+            lock_file: ""
+            version_constant: ""
             report: ""
           - name: Rust coverage
             command: coverage
             tool: cargo-llvm-cov
+            lock_file: ""
+            version_constant: ""
             report: rust-coverage
           - name: Luau coverage
             command: luau-coverage
             tool: luau
+            lock_file: crates/xtask/src/tools/lock.rs
+            version_constant: LUAU
             report: luau-coverage
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/project-toolchain
+      - uses: Aoidos-Games/aoidos-kit/.github/actions/project-toolchain@3f533369b355716f67163d22db8f3137b558adc5
         with:
           components: ${{ matrix.command == 'coverage' && 'llvm-tools' || '' }}
 
-      - if: matrix.tool != ''
-        uses: ./.github/actions/cargo-tool-cache
+      - id: tool-cache
+        if: matrix.tool != ''
+        uses: Aoidos-Games/aoidos-kit/.github/actions/cargo-tool-cache@3f533369b355716f67163d22db8f3137b558adc5
         with:
           tool: ${{ matrix.tool }}
+          lock-file: ${{ matrix.lock_file }}
+          version-constant: ${{ matrix.version_constant }}
 
       - if: matrix.command == 'coverage'
         uses: ./.github/actions/linux-desktop-prereqs
@@ -261,7 +292,10 @@ jobs:
           retention-days: 30
 
       - if: ${{ !cancelled() && matrix.tool != '' }}
-        uses: ./.github/actions/cargo-tool-cache
+        uses: Aoidos-Games/aoidos-kit/.github/actions/cargo-tool-cache@3f533369b355716f67163d22db8f3137b558adc5
         with:
           tool: ${{ matrix.tool }}
+          lock-file: ${{ matrix.lock_file }}
+          version-constant: ${{ matrix.version_constant }}
           mode: save
+          cache-hit: ${{ steps.tool-cache.outputs.cache-hit }}

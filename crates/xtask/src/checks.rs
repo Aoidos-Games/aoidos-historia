@@ -141,6 +141,10 @@ pub(super) fn lint_clippy(project: &Project, changed: bool, base: &str) -> Resul
     }
 }
 
+pub(super) fn lint_clippy_package(project: &Project, package: &str) -> Result {
+    lint_clippy_packages(project, &BTreeSet::from([package.to_owned()]))
+}
+
 pub(super) fn lint_luau(project: &Project, changed: bool, base: &str) -> Result {
     require_luau_definitions(project)?;
     if !changed {
@@ -217,11 +221,10 @@ pub(super) fn verify_changed(project: &Project, arguments: &[&str]) -> Result {
     Ok(())
 }
 
+const DESKTOP_FEATURE_PACKAGES: &[&str] = &["historia-bevy"];
+
 fn lint_clippy_workspace(project: &Project) -> Result {
-    let mut command = project.cargo();
-    command.args(["clippy", "--locked", "--workspace", "--all-targets"]);
-    run(command.args(["--", "-D", "warnings"]))?;
-    lint_clippy_desktop_features(project)
+    aoidos_xtask::run_clippy_locked(project.kit(), &[], DESKTOP_FEATURE_PACKAGES)
 }
 
 fn lint_clippy_packages(project: &Project, packages: &BTreeSet<String>) -> Result {
@@ -229,30 +232,8 @@ fn lint_clippy_packages(project: &Project, packages: &BTreeSet<String>) -> Resul
         println!("Clippy 变更检查：没有受影响的 Rust package");
         return Ok(());
     }
-    let mut command = project.cargo();
-    command.args(["clippy", "--locked", "--all-targets"]);
-    for package in packages {
-        command.args(["--package", package]);
-    }
-    run(command.args(["--", "-D", "warnings"]))?;
-    if packages.contains("historia-bevy") {
-        lint_clippy_desktop_features(project)?;
-    }
-    Ok(())
-}
-
-fn lint_clippy_desktop_features(project: &Project) -> Result {
-    run(project.cargo().args([
-        "clippy",
-        "--locked",
-        "--package",
-        "historia-bevy",
-        "--all-features",
-        "--all-targets",
-        "--",
-        "-D",
-        "warnings",
-    ]))
+    let selected: Vec<String> = packages.iter().cloned().collect();
+    aoidos_xtask::run_clippy_locked(project.kit(), &selected, DESKTOP_FEATURE_PACKAGES)
 }
 
 fn lint_luau_all(project: &Project) -> Result {
@@ -288,7 +269,7 @@ pub(super) fn run_rust_packages(project: &Project, arguments: &[&str]) -> Result
         );
     };
     if *argument == "--workspace" {
-        return run_workspace_rust_tests(project);
+        return test_workspace(project);
     }
     let packages: Vec<String> = serde_json::from_str(argument)
         .map_err(|error| format!("解析 Rust package 列表失败：{error}"))?;
@@ -299,47 +280,17 @@ pub(super) fn run_rust_packages(project: &Project, arguments: &[&str]) -> Result
     run_rust_packages_set(project, &packages)
 }
 
-fn run_workspace_rust_tests(project: &Project) -> Result {
-    run(project
-        .cargo()
-        .args(["check", "--locked", "--workspace", "--benches"]))?;
-    test_workspace(project)
-}
-
 fn run_rust_packages_set(project: &Project, packages: &BTreeSet<String>) -> Result {
     println!("Rust 测试 package：{}", test_scope::display_set(packages));
     if packages.is_empty() {
         return Ok(());
     }
-    let mut check = project.cargo();
-    check.args(["check", "--locked", "--benches"]);
-    let mut test = project.cargo();
-    test.args(["test", "--locked"]);
-    for package in packages {
-        check.args(["-p", package]);
-        test.args(["-p", package]);
-    }
-    run(&mut check)?;
-    run(&mut test)?;
-    if packages.contains("historia-bevy") {
-        test_desktop_features(project)?;
-    }
-    Ok(())
+    let selected: Vec<String> = packages.iter().cloned().collect();
+    aoidos_xtask::run_rust_tests_locked(project.kit(), &selected, DESKTOP_FEATURE_PACKAGES)
 }
 
 fn test_workspace(project: &Project) -> Result {
-    run(project.cargo().args(["test", "--locked", "--workspace"]))?;
-    test_desktop_features(project)
-}
-
-fn test_desktop_features(project: &Project) -> Result {
-    run(project.cargo().args([
-        "test",
-        "--locked",
-        "--package",
-        "historia-bevy",
-        "--all-features",
-    ]))
+    aoidos_xtask::run_rust_tests_locked(project.kit(), &[], DESKTOP_FEATURE_PACKAGES)
 }
 
 pub(super) fn scenario(path: &Path) -> Result {

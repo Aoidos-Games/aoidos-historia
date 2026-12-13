@@ -1,9 +1,11 @@
 //! PR 与本地共用的受影响路径分类、反向依赖闭包与增量检查规划（纯规划叶模块）。
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+use aoidos_xtask::test_scope::{json_array, split_l1_l2};
 
 use crate::Result;
 use crate::command;
@@ -83,11 +85,11 @@ impl Plan {
     }
 
     pub(crate) fn write_github_outputs(&self, mut output: impl Write) -> Result {
-        let packages = json_array(&self.packages())?;
-        let packages_l1 = json_array(&self.packages_l1)?;
-        let packages_l2 = json_array(&self.packages_l2)?;
-        let rust_lint_packages = json_array(&self.rust_lint_packages)?;
-        let rust_format_packages = json_array(&self.rust_format_packages)?;
+        let packages = json_array(&self.packages());
+        let packages_l1 = json_array(&self.packages_l1);
+        let packages_l2 = json_array(&self.packages_l2);
+        let rust_lint_packages = json_array(&self.rust_lint_packages);
+        let rust_format_packages = json_array(&self.rust_format_packages);
         let full_tests = self.full || self.full_tests;
 
         writeln!(output, "code={}", self.code)?;
@@ -424,26 +426,10 @@ impl<'a> ScopeCollector<'a> {
             self.plan.runner_tests = true;
             return true;
         }
-        if path.starts_with(".github/actions/linux-apt-install/")
-            || path.starts_with(".github/actions/linux-desktop-prereqs/")
-        {
+        if path.starts_with(".github/actions/linux-desktop-prereqs/") {
             self.plan.needs_desktop_prereqs = true;
             self.plan.rust = true;
             self.mark_changed("historia-bevy");
-            return true;
-        }
-        if path.starts_with(".github/actions/project-toolchain/")
-            || path.starts_with(".github/actions/cargo-tool-cache/")
-            || path.starts_with(".github/actions/rust-deps-cache/")
-        {
-            self.plan.runner_tests = true;
-            self.plan.cargo_deps = true;
-            self.plan.luau_format = true;
-            self.plan.luau_format_all = true;
-            self.plan.luau_lint = true;
-            self.plan.luau_lint_all = true;
-            self.plan.rust = true;
-            self.mark_rust_source("xtask");
             return true;
         }
         if path.starts_with(".githooks/") {
@@ -667,12 +653,12 @@ fn expand_dependency_impacts(
         plan.packages_l1.clear();
         plan.packages_l2 = all_packages.clone();
     } else {
-        plan.packages_l1 = changed_packages.clone();
-        let affected = dependency_closure(changed_packages.clone(), reverse);
-        if !affected.is_empty() {
+        let (l1, l2) = split_l1_l2(changed_packages, reverse);
+        if !l1.is_empty() || !l2.is_empty() {
             plan.rust = true;
         }
-        plan.packages_l2 = affected.difference(&plan.packages_l1).cloned().collect();
+        plan.packages_l1 = l1;
+        plan.packages_l2 = l2;
     }
 }
 
@@ -792,24 +778,6 @@ fn reverse_dependencies(packages: &Packages) -> BTreeMap<String, BTreeSet<String
     reverse
 }
 
-fn dependency_closure(
-    changed: BTreeSet<String>,
-    reverse: &BTreeMap<String, BTreeSet<String>>,
-) -> BTreeSet<String> {
-    let mut result = changed.clone();
-    let mut queue = VecDeque::from_iter(changed);
-    while let Some(package) = queue.pop_front() {
-        if let Some(consumers) = reverse.get(&package) {
-            for consumer in consumers {
-                if result.insert(consumer.clone()) {
-                    queue.push_back(consumer.clone());
-                }
-            }
-        }
-    }
-    result
-}
-
 fn package_for_path(path: &str, packages: &Packages, root: &Path) -> Option<String> {
     let resolved = paths::normalize_path(&root.join(path));
     packages
@@ -835,10 +803,6 @@ fn package_for_path(path: &str, packages: &Packages, root: &Path) -> Option<Stri
         })
         .max_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)))
         .map(|(_, name)| name)
-}
-
-fn json_array(values: &BTreeSet<String>) -> std::result::Result<String, serde_json::Error> {
-    serde_json::to_string(&values.iter().collect::<Vec<_>>())
 }
 
 pub(crate) fn display_set(values: &BTreeSet<String>) -> String {
