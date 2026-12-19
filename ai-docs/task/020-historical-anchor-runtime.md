@@ -40,4 +40,4 @@
 
 分领域检查核对了锚点生命周期、存档恢复、工坊与文档。修复覆盖坏档一致性、跨层回调诊断、土伦入场规则与路线输入重复，以及文档归属与发布证据约定。独立终审针对 21 条土伦路线复验固定时间推进与逐节点推进的检查点，并确认工坊将宿主转换与 Luau 回调的回滚轨迹分开展示。[脚本协议](../architecture/scenarios/script-api.md#锚点介入与结局回调) · [RFC 记录](019-historical-anchor-design.md)
 
-第一人称到场、近实时场景和历史演出接入后续推进。[第一人称灰盒](../architecture/application/graybox.md) · [历史场景表现](../architecture/application/historical-presentation.md)
+第一人称到场、近实时场景和历史演出接入后续推进。后续 API v4 条件组合子、`AdjustFact` 与 schema 2 破坏性升级见[任务 025](025-api-v4-and-schema-v2.md)。[第一人称灰盒](../architecture/application/graybox.md) · [历史场景表现](../architecture/application/historical-presentation.md)

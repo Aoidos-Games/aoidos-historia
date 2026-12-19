@@ -35,7 +35,7 @@ verification/
 
 `schema_version` 版本化数据格式（当前场景目录布局为 `schema_version = 2`；读取旧平铺格式的 `schema_version = 1` 时返回版本诊断并提示迁移到 `scenes/<id>/` 布局），`api_version` 版本化宿主与脚本的交互，内容版本识别作者发布。包 ID、场景 ID 和局部 ID 使用稳定 ASCII 标识。场景 ID 在包内唯一，`default_scene` 必须指向已声明的场景。未指定场景时加载 `default_scene`。语言文件名与 `default_locale` 按[语言选择与回退](../i18n/language-resolution.md)规范化，并保留所有子标签。多个文件解析到同一语言时拒绝该场景加载。工坊重新发布时保留场景目录内现有词表文件名。包路径相对包根，由宿主规范化并确认仍在包内，报告重复 ID、无效引用、不兼容版本和路径错误。安装集合中同一包 ID 可以有多个已发布版本。同一包 ID、版本和场景出现多份时，这些副本都从可选列表移除；同一包的其他场景仍可选择。内容摘要覆盖 `scenario.toml` 与本次加载场景的受管文件，因此同一包的两个场景摘要不同。存档按[兼容性规则](../storage/lifecycle.md)恢复。
 
-清单、世界数据、入口源码、锚点、布局和每份词表都必须是 UTF-8 文件，单个文件上限为 1 MiB。超出上限的诊断携带文件路径。
+清单、世界数据、入口源码、锚点、布局和每份词表都必须是 UTF-8 文件，单个文件上限为 1 MiB。超出上限的诊断携带文件路径。内容摘要按受管文件的原始 UTF-8 字节计算，不做换行规范化（仓库通过 `.gitattributes` 将 `*.toml` 与 `*.luau` 固定为 LF；若需按规范化换行计算摘要，随下一次破坏性格式升级变更）。
 
 布局的素材 ID 为 `Building`、`Tree`、`Wall`、`Boat`。零起点坐标范围为 `0 ≤ x < 8` 和 `0 ≤ y < 6`，每格最多一个物件。无布局或空布局的场景可以照常游玩。可选的 `editor_schema` 标记工坊故事模板版本。运行时兼容仍由 `schema_version` 与 `api_version` 决定。[工坊契约](workshop.md)
 
@@ -62,7 +62,7 @@ weight = 1
 
 API v3 增加 `fact_at_least`（`fact`、`minimum`）、`fact_at_most`（`fact`、`maximum`）、`relationship_at_most`（`person`、`maximum`）和 `minute_before`（`minute`）。两个事实阈值引用整数事实，`minute_before` 只在严格早于指定分钟时满足。
 
-API v4 增加条件组合子 `any`（非空 `conditions` 数组，任一分支满足即为真）和 `not`（单个 `condition`，取逻辑非），最大嵌套深度为 16 层，可用于 `world.toml` 的条件规则、随机池以及 `anchors.toml` 的 `requires`；并在[脚本协议](script-api.md)中增加整数事实增减命令 `AdjustFact`。
+API v4 增加条件组合子 `any`（非空 `conditions` 数组，任一分支满足即为真）和 `not`（单个 `condition`，取逻辑非），最大嵌套深度为 16 层，可用于 `world.toml` 的条件规则、随机池以及 `anchors.toml` 的 `requires`；并在[脚本协议](script-api.md)中增加整数事实增减命令 `AdjustFact`。当前内置剧本尚未使用 API v4（`scenarios/napoleon` 为 `api_version = 3`，`scenarios/verification` 为 `api_version = 2`），现有覆盖来自单元测试和夹具。
 
 ## 历史锚点
 
