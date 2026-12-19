@@ -12,7 +12,8 @@ path = "../../.githooks/hooks.rs"
 
 [dependencies]
 aoidos-platform.workspace = true
-aoidos-xtask = { workspace = true, features = ["download"] }
+yuki-platform.workspace = true
+yuki-xtask = { workspace = true, features = ["download"] }
 historia-luau = { path = "../historia-luau" }
 serde_json = "=1.0.157"
 

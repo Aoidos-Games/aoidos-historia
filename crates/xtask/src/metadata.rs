@@ -3,8 +3,8 @@
 use std::process::Command;
 
 #[cfg(test)]
-pub(crate) use aoidos_xtask::metadata::parse_workspace_metadata;
-pub(crate) use aoidos_xtask::metadata::{DeclaredDependency, WorkspaceMetadata};
+pub(crate) use yuki_xtask::metadata::parse_workspace_metadata;
+pub(crate) use yuki_xtask::metadata::{DeclaredDependency, WorkspaceMetadata};
 
 use crate::Result;
 use crate::paths::Project;

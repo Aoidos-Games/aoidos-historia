@@ -8,9 +8,8 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-pub(crate) use aoidos_xtask::tools::{
-    InstallLock, LLVM_COV, Staging, download_and_verify, sha256_file, verify_sha256,
-};
+pub(crate) use yuki_platform::staging::Staging;
+pub(crate) use yuki_xtask::tools::{InstallLock, download_and_verify, sha256_file, verify_sha256};
 
 use crate::{Result, command, paths::Project};
 
@@ -139,16 +138,16 @@ impl Tool {
 
         let staging = Staging::create(&parent, &identity)?;
         println!("Installing {name} {}", self.version());
-        staging.publish(&destination, |staging| {
-            let binary = self.executable(staging);
-            match self.asset()? {
-                Some(asset) => install_release(project, self.version(), &asset, &binary)?,
-                None => self.install_stylua(project, staging)?,
-            }
-            self.check_version(project, &binary)?;
-            fs::write(staging.join(".complete"), sha256_file(&binary)?)?;
-            Ok(())
-        })?;
+        let staging_dir = staging.path();
+        let binary = self.executable(staging_dir);
+        match self.asset()? {
+            Some(asset) => install_release(project, self.version(), &asset, &binary)?,
+            None => self.install_stylua(project, staging_dir)?,
+        }
+        self.check_version(project, &binary)?;
+        fs::write(staging_dir.join(".complete"), sha256_file(&binary)?)?;
+        aoidos_platform::remove_dir_all_if_exists(&destination)?;
+        fs::rename(staging_dir, &destination)?;
         println!("{name} {}", self.version());
         Ok(self.executable(&destination))
     }
@@ -208,7 +207,7 @@ pub(crate) fn bootstrap_tool(project: &Project, tool: Tool) -> Result {
 }
 
 pub(crate) fn install_lock(project: &Project, name: &str) -> Result<InstallLock> {
-    aoidos_xtask::tools::install_lock(project.kit(), name)
+    yuki_xtask::tools::install_lock(project.kit(), name)
 }
 
 fn install_release(project: &Project, version: &str, asset: &lock::Asset, binary: &Path) -> Result {

@@ -5,7 +5,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use aoidos_xtask::test_scope::{json_array, split_l1_l2};
+use yuki_xtask::test_scope::{json_array, split_l1_l2};
 
 use crate::Result;
 use crate::command;

@@ -202,7 +202,7 @@ dependencies = [
 [[package]]
 name = "aoidos-foundation"
 version = "0.1.0"
-source = "git+https://github.com/Aoidos-Games/aoidos-kit.git?rev=3f533369b355716f67163d22db8f3137b558adc5#3f533369b355716f67163d22db8f3137b558adc5"
+source = "git+https://github.com/Aoidos-Games/aoidos-kit.git?rev=c873ef88fa177018340c0022f6386b0d2dccd56d#c873ef88fa177018340c0022f6386b0d2dccd56d"
 dependencies = [
  "glam",
 ]
@@ -210,16 +210,9 @@ dependencies = [
 [[package]]
 name = "aoidos-platform"
 version = "0.1.0"
-source = "git+https://github.com/Aoidos-Games/aoidos-kit.git?rev=3f533369b355716f67163d22db8f3137b558adc5#3f533369b355716f67163d22db8f3137b558adc5"
-
-[[package]]
-name = "aoidos-xtask"
-version = "0.1.0"
-source = "git+https://github.com/Aoidos-Games/aoidos-kit.git?rev=3f533369b355716f67163d22db8f3137b558adc5#3f533369b355716f67163d22db8f3137b558adc5"
+source = "git+https://github.com/Aoidos-Games/aoidos-kit.git?rev=c873ef88fa177018340c0022f6386b0d2dccd56d#c873ef88fa177018340c0022f6386b0d2dccd56d"
 dependencies = [
- "aoidos-platform",
- "serde_json",
- "sha2",
+ "yuki-platform",
 ]
 
 [[package]]
@@ -5439,9 +5432,10 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "aoidos-platform",
- "aoidos-xtask",
  "historia-luau",
  "serde_json",
+ "yuki-platform",
+ "yuki-xtask",
 ]
 
 [[package]]
@@ -5482,6 +5476,23 @@ dependencies = [
  "quote",
  "syn 3.0.10",
  "synstructure",
+]
+
+[[package]]
+name = "yuki-platform"
+version = "0.1.0"
+source = "git+https://github.com/Yuki-Nagori/yuki-kit?rev=91ad94673447dcf4463fb9b5e417443d4750df52#91ad94673447dcf4463fb9b5e417443d4750df52"
+
+[[package]]
+name = "yuki-xtask"
+version = "0.1.0"
+source = "git+https://github.com/Yuki-Nagori/yuki-kit?rev=91ad94673447dcf4463fb9b5e417443d4750df52#91ad94673447dcf4463fb9b5e417443d4750df52"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+ "shlex",
+ "yuki-platform",
 ]
 
 [[package]]

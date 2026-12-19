@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub(crate) use aoidos_platform::remove_file_if_exists;
-pub(crate) use aoidos_xtask::paths::normalize_path;
+pub(crate) use yuki_xtask::paths::normalize_path;
 
 use crate::Result;
 
@@ -58,17 +58,17 @@ pub(crate) fn changed_luau_sources(root: &Path, paths: &[String]) -> Vec<PathBuf
 }
 
 pub(crate) struct Project {
-    inner: aoidos_xtask::paths::Project,
+    inner: yuki_xtask::paths::Project,
 }
 
 impl Project {
     pub(crate) fn load() -> Result<Self> {
-        let inner = aoidos_xtask::paths::Project::from_xtask_manifest(env!("CARGO_MANIFEST_DIR"))?
+        let inner = yuki_xtask::paths::Project::from_xtask_manifest(env!("CARGO_MANIFEST_DIR"))?
             .require_local_toolchain()?;
         Ok(Self { inner })
     }
 
-    pub(crate) fn kit(&self) -> &aoidos_xtask::paths::Project {
+    pub(crate) fn kit(&self) -> &yuki_xtask::paths::Project {
         &self.inner
     }
 
@@ -89,7 +89,17 @@ impl Project {
     }
 
     pub(crate) fn rust_toolchain(&self) -> Result<String> {
-        self.inner.active_rust_toolchain()
+        let output =
+            crate::command::output(self.command("rustup").args(["show", "active-toolchain"]))?;
+        let text = String::from_utf8(output.stdout)?;
+        let line = text
+            .lines()
+            .find(|line| !line.trim().is_empty())
+            .ok_or("rustup 未返回活动工具链")?;
+        line.split_whitespace()
+            .next()
+            .map(str::to_owned)
+            .ok_or_else(|| "rustup 返回的工具链名称为空".into())
     }
 }
 

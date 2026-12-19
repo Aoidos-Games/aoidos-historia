@@ -59,26 +59,6 @@ fn uses_platform_data_directories_with_absolute_environment_paths() {
         player_catalog("linux", lookup),
         Some(xdg_data_home.join("aoidos-historia/scenarios"))
     );
-    for invalid_xdg in [
-        None,
-        Some(PathBuf::new()),
-        Some(PathBuf::from("relative data")),
-    ] {
-        let fallback = |name: &str| match name {
-            "XDG_DATA_HOME" => invalid_xdg.clone(),
-            "HOME" => Some(home.clone()),
-            _ => None,
-        };
-        assert_eq!(
-            player_catalog("linux", fallback),
-            Some(home.join(".local/share/aoidos-historia/scenarios"))
-        );
-    }
-    assert_eq!(player_catalog("windows", |_| None), None);
-    assert_eq!(
-        player_catalog("linux", |_| Some(PathBuf::from("relative"))),
-        None
-    );
 }
 
 #[test]

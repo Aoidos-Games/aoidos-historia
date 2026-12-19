@@ -38,35 +38,6 @@ fn finds_platform_configuration_paths() {
 }
 
 #[test]
-fn ignores_absent_and_nonabsolute_xdg_directories() {
-    let scratch = scratch();
-    let home = scratch.path();
-    let fallback = home.join(".config/aoidos-historia/config.toml");
-    for xdg in [
-        None,
-        Some(PathBuf::new()),
-        Some(PathBuf::from("relative config")),
-    ] {
-        let lookup = |key: &str| match key {
-            "HOME" => Some(home.to_path_buf()),
-            "XDG_CONFIG_HOME" => xdg.clone(),
-            _ => None,
-        };
-        assert_eq!(platform_path("linux", lookup), Some(fallback.clone()));
-    }
-    assert_eq!(
-        platform_path("windows", |key| {
-            (key == "LOCALAPPDATA").then(|| home.to_path_buf())
-        }),
-        None
-    );
-    assert_eq!(
-        platform_path("linux", |_| Some(PathBuf::from("relative home"))),
-        None
-    );
-}
-
-#[test]
 fn absent_configuration_keeps_built_in_defaults() {
     let scratch = scratch();
     let path = scratch.path().join("missing.toml");

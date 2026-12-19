@@ -34,6 +34,6 @@ runs:
         printf 'packages=%s\n' "$packages" >> "$GITHUB_OUTPUT"
 
     - if: ${{ steps.check.outputs.packages != '' }}
-      uses: Aoidos-Games/aoidos-kit/.github/actions/linux-apt-install@3f533369b355716f67163d22db8f3137b558adc5
+      uses: Aoidos-Games/aoidos-kit/.github/actions/linux-apt-install@c873ef88fa177018340c0022f6386b0d2dccd56d
       with:
         packages: ${{ steps.check.outputs.packages }}
