@@ -4,7 +4,7 @@
 | --- | --- |
 | Rust 实现的 VM 宿主、脚本 API 和装载器 | `crates/historia-luau/src/` |
 | 剧本作者共用的宿主类型声明 | `crates/historia-luau/types/historia.d.luau`，随对应的脚本 API 版本发布 |
-| 工坊模板与兼容夹具 | `crates/historia-workshop/src/workshop/` 下的生成模板、兼容脚本与 `fixtures/schema-1-package/` |
+| 工坊模板与兼容夹具 | `crates/historia-workshop/src/workshop/` 下的生成模板、兼容脚本与 `fixtures/schema-1-package/`（保留 `editor_schema = 1` 模板兼容，包 `schema_version = 2`） |
 | 内置剧本源码、定义和词表 | `scenarios/<package>/`。`scenario.toml` 放在包根，每个场景的入口、世界和词表放在 `scenes/<场景>/` |
 | 玩家模组 | 应用数据目录下的 `scenarios/<package>/`，与随应用安装的官方剧本目录并列扫描 |
 | 运行时与校验夹具 | `tests/luau/fixtures/`，使用同样的包格式 |

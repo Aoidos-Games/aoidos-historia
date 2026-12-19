@@ -14,10 +14,10 @@
 
 | RFC 议题 | 处理与权威文档 |
 | --- | --- |
-| G1 条件组合与阈值 | 首片实现合取和阈值，或、非待实际用例。[条件规则](../architecture/scenarios/package-format.md#条件规则与随机池) |
+| G1 条件组合与阈值 | 首片实现合取和阈值，API v4 已交付 `any` / `not` 组合子（深度上限 16）。[条件规则](../architecture/scenarios/package-format.md#条件规则与随机池) |
 | G2 定时检查、G3 取消排程 | 以窗口边界事件和状态检查交付首片。[生命周期](../architecture/simulation/anchors.md#数据与生命周期) |
 | G4 ID 字符、G5 ID 事实引用 | 沿用现有包 ID 和引用校验。[包格式](../architecture/scenarios/package-format.md) |
-| G6 人物状态、G7 数值效果 | 通过常规事实和带校验的命令表达。[脚本协议](../architecture/scenarios/script-api.md) |
+| G6 人物状态、G7 数值效果 | API v4 已交付整数事实增减命令 `AdjustFact`；G6 人物状态模型由 [#47](https://github.com/Aoidos-Games/aoidos-historia/issues/47) 跟踪。[脚本协议](../architecture/scenarios/script-api.md) |
 | G8 阵营、G9 跨章节状态 | 阵营实体和跨章节继承待后续切片。 |
 | G10 日历、G11 第一人称动作 | 日历和动作适配落在呈现边界，首片使用桌面叙事入口。[呈现边界](../architecture/simulation/anchors.md#与呈现的边界) · [第一人称灰盒](../architecture/application/graybox.md) |
 | G12 当前分钟、G15 声明与验证 | 沿用并验证现有 Luau 事件和命令类型。[脚本协议](../architecture/scenarios/script-api.md) |
