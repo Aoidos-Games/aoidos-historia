@@ -1606,20 +1606,36 @@ fn local_changed_paths_collects_committed_staged_unstaged_and_unicode_untracked_
         Ok(())
     };
 
-    run_git(&["init"])?;
-    run_git(&["config", "user.name", "Test User"])?;
-    run_git(&["config", "user.email", "test@example.com"])?;
-    run_git(&["config", "commit.gpgsign", "false"])?;
+    run_git(&["init", "-b", "main"])?;
 
     std::fs::write(repo_dir.join("README.md"), "init\n")?;
     run_git(&["add", "README.md"])?;
-    run_git(&["commit", "-m", "initial commit"])?;
-    run_git(&["branch", "-M", "main"])?;
+    run_git(&[
+        "-c",
+        "user.name=Test User",
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-m",
+        "initial commit",
+    ])?;
     run_git(&["checkout", "-b", "feature"])?;
 
     std::fs::write(repo_dir.join("committed.txt"), "committed\n")?;
     run_git(&["add", "committed.txt"])?;
-    run_git(&["commit", "-m", "feature commit"])?;
+    run_git(&[
+        "-c",
+        "user.name=Test User",
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-m",
+        "feature commit",
+    ])?;
 
     std::fs::write(repo_dir.join("staged.txt"), "staged\n")?;
     run_git(&["add", "staged.txt"])?;

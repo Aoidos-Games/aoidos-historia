@@ -1,9 +1,9 @@
-//! 复用 `aoidos-xtask::layering` 检查 workspace 分层，并补充本仓专属的桌面/工坊约束。
+//! 复用 `yuki-xtask::layering` 检查 workspace 分层，并补充本仓专属的桌面/工坊约束。
 
-use aoidos_xtask::layering::{LayerSpec, LayeringPolicy};
+use yuki_xtask::layering::{LayerSpec, LayeringPolicy};
 
 use crate::command;
-use crate::metadata::{self, DeclaredDependency, WorkspaceMetadata};
+use crate::metadata::{DeclaredDependency, WorkspaceMetadata};
 use crate::paths::Project;
 
 #[cfg(test)]
@@ -47,15 +47,17 @@ const POLICY: LayeringPolicy = LayeringPolicy {
     layers: LAYERS,
     forbidden_engine_prefixes: &["bevy"],
     max_engine_free_rank: 3,
-    engine_adapters: &["historia-bevy"],
     forbidden_product_prefixes: &["historia-"],
 };
 
 pub(crate) fn check(project: &Project) -> crate::Result {
-    aoidos_xtask::layering::check_locked(project.kit(), &POLICY)?;
-    let metadata = metadata::load_no_deps(project)?;
-    validate_historia_rules(&metadata).map_err(|error| format!("Cargo 分层检查失败：\n{error}"))?;
-    if metadata
+    let resolved = yuki_xtask::metadata::load_resolved_locked(project.kit())?;
+    let workspace = yuki_xtask::metadata::parse_workspace_metadata(&resolved)?;
+    yuki_xtask::layering::validate_metadata_with_resolved(&workspace, &resolved, &POLICY)
+        .map_err(|error| format!("Cargo 分层检查失败：\n{error}"))?;
+    validate_historia_rules(&workspace)
+        .map_err(|error| format!("Cargo 分层检查失败：\n{error}"))?;
+    if workspace
         .packages
         .iter()
         .any(|package| package.name == "historia-bevy")
@@ -68,16 +70,30 @@ pub(crate) fn check(project: &Project) -> crate::Result {
 fn validate_historia_rules(metadata: &WorkspaceMetadata) -> Result<(), String> {
     let mut violations = Vec::new();
     for package in &metadata.packages {
-        if package.name != "historia-bevy" {
-            continue;
-        }
         for dependency in &package.dependencies {
-            if dependency.name == "historia-workshop"
+            if package.name == "historia-bevy"
+                && dependency.name == "historia-workshop"
                 && (!dependency.optional || dependency.kind.is_some())
             {
                 let description = dependency_description(dependency);
                 violations.push(format!(
                     "禁止的直接依赖：historia-bevy (L4) -> historia-workshop（{description}）：桌面的工坊依赖必须是可选普通依赖"
+                ));
+            }
+            if package.name != "historia-bevy"
+                && (dependency.name == "bevy" || dependency.name.starts_with("bevy_"))
+            {
+                let description = dependency_description(dependency);
+                violations.push(format!(
+                    "禁止的直接依赖：{} -> {}（{description}）：仅允许 historia-bevy 依赖 Bevy",
+                    package.name, dependency.name
+                ));
+            }
+            if package.name.starts_with("aoidos-") && dependency.name.starts_with("historia-") {
+                let description = dependency_description(dependency);
+                violations.push(format!(
+                    "禁止的直接依赖：{} -> {}（{description}）：aoidos-* 禁止反向依赖 historia-*",
+                    package.name, dependency.name
                 ));
             }
         }

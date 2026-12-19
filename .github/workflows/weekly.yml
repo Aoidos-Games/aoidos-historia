@@ -1,16 +1,17 @@
-# 每日三平台全量测试、全量 lint/审计、Linux 桌面冒烟与动态诊断。
-name: Nightly diagnostics
+# 每周三平台全量测试、全量 lint/审计、Linux 桌面冒烟与动态诊断。
+name: Weekly diagnostics
 
 on:
   schedule:
-    # 错峰执行，对应上海次日 01:23。
-    - cron: "23 17 * * *"
+    # 错峰执行，对应上海时间每周一 01:23。
+    - cron: "23 17 * * 0"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 env:
+  CARGO_INCREMENTAL: "0"
   CARGO_HOME: ${{ github.workspace }}/.toolchain/cargo
   RUSTUP_HOME: ${{ github.workspace }}/.toolchain/rustup
 
@@ -33,13 +34,13 @@ jobs:
           persist-credentials: false
 
       - id: toolchain
-        uses: Aoidos-Games/aoidos-kit/.github/actions/project-toolchain@3f533369b355716f67163d22db8f3137b558adc5
+        uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@91ad94673447dcf4463fb9b5e417443d4750df52
 
       - if: runner.os == 'Linux'
         uses: ./.github/actions/linux-desktop-prereqs
 
       - id: deps-cache
-        uses: Aoidos-Games/aoidos-kit/.github/actions/rust-deps-cache@3f533369b355716f67163d22db8f3137b558adc5
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@91ad94673447dcf4463fb9b5e417443d4750df52
         with:
           profile: nightly-tests
 
@@ -48,7 +49,7 @@ jobs:
         run: cargo run --quiet --locked --package xtask -- test-rust --workspace
 
       - if: success()
-        uses: Aoidos-Games/aoidos-kit/.github/actions/rust-deps-cache@3f533369b355716f67163d22db8f3137b558adc5
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@91ad94673447dcf4463fb9b5e417443d4750df52
         with:
           profile: nightly-tests
           mode: save
@@ -65,33 +66,33 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: Aoidos-Games/aoidos-kit/.github/actions/project-toolchain@3f533369b355716f67163d22db8f3137b558adc5
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@91ad94673447dcf4463fb9b5e417443d4750df52
         with:
           components: "rustfmt,clippy"
 
       - uses: ./.github/actions/linux-desktop-prereqs
 
       - id: deps-cache
-        uses: Aoidos-Games/aoidos-kit/.github/actions/rust-deps-cache@3f533369b355716f67163d22db8f3137b558adc5
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@91ad94673447dcf4463fb9b5e417443d4750df52
         with:
           profile: nightly-lint
 
       - id: stylua-cache
-        uses: Aoidos-Games/aoidos-kit/.github/actions/cargo-tool-cache@3f533369b355716f67163d22db8f3137b558adc5
+        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@91ad94673447dcf4463fb9b5e417443d4750df52
         with:
           tool: stylua
           lock-file: crates/xtask/src/tools/lock.rs
           version-constant: STYLUA
 
       - id: luau-lsp-cache
-        uses: Aoidos-Games/aoidos-kit/.github/actions/cargo-tool-cache@3f533369b355716f67163d22db8f3137b558adc5
+        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@91ad94673447dcf4463fb9b5e417443d4750df52
         with:
           tool: luau-lsp
           lock-file: crates/xtask/src/tools/lock.rs
           version-constant: LUAU_LSP
 
       - id: deny-cache
-        uses: Aoidos-Games/aoidos-kit/.github/actions/cargo-tool-cache@3f533369b355716f67163d22db8f3137b558adc5
+        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@91ad94673447dcf4463fb9b5e417443d4750df52
         with:
           tool: cargo-deny
 
@@ -145,7 +146,7 @@ jobs:
           git hook run pre-push
 
       - if: ${{ !cancelled() }}
-        uses: Aoidos-Games/aoidos-kit/.github/actions/cargo-tool-cache@3f533369b355716f67163d22db8f3137b558adc5
+        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@91ad94673447dcf4463fb9b5e417443d4750df52
         with:
           tool: stylua
           lock-file: crates/xtask/src/tools/lock.rs
@@ -154,7 +155,7 @@ jobs:
           cache-hit: ${{ steps.stylua-cache.outputs.cache-hit }}
 
       - if: ${{ !cancelled() }}
-        uses: Aoidos-Games/aoidos-kit/.github/actions/cargo-tool-cache@3f533369b355716f67163d22db8f3137b558adc5
+        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@91ad94673447dcf4463fb9b5e417443d4750df52
         with:
           tool: luau-lsp
           lock-file: crates/xtask/src/tools/lock.rs
@@ -163,14 +164,14 @@ jobs:
           cache-hit: ${{ steps.luau-lsp-cache.outputs.cache-hit }}
 
       - if: ${{ !cancelled() }}
-        uses: Aoidos-Games/aoidos-kit/.github/actions/cargo-tool-cache@3f533369b355716f67163d22db8f3137b558adc5
+        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@91ad94673447dcf4463fb9b5e417443d4750df52
         with:
           tool: cargo-deny
           mode: save
           cache-hit: ${{ steps.deny-cache.outputs.cache-hit }}
 
       - if: success()
-        uses: Aoidos-Games/aoidos-kit/.github/actions/rust-deps-cache@3f533369b355716f67163d22db8f3137b558adc5
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@91ad94673447dcf4463fb9b5e417443d4750df52
         with:
           profile: nightly-lint
           mode: save
@@ -187,13 +188,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: Aoidos-Games/aoidos-kit/.github/actions/project-toolchain@3f533369b355716f67163d22db8f3137b558adc5
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@91ad94673447dcf4463fb9b5e417443d4750df52
 
       - uses: ./.github/actions/linux-desktop-prereqs
         with:
           smoke: "true"
 
-      - uses: Aoidos-Games/aoidos-kit/.github/actions/rust-deps-cache@3f533369b355716f67163d22db8f3137b558adc5
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@91ad94673447dcf4463fb9b5e417443d4750df52
         with:
           profile: ci-check
 
@@ -259,13 +260,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: Aoidos-Games/aoidos-kit/.github/actions/project-toolchain@3f533369b355716f67163d22db8f3137b558adc5
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@91ad94673447dcf4463fb9b5e417443d4750df52
         with:
           components: ${{ matrix.command == 'coverage' && 'llvm-tools' || '' }}
 
       - id: tool-cache
         if: matrix.tool != ''
-        uses: Aoidos-Games/aoidos-kit/.github/actions/cargo-tool-cache@3f533369b355716f67163d22db8f3137b558adc5
+        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@91ad94673447dcf4463fb9b5e417443d4750df52
         with:
           tool: ${{ matrix.tool }}
           lock-file: ${{ matrix.lock_file }}
@@ -292,7 +293,7 @@ jobs:
           retention-days: 30
 
       - if: ${{ !cancelled() && matrix.tool != '' }}
-        uses: Aoidos-Games/aoidos-kit/.github/actions/cargo-tool-cache@3f533369b355716f67163d22db8f3137b558adc5
+        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@91ad94673447dcf4463fb9b5e417443d4750df52
         with:
           tool: ${{ matrix.tool }}
           lock-file: ${{ matrix.lock_file }}

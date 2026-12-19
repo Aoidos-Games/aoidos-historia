@@ -4,11 +4,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use aoidos_xtask::diagnostics::{self as kit, MiriSpec};
 use serde_json::Value;
+use yuki_xtask::diagnostics::{self as kit, MiriHome, MiriMode, MiriSpec};
 
 use crate::paths::{self, ASAN_PACKAGES, Project};
-use crate::tools::{LLVM_COV, install_lock};
+use crate::tools::install_lock;
 use crate::{Result, command};
 
 const LINE_BASELINE: f64 = 85.0;
@@ -20,12 +20,12 @@ const MIRI_SPEC: MiriSpec<'_> = MiriSpec {
 };
 
 pub(crate) fn dependency_audit(project: &Project) -> Result {
-    kit::dependency_audit_locked(project.kit(), "deny.toml")
+    kit::dependency_audit(project.kit(), "deny.toml")
 }
 
-pub(crate) fn miri(project: &Project) -> Result {
+pub(crate) fn miri(project: &Project, mode: MiriMode, home: MiriHome) -> Result {
     // 执行领域和工具单测，嵌入 Luau VM 的测试由 AddressSanitizer 原生执行。
-    kit::miri_locked(project.kit(), &MIRI_SPEC)
+    home.run(project.kit(), mode, &MIRI_SPEC)
 }
 
 pub(crate) fn sanitize(project: &Project) -> Result {
@@ -38,8 +38,7 @@ pub(crate) fn coverage(project: &Project) -> Result {
     let _lock = install_lock(project, "coverage")?;
     let (directory, report_path, summary_path) = prepare_coverage_paths(project)?;
 
-    kit::ensure_rustup_components(project.kit(), toolchain, &["llvm-tools"])?;
-    let tool = LLVM_COV.install(project.kit())?;
+    let tool = kit::prepare_coverage(project.kit())?;
     let mut cargo = cargo_on(project, toolchain);
     let metadata = crate::metadata::load_no_deps_with(&mut cargo)?;
 

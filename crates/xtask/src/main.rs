@@ -24,11 +24,11 @@ use tools::Tool;
 
 pub(crate) type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-const USAGE: &str = "cargo bootstrap [all|stylua|luau-lsp] | cargo format [--check] [--changed] | cargo lint [clippy|luau|layering|scenarios|negative-luau] --check [--changed|--package <crate>] | cargo scenario check <路径> | cargo quality | cargo test-plan [--ci|--base <ref>] | cargo test-scope [l1|l2|all] [--base <ref>] | cargo verify-changed [--base <ref>] | cargo run --locked -p xtask -- test-rust <JSON|--workspace> | cargo ub-check | cargo sanitize | cargo coverage | cargo luau-coverage | cargo performance [--samples 1..=1000] | cargo dependency-audit | cargo hooks install";
+const USAGE: &str = "cargo bootstrap [all|stylua|luau-lsp] | cargo provision [--cache-info] [--quality] [--coverage] [--miri] | cargo format [--check] [--changed] | cargo lint [clippy|luau|layering|scenarios|negative-luau] --check [--changed|--package <crate>] | cargo scenario check <路径> | cargo quality | cargo test-plan [--ci|--base <ref>] | cargo test-scope [l1|l2|all] [--base <ref>] | cargo verify-changed [--base <ref>] | cargo run --locked -p xtask -- test-rust <JSON|--workspace> | cargo ub-check [--quick] [--isolated] | cargo sanitize | cargo coverage | cargo luau-coverage | cargo performance [--samples 1..=1000] | cargo dependency-audit | cargo hooks install";
 
 fn main() -> ExitCode {
     let arguments = env::args_os().skip(1).collect::<Vec<_>>();
-    aoidos_xtask::report_exit(dispatch(&arguments))
+    yuki_xtask::report_exit(dispatch(&arguments))
 }
 
 fn dispatch(arguments: &[OsString]) -> Result {
@@ -61,6 +61,7 @@ fn dispatch(arguments: &[OsString]) -> Result {
     match args.as_slice() {
         [command, rest @ ..] => match *command {
             "bootstrap" => dispatch_bootstrap(&project, rest),
+            "provision" => run_provision(&project, rest),
             "format" => dispatch_format(&project, rest),
             "lint" => dispatch_lint(&project, rest),
             "quality" if rest.is_empty() => {
@@ -69,7 +70,24 @@ fn dispatch(arguments: &[OsString]) -> Result {
                 checks::scenarios(&project)?;
                 checks::test(&project)
             }
-            "ub-check" if rest.is_empty() => diagnostics::miri(&project),
+            "ub-check" => {
+                let mut mode = yuki_xtask::diagnostics::MiriMode::Full;
+                let mut home = yuki_xtask::diagnostics::MiriHome::Shared;
+                for flag in rest {
+                    match *flag {
+                        "--quick" if mode == yuki_xtask::diagnostics::MiriMode::Full => {
+                            mode = yuki_xtask::diagnostics::MiriMode::Quick;
+                        }
+                        "--isolated" if home == yuki_xtask::diagnostics::MiriHome::Shared => {
+                            home = yuki_xtask::diagnostics::MiriHome::Isolated;
+                        }
+                        _ => {
+                            return Err(format!("未知或重复 ub-check 参数：{flag}\n{USAGE}").into());
+                        }
+                    }
+                }
+                diagnostics::miri(&project, mode, home)
+            }
             "sanitize" if rest.is_empty() => diagnostics::sanitize(&project),
             "coverage" if rest.is_empty() => diagnostics::coverage(&project),
             "luau-coverage" if rest.is_empty() => luau_coverage::run(&project),
@@ -101,6 +119,53 @@ enum LintTarget {
     Layering,
     Scenarios,
     NegativeLuau,
+}
+
+fn run_provision(project: &Project, args: &[&str]) -> Result {
+    use yuki_xtask::diagnostics::MiriHome;
+    use yuki_xtask::provision::{Provision, Tool as ProvisionTool};
+    use yuki_xtask::tools::CARGO_DENY;
+
+    let mut plan = Provision::new(project.kit());
+    let mut cache_info = false;
+    for flag in args {
+        let tool = match *flag {
+            "--cache-info" => {
+                if cache_info {
+                    return Err(format!("重复的 provision 参数：{flag}").into());
+                }
+                cache_info = true;
+                continue;
+            }
+            "--quality" => ProvisionTool::Cargo(CARGO_DENY),
+            "--coverage" => ProvisionTool::Coverage,
+            "--miri" => ProvisionTool::Miri(MiriHome::Isolated),
+            _ => return Err(format!("未知或重复 provision 参数：{flag}\n{USAGE}").into()),
+        };
+        if plan.tools().contains(&tool) {
+            return Err(format!("重复的 provision 参数：{flag}").into());
+        }
+        plan = plan.require(tool);
+    }
+    if cache_info {
+        let [tool] = plan.tools() else {
+            return Err("--cache-info 需要且仅接受一个工具".into());
+        };
+        let cache = tool.cache(project.kit())?.ok_or("没有独立缓存")?;
+        let path = cache.directory.strip_prefix(project.root())?;
+        println!("key={}\npath={}", cache.key, path.display());
+        return Ok(());
+    }
+    plan.run_each(|item| {
+        eprintln!(
+            "{:?}，本地命中={}，准备耗时={:?}",
+            item.tool,
+            item.cached
+                .map_or("由工具链管理", |hit| if hit { "是" } else { "否" }),
+            item.elapsed
+        );
+        Ok(())
+    })
 }
 
 fn parse_bootstrap_args(rest: &[&str]) -> Result<BootstrapTarget> {

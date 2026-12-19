@@ -224,7 +224,7 @@ pub(super) fn verify_changed(project: &Project, arguments: &[&str]) -> Result {
 const DESKTOP_FEATURE_PACKAGES: &[&str] = &["historia-bevy"];
 
 fn lint_clippy_workspace(project: &Project) -> Result {
-    aoidos_xtask::run_clippy_locked(project.kit(), &[], DESKTOP_FEATURE_PACKAGES)
+    yuki_xtask::run_clippy_locked(project.kit(), &[], DESKTOP_FEATURE_PACKAGES)
 }
 
 fn lint_clippy_packages(project: &Project, packages: &BTreeSet<String>) -> Result {
@@ -233,7 +233,7 @@ fn lint_clippy_packages(project: &Project, packages: &BTreeSet<String>) -> Resul
         return Ok(());
     }
     let selected: Vec<String> = packages.iter().cloned().collect();
-    aoidos_xtask::run_clippy_locked(project.kit(), &selected, DESKTOP_FEATURE_PACKAGES)
+    yuki_xtask::run_clippy_locked(project.kit(), &selected, DESKTOP_FEATURE_PACKAGES)
 }
 
 fn lint_luau_all(project: &Project) -> Result {
@@ -286,11 +286,11 @@ fn run_rust_packages_set(project: &Project, packages: &BTreeSet<String>) -> Resu
         return Ok(());
     }
     let selected: Vec<String> = packages.iter().cloned().collect();
-    aoidos_xtask::run_rust_tests_locked(project.kit(), &selected, DESKTOP_FEATURE_PACKAGES)
+    yuki_xtask::run_rust_tests_locked(project.kit(), &selected, DESKTOP_FEATURE_PACKAGES)
 }
 
 fn test_workspace(project: &Project) -> Result {
-    aoidos_xtask::run_rust_tests_locked(project.kit(), &[], DESKTOP_FEATURE_PACKAGES)
+    yuki_xtask::run_rust_tests_locked(project.kit(), &[], DESKTOP_FEATURE_PACKAGES)
 }
 
 pub(super) fn scenario(path: &Path) -> Result {

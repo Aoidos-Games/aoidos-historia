@@ -1,7 +1,7 @@
 #![allow(clippy::expect_used, reason = "拒绝用例需要断言并检查错误")]
 
-use aoidos_xtask::layering::{LayerSpec, LayeringPolicy, validate_metadata};
 use serde_json::{Value, json};
+use yuki_xtask::layering::{LayerSpec, LayeringPolicy, validate_metadata};
 
 use super::{POLICY, validate_historia_rules};
 use crate::metadata::parse_workspace_metadata;
@@ -100,11 +100,20 @@ fn allows_bevy_only_in_registered_adapters_and_matches_real_package_names() {
         member("xtask", &[dev]),
     ]);
 
-    let error = validate_cargo_metadata(&graph, &POLICY).expect_err("应拒绝适配器之外的 Bevy 依赖");
+    let mut errors = Vec::new();
+    if let Err(err) = validate_cargo_metadata(&graph, &POLICY) {
+        errors.push(err);
+    }
+    let parsed =
+        crate::metadata::parse_workspace_metadata(&graph).expect("fixture metadata should parse");
+    if let Err(err) = validate_historia_rules(&parsed) {
+        errors.push(err);
+    }
+    let error = errors.join("\n");
     for diagnostic in [
         "historia-core (L1) -> bevy（normal, rename = display）",
         "historia-workshop (L3) -> bevy_ui（build, optional, target = cfg(windows), rename = display-ui）",
-        "xtask (L5) -> bevy_ui（dev）",
+        "xtask -> bevy_ui（dev）",
     ] {
         assert!(
             error.contains(diagnostic),
@@ -132,7 +141,6 @@ fn rejects_aoidos_to_historia_even_if_registered_or_external() {
         ],
         forbidden_engine_prefixes: &["bevy"],
         max_engine_free_rank: 3,
-        engine_adapters: &[],
         forbidden_product_prefixes: &["historia-"],
     };
     let local = dependency("historia-core");
@@ -147,12 +155,20 @@ fn rejects_aoidos_to_historia_even_if_registered_or_external() {
         member("aoidos-game", &[local, external, registry]),
     ]);
 
-    let error =
-        validate_cargo_metadata(&graph, &TEST_POLICY).expect_err("应拒绝旧命名空间对新包的依赖");
+    let mut errors = Vec::new();
+    if let Err(err) = validate_cargo_metadata(&graph, &TEST_POLICY) {
+        errors.push(err);
+    }
+    let parsed =
+        crate::metadata::parse_workspace_metadata(&graph).expect("fixture metadata should parse");
+    if let Err(err) = validate_historia_rules(&parsed) {
+        errors.push(err);
+    }
+    let error = errors.join("\n");
     for diagnostic in [
-        "aoidos-game (L2) -> historia-core（normal）",
-        "aoidos-game (L2) -> historia-core（build, optional, target = cfg(unix)）",
-        "aoidos-game (L2) -> historia-script（dev, rename = script）",
+        "aoidos-game -> historia-core（normal）",
+        "aoidos-game -> historia-core（build, optional, target = cfg(unix)）",
+        "aoidos-game -> historia-script（dev, rename = script）",
     ] {
         assert!(
             error.contains(diagnostic),

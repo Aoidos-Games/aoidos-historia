@@ -32,7 +32,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: Aoidos-Games/aoidos-kit/.github/actions/project-toolchain@3f533369b355716f67163d22db8f3137b558adc5
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@91ad94673447dcf4463fb9b5e417443d4750df52
         with:
           components: "rustfmt,clippy"
           restore-downloads: "false"

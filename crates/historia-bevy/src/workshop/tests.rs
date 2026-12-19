@@ -22,7 +22,7 @@ fn update_until(app: &mut App, ready: impl Fn(&World) -> bool) -> Result<(), Box
         if ready(app.world()) {
             return Ok(());
         }
-        thread::sleep(Duration::from_millis(5));
+        thread::sleep(Duration::from_millis(1));
     }
     let diagnostic = app
         .world()

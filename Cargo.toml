@@ -14,9 +14,10 @@ edition = "2024"
 license = "Apache-2.0"
 
 [workspace.dependencies]
-aoidos-foundation = { git = "https://github.com/Aoidos-Games/aoidos-kit.git", rev = "3f533369b355716f67163d22db8f3137b558adc5" }
-aoidos-platform = { git = "https://github.com/Aoidos-Games/aoidos-kit.git", rev = "3f533369b355716f67163d22db8f3137b558adc5" }
-aoidos-xtask = { git = "https://github.com/Aoidos-Games/aoidos-kit.git", rev = "3f533369b355716f67163d22db8f3137b558adc5" }
+aoidos-foundation = { git = "https://github.com/Aoidos-Games/aoidos-kit.git", rev = "c873ef88fa177018340c0022f6386b0d2dccd56d", version = "=0.1.0" }
+aoidos-platform = { git = "https://github.com/Aoidos-Games/aoidos-kit.git", rev = "c873ef88fa177018340c0022f6386b0d2dccd56d", version = "=0.1.0" }
+yuki-platform = { git = "https://github.com/Yuki-Nagori/yuki-kit", rev = "91ad94673447dcf4463fb9b5e417443d4750df52", version = "=0.1.0" }
+yuki-xtask = { git = "https://github.com/Yuki-Nagori/yuki-kit", rev = "91ad94673447dcf4463fb9b5e417443d4750df52", version = "=0.1.0" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
