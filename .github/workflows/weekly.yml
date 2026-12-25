@@ -34,7 +34,7 @@ jobs:
           persist-credentials: false
 
       - id: toolchain
-        uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
 
       - if: runner.os == 'Linux'
         uses: ./.github/actions/linux-desktop-prereqs
@@ -66,7 +66,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@91ad94673447dcf4463fb9b5e417443d4750df52
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
           components: "rustfmt,clippy"
 
@@ -188,7 +188,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@91ad94673447dcf4463fb9b5e417443d4750df52
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
 
       - uses: ./.github/actions/linux-desktop-prereqs
         with:
@@ -260,7 +260,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@91ad94673447dcf4463fb9b5e417443d4750df52
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
           components: ${{ matrix.command == 'coverage' && 'llvm-tools' || '' }}
 
