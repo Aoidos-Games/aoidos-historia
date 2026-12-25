@@ -90,7 +90,7 @@ jobs:
 
       - id: stylua-cache
         if: needs.changes.outputs.luau_format == 'true' || needs.changes.outputs.luau_format_all == 'true' || needs.changes.outputs.full_scope == 'true'
-        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
           tool: stylua
           lock-file: crates/xtask/src/tools/lock.rs
@@ -109,7 +109,7 @@ jobs:
         run: cargo format --changed --check
 
       - if: ${{ !cancelled() && (needs.changes.outputs.luau_format == 'true' || needs.changes.outputs.luau_format_all == 'true' || needs.changes.outputs.full_scope == 'true') }}
-        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
           tool: stylua
           lock-file: crates/xtask/src/tools/lock.rs
@@ -180,7 +180,7 @@ jobs:
 
       - id: luau-lsp-cache
         if: needs.changes.outputs.luau_lint == 'true' || needs.changes.outputs.negative_luau == 'true'
-        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
           tool: luau-lsp
           lock-file: crates/xtask/src/tools/lock.rs
@@ -188,7 +188,7 @@ jobs:
 
       - id: stylua-cache
         if: needs.changes.outputs.negative_luau == 'true'
-        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
           tool: stylua
           lock-file: crates/xtask/src/tools/lock.rs
@@ -230,7 +230,7 @@ jobs:
         run: cargo lint negative-luau --check
 
       - if: ${{ !cancelled() && (needs.changes.outputs.luau_lint == 'true' || needs.changes.outputs.negative_luau == 'true') }}
-        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
           tool: luau-lsp
           lock-file: crates/xtask/src/tools/lock.rs
@@ -239,7 +239,7 @@ jobs:
           cache-hit: ${{ steps.luau-lsp-cache.outputs.cache-hit }}
 
       - if: ${{ !cancelled() && needs.changes.outputs.negative_luau == 'true' }}
-        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
           tool: stylua
           lock-file: crates/xtask/src/tools/lock.rs
@@ -261,7 +261,7 @@ jobs:
       - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@91ad94673447dcf4463fb9b5e417443d4750df52
 
       - id: deny-cache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
           tool: cargo-deny
 
@@ -270,7 +270,7 @@ jobs:
         run: cargo dependency-audit
 
       - if: ${{ !cancelled() }}
-        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
           tool: cargo-deny
           mode: save
@@ -402,7 +402,7 @@ jobs:
           profile: ci-check
 
       - id: stylua-cache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
           tool: stylua
           lock-file: crates/xtask/src/tools/lock.rs
@@ -429,7 +429,7 @@ jobs:
           git hook run pre-push
 
       - if: ${{ !cancelled() }}
-        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
           tool: stylua
           lock-file: crates/xtask/src/tools/lock.rs
