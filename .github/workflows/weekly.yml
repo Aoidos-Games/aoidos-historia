@@ -40,7 +40,7 @@ jobs:
         uses: ./.github/actions/linux-desktop-prereqs
 
       - id: deps-cache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
           profile: nightly-tests
 
@@ -49,7 +49,7 @@ jobs:
         run: cargo run --quiet --locked --package xtask -- test-rust --workspace
 
       - if: success()
-        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
           profile: nightly-tests
           mode: save
@@ -73,7 +73,7 @@ jobs:
       - uses: ./.github/actions/linux-desktop-prereqs
 
       - id: deps-cache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
           profile: nightly-lint
 
@@ -171,7 +171,7 @@ jobs:
           cache-hit: ${{ steps.deny-cache.outputs.cache-hit }}
 
       - if: success()
-        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
           profile: nightly-lint
           mode: save
@@ -194,7 +194,7 @@ jobs:
         with:
           smoke: "true"
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
           profile: ci-check
 
