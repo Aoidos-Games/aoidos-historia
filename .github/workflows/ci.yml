@@ -84,7 +84,7 @@ jobs:
         with:
           components: "rustfmt"
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
           profile: ci-check
 
@@ -140,7 +140,7 @@ jobs:
         uses: ./.github/actions/linux-desktop-prereqs
 
       - id: deps-cache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
           profile: ci-clippy
 
@@ -151,7 +151,7 @@ jobs:
         run: cargo lint clippy --package "$CLIPPY_PACKAGE" --check
 
       - if: success() && matrix.package == 'historia-bevy'
-        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
           profile: ci-clippy
           mode: save
@@ -174,7 +174,7 @@ jobs:
 
       - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@91ad94673447dcf4463fb9b5e417443d4750df52
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
           profile: ci-check
 
@@ -289,7 +289,7 @@ jobs:
 
       - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@91ad94673447dcf4463fb9b5e417443d4750df52
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
           profile: ci-check
 
@@ -319,7 +319,7 @@ jobs:
         uses: ./.github/actions/linux-desktop-prereqs
 
       - id: deps-cache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
           profile: ci-check
 
@@ -330,7 +330,7 @@ jobs:
         run: cargo run --quiet --locked --package xtask -- test-rust "[\"$TEST_PACKAGE\"]"
 
       - if: success() && needs.changes.outputs.full_tests == 'true' && matrix.package == 'historia-bevy'
-        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
           profile: ci-check
           mode: save
@@ -363,7 +363,7 @@ jobs:
         uses: ./.github/actions/linux-desktop-prereqs
 
       - id: deps-cache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
           profile: ci-check
 
@@ -374,7 +374,7 @@ jobs:
         run: cargo run --quiet --locked --package xtask -- test-rust "[\"$TEST_PACKAGE\"]"
 
       - if: success() && needs.changes.outputs.full_tests == 'true' && matrix.package == 'historia-bevy'
-        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
           profile: ci-check
           mode: save
@@ -397,7 +397,7 @@ jobs:
         with:
           components: "rustfmt"
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
           profile: ci-check
 
@@ -538,7 +538,7 @@ jobs:
       - uses: ./.github/actions/linux-desktop-prereqs
 
       - id: deps-cache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
           profile: ci-check
 
@@ -547,7 +547,7 @@ jobs:
         run: cargo run --quiet --locked --package xtask -- test-rust --workspace
 
       - if: success()
-        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@68cf9869e3d59fe74c8d3a3da5dca7ac5ece9ed1
         with:
           profile: ci-check
           mode: save
