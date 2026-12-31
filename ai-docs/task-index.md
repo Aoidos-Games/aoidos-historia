@@ -62,3 +62,4 @@
 | 038 | [本地桌面流程回归](task/038-local-desktop-flows.md) | `done` | 004、005、012、017、029 | 按需走真实 Bevy 按钮、三语恢复与工坊试玩，默认忽略 |
 | 039 | [多核路线与模拟规模基准](task/039-multicore-foundation.md) | `done` | 015、027 | 用 `yuki-perf` 区分回调、克隆和逐意图尾耗时，核对回放与恢复 |
 | 040 | [意图原子提交与撤销日志](task/040-intent-undo-log.md) | `done` | 011、039 | 只记录本次修改，失败时恢复队列、状态、随机序列与选择来源 |
+| 041 | [Luau 只读上下文增量同步](task/041-luau-context-cache.md) | `done` | 040 | 同一 VM 复用有连续版本的普通表，验证回滚、跨会话与恢复 |

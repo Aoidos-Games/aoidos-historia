@@ -3,6 +3,10 @@ use std::error::Error;
 
 use crate::{Fact, Id, Minute};
 
+mod updates;
+pub(crate) use updates::ContextTracker;
+pub use updates::{ContextRevision, ContextUpdate};
+
 /// 交给规则求值的领域事件。`source` 为安排或委派该事件的事件标识。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Event {
@@ -126,4 +130,16 @@ pub trait Rules {
 
     /// 根据事件和只读上下文生成直接或委派的结果。求值失败时，会话回滚本条意图的全部变更。
     fn evaluate(&mut self, event: &Event, context: Context<'_>) -> RuleEvaluation<Self::Error>;
+
+    /// 会话求值入口。默认实现将本次完整上下文交给 [`Self::evaluate`]。
+    ///
+    /// 缓存消费者须先用 [`ContextUpdate::follows`] 核对前一版本，失配时从完整上下文重建。
+    /// 包装规则若要保留增量信息，需将事件和更新一同转发。
+    fn evaluate_updated(
+        &mut self,
+        event: &Event,
+        update: ContextUpdate<'_>,
+    ) -> RuleEvaluation<Self::Error> {
+        self.evaluate(event, update.context())
+    }
 }

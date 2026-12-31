@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::model::DeclarationView;
+use crate::rules::ContextTracker;
 use crate::{
     ApplyError, ChoiceInstance, DomainError, Event, Fact, Id, Intent, Minute, Phase, Rules,
     Snapshot, TraceStep, TriggerRules, World,
@@ -53,6 +54,7 @@ pub(super) struct ChoiceOrigin {
 
 #[derive(Debug)]
 struct State {
+    context: ContextTracker,
     snapshot: Snapshot,
     queue: EventQueue,
     next_choice: ChoiceInstance,
@@ -98,6 +100,7 @@ impl Session {
                 triggers,
             },
             state: State {
+                context: ContextTracker::default(),
                 snapshot: Snapshot {
                     minute: Minute(0),
                     facts: world.facts,
