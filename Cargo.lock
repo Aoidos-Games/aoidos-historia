@@ -5486,6 +5486,9 @@ dependencies = [
 name = "yuki-platform"
 version = "0.1.0"
 source = "git+https://github.com/Yuki-Nagori/yuki-kit?rev=062d71e5af5fd088141829ed5a54e9a0571c85ff#062d71e5af5fd088141829ed5a54e9a0571c85ff"
+dependencies = [
+ "libc",
+]
 
 [[package]]
 name = "yuki-xtask"

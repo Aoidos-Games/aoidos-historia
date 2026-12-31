@@ -1,6 +1,8 @@
 //! 桌面启动入口与会话插件装配。
 
 mod config;
+#[cfg(any(unix, windows))]
+mod crash_log;
 mod desktop_host;
 mod desktop_smoke;
 #[cfg(feature = "workshop")]
@@ -44,11 +46,18 @@ const USAGE: &str = "aoidos-historia [--config <文件>] [--scenarios <目录>] 
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    if matches!(args.as_slice(), [flag] if flag == "--help" || flag == "-h") {
+    start(&args, run)
+}
+
+fn start(
+    args: &[OsString],
+    run: impl FnOnce(Launch, UserConfig, Option<&Path>) -> AppExit,
+) -> ExitCode {
+    if matches!(args, [flag] if flag == "--help" || flag == "-h") {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
     }
-    if matches!(args.as_slice(), [flag] if flag == "--licenses") {
+    if matches!(args, [flag] if flag == "--licenses") {
         println!(
             "{}",
             concat!(
@@ -60,7 +69,7 @@ fn main() -> ExitCode {
         );
         return ExitCode::SUCCESS;
     }
-    let mut launch = match parse_args(&args) {
+    let mut launch = match parse_args(args) {
         Ok(launch) => launch,
         Err(error) => {
             eprintln!("{error}\n{USAGE}");
@@ -75,6 +84,9 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // 即时退出路径不创建日志。图形后端和脚本宿主初始化前先安装原生处理器。
+    #[cfg(any(unix, windows))]
+    crash_log::install();
     match run(launch, config, config_path.as_deref()) {
         AppExit::Success => ExitCode::SUCCESS,
         AppExit::Error(code) => ExitCode::from(code.get()),
