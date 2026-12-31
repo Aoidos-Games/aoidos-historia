@@ -40,8 +40,8 @@
 | 016 | [可复用引擎边界与工坊隔离](task/016-reusable-engine-boundaries.md) | `done` | 002、005、012 | 纯 Rust 会话宿主、显式启用的独立工坊、依赖门禁与拆仓路线（合入 PR #37） |
 | 017 | [桌面本地化、诊断与用户配置](task/017-desktop-localization-and-configuration.md) | `implemented` | 008、016 | 工坊三语、错误与字体策略、存档兼容文档、统一日志和配置 |
 | 018 | [空间基础与第一人称灰盒](task/018-first-person-graybox.md) | `implemented` | 016 | 米制数学、资源标识设计和独立灰盒入口 |
-| 019 | [历史锚点与表现设计](task/019-historical-anchor-design.md) | `implemented` | 011、018 | 土伦锚点草案、事件投影、演出指令与地图图层 |
-| 020 | [历史锚点运行时与土伦叙事首片](task/020-historical-anchor-runtime.md) | `implemented` | 011、013、019 | API v3 窗口与结局、逐节点推进、三语土伦首片 |
+| 019 | [历史锚点与表现设计](task/019-historical-anchor-design.md) | `done` | 011、018 | 土伦锚点草案、事件投影、演出指令与地图图层 |
+| 020 | [历史锚点运行时与土伦叙事首片](task/020-historical-anchor-runtime.md) | `done` | 011、013、019 | API v3 窗口与结局、逐节点推进、三语土伦首片 |
 | 021 | [L1 跨平台基础层 aoidos-platform](task/021-platform-abstraction-crate.md) | `done` | 016 | 纯标准库 L1 跨平台 crate，收口可移植路径、目录边界、换行规范化与系统标准目录 |
 | 022 | [接入组织基础库 aoidos-kit 并清理本地 L1 副本](task/022-adopt-aoidos-kit.md) | `done` | 016、018、021 | `aoidos-platform`、`aoidos-foundation` 与 `aoidos-xtask` 切换至 `Aoidos-Games/aoidos-kit` 锁定提交、清理本地副本并收薄 `xtask` 重复实现与单测 |
 | 023 | [桌面端进程崩溃日志接入](task/023-desktop-crash-reporting.md) | `implemented` | 022 | 启动前安装原生崩溃日志，隔离验证日志路径及原始退出状态 |
@@ -57,3 +57,5 @@
 | 033 | [人物与世界模型设计](task/033-people-and-world-design.md) | `done` | 030、031、032 | 声明生成事实、单向关系与地点日程的实施范围 |
 | 034 | [历法、纪事与对话设计](task/034-narrative-dates-design.md) | `done` | 030、031、033 | 历法门槛、纪事参数、静态对话、三语术语与史料边界 |
 | 035 | [锚点结局与偏离回看设计](task/035-anchor-outcomes-design.md) | `done` | 020、030、031、033、034 | 三类结局、接替后续、证据发布校验及偏离度量约束 |
+| 036 | [土伦首片逐选择恢复与验收](task/036-toulon-replay-acceptance.md) | `done` | 019、020、025、031 至 035 | 九条路线固定种子重放、逐选择恢复及后续归属 |
+| 037 | [土伦场景演出与图层接入](task/037-toulon-presentation.md) | `planned` | 018、032、036 | 以已提交结果驱动地点与图层，按实际行动入口验证降级和恢复 |
