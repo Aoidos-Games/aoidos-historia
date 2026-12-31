@@ -10,7 +10,9 @@
 | 构建、生成物、日志、覆盖率和包 | `target/`、`artifacts/` 或明确的输出目录 |
 | 凭据、本地偏好、用户存档和环境变量文件 | 留在个人环境或应用数据目录 |
 
-文本默认 UTF-8/LF，字节级夹具保留原字节。添加忽略规则同时核对应忽略和应保留路径，用 `git check-ignore -v --no-index` 验证已跟踪文件的情况。规则尽量限于明确的产物目录，保留源码和清单。生成物归其生产工具管理，`cargo clean` 仅清 Cargo 构建输出。
+文本默认 UTF-8，仓库通过 [`.gitattributes`](../../.gitattributes) 的 `* text=auto eol=lf` 让 Git 识别文本并按 LF 检出。需要保持原始字节的文本夹具按具体路径声明 `-text`。已有工作区中的文件以编辑器实际保存的字节为准。[Git 行尾属性](https://git-scm.com/docs/gitattributes)
+
+添加忽略规则同时核对应忽略和应保留路径，用 `git check-ignore -v --no-index` 验证已跟踪文件的情况。规则尽量限于明确的产物目录，保留源码和清单。生成物归其生产工具管理，`cargo clean` 仅清 Cargo 构建输出。
 
 ## 文档维护
 

@@ -70,3 +70,4 @@
 | 046 | [桌面候选手动演练](task/046-desktop-rehearsal.md) | `implemented` | 045 | 绑定主分支提交、同轮构建、下载回读与待验收交接记录 |
 | 047 | [会话宿主的加载与存档状态](task/047-session-host-operations.md) | `done` | 029、043 | 互斥处理加载取消、槽位检查与写入，保留断线后的回执 |
 | 048 | [CI 工具与桌面依赖缓存拆分](task/048-ci-tools-cache.md) | `implemented` | 009、026、027 | 根据实际编译内容选择依赖缓存，验证发布顺序与恢复成本 |
+| 049 | [跨平台文本统一检出 LF](task/049-workspace-lf.md) | `done` | 009、048 | 统一三个仓库的 Git 行尾规则，复核脚本语法、剧本内容和二进制资源 |
