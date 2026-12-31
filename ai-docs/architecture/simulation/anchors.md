@@ -30,6 +30,6 @@
 
 ## 与呈现的边界
 
-日历映射归剧本与呈现层。适配器把到场或选择转为剧本事件，锚点用模拟分钟和领域状态判断资格。
+日历映射归剧本与呈现层。适配器提交会话意图，由会话向规则派发事件。锚点用模拟分钟和领域状态判断资格。当前叙事首片用到场选项表达参与机会，第一人称入口见[行动规划](player-actions.md)。
 
 [资产标识与引用](../foundation/asset-identity.md) · [第一人称灰盒](../application/graybox.md) · [历史场景表现](../application/historical-presentation.md)
