@@ -178,14 +178,23 @@ fn run(launch: Launch, config: UserConfig, config_path: Option<&Path>) -> AppExi
             tracing::warn!(config = %path.display(), field, "Ignoring unknown configuration field");
         }
     }
+    configure_desktop(
+        &mut app,
+        host,
+        desktop_host::StartupScenario {
+            path: scenario,
+            scene: launch.scene,
+        },
+    );
+    app.run()
+}
+
+fn configure_desktop(app: &mut App, host: Host, startup: desktop_host::StartupScenario) {
     app.insert_resource(ClearColor(Color::srgb(0.12, 0.10, 0.08)))
         .init_state::<Page>()
         .init_resource::<ui::Actions>()
         .insert_non_send(host)
-        .insert_resource(desktop_host::StartupScenario {
-            path: scenario,
-            scene: launch.scene,
-        });
+        .insert_resource(startup);
     #[cfg(feature = "workshop")]
     app.add_plugins(workshop::WorkshopPlugin);
     app.add_systems(PreStartup, theme::load_fonts)
@@ -207,13 +216,14 @@ fn run(launch: Launch, config: UserConfig, config_path: Option<&Path>) -> AppExi
                 desktop_host::smoke,
             )
                 .chain(),
-        )
-        .run()
+        );
 }
 
 #[cfg(test)]
 mod tests {
     #![allow(clippy::expect_used)]
+
+    mod desktop_flows;
 
     use super::*;
 

@@ -37,6 +37,17 @@ tests/
 
 执行入口见[Cargo 工具链](toolchain.md)，评审流程见[验证与评审](validation-and-review.md)。
 
+## 本地桌面流程
+
+[跨页面测试](../../crates/historia-bevy/src/tests/desktop_flows.rs)默认忽略，只在本地显式运行。CI 不执行这组交互流程。现有每周 Linux 窗口冒烟、无窗口单元测试和内存诊断保持原有范围。
+
+```sh
+cargo test --locked -p historia-bevy --bin aoidos-historia desktop_flows:: -- --ignored
+cargo test --locked -p historia-bevy --all-features --bin aoidos-historia desktop_flows:: -- --ignored
+```
+
+默认构建应运行 1 项，全部功能应运行 2 项。按模块过滤以免连带运行其他忽略项。测试只读仓库剧本，存档与工坊生成的模组使用独立临时目录。通过 `App::update`、`Activate` 和可编辑文本驱动[真实的页面与调度](bevy.md#渲染资源与验证)，按状态、按钮和文本等待后台结果。无需桌面显示服务。原生焦点、鼠标命中、窗口缩放、排版与字形仍属单独的窗口验收。
+
 ## 覆盖率基准
 
 全 workspace 的第一方 Rust 生产代码采用 **85% 行覆盖率**作为基准。`cargo coverage` 汇总全部 workspace crate，同时产出按 crate 的数据及与 85% 的差值；通过 LLVM 文件正则（`--ignore-filename-regex` 排除 `tests/` 目录与 `test.rs` / `tests.rs`）及工作区包路径匹配，排除独立测试源码、构建生成物与第三方代码，并逐项记录理由和复查条件。需要从覆盖率排除的单元测试放在独立的 `module/tests.rs` 或 `tests.rs`；同文件内联 `#[cfg(test)]` 模块的测试行仍计入所属源文件统计。第一期给出可重复的基线，是否作为阻断门槛由实测结果和单独决策决定。
