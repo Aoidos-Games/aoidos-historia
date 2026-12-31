@@ -6,4 +6,4 @@
 
 给运行命令追加 `-- --smoke` 可验证窗口渲染。冒烟路径依次穿过区域、抵住外墙并返回穿过区域，核对 HUD 中唯一的抵达记录并通过 GPU 回读验证窗口有画面。窗口命令需要兼容的图形适配器和可用的桌面显示环境。无窗口环境可以运行 `cargo test --locked -p historia-bevy --features graybox --bin aoidos-graybox`，验证碰撞、相机映射、区域进入、重复经过和 HUD 文本更新。
 
-灰盒借助区域进入验证离散意图与表现反馈的连接。历史剧本沿用已有的资产映射边界，锚点和历史场景分别维护各自的契约。[资产标识与引用](../foundation/asset-identity.md) · [历史锚点](../simulation/anchors.md) · [历史场景表现](historical-presentation.md)
+灰盒借助区域进入验证离散意图与表现反馈的连接。正式剧本的[玩家行动与到场资格](../simulation/player-actions.md)仍在规划，灰盒没有向脚本派发动作事件。历史剧本沿用已有的资产映射边界，锚点和历史场景分别维护各自的契约。[资产标识与引用](../foundation/asset-identity.md) · [历史锚点](../simulation/anchors.md) · [历史场景表现](historical-presentation.md)
