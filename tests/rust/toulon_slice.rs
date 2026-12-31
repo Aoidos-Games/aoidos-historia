@@ -428,39 +428,40 @@ fn toulon_does_not_prompt_for_attendance_at_the_closing_minute() -> Result<(), B
 fn replay(
     scenario: &Scenario,
     route: ToulonRoute,
-    restore_in_december: bool,
+    restore_at: Option<usize>,
 ) -> Result<(SessionCheckpoint, Vec<TraceStep>), Box<dyn Error>> {
     let mut session = scenario.new_session(REPLAY_SEED)?;
     let mut script = Script::new(scenario)?;
     let mut trace = Vec::new();
-    for (expected_choice, option) in [
-        "appointment-presence",
-        "appointment",
-        "council-presence",
-        "council",
-        "december-presence",
-        "december",
-    ]
-    .into_iter()
-    .zip(route.choices().iter().copied())
-    {
+    for (index, &option) in route.choices().iter().enumerate() {
+        let expected_choice = match option {
+            "report-in" | "report-in-tomorrow" | "wait-with-convoy" => "appointment-presence",
+            "accept-post" | "decline-post" => "appointment",
+            "enter-council" | "stay-with-ledger" => "council-presence",
+            "back-decision" | "seek-adjournment" => "council",
+            "go-to-office" | "stay-at-infirmary" => "december-presence",
+            "sign-recommendation" | "request-talks" => "december",
+            _ => return Err(format!("{route:?} 中未核对的选项 {option}").into()),
+        };
         session.apply_traced(Intent::AdvanceTo(CHAPTER_END), &mut script, &mut trace)?;
         let Phase::AwaitingChoice {
             instance, choice, ..
         } = &session.snapshot().phase
         else {
-            return Err(format!("土伦应等待选择 {expected_choice}").into());
+            return Err(format!("{route:?} 应等待选择 {expected_choice}").into());
         };
-        assert_eq!(choice.as_str(), expected_choice);
+        assert_eq!(choice.as_str(), expected_choice, "{route:?} / {option}");
         let choose = Intent::Choose {
             instance: *instance,
             option: Id::new(option)?,
         };
-        if restore_in_december && expected_choice == "december" {
-            assert_eq!(session.snapshot().minute, AT_DECEMBER_DESK);
+        if expected_choice == "december" {
+            assert_eq!(session.snapshot().minute, AT_DECEMBER_DESK, "{route:?}");
+        }
+        if restore_at == Some(index) {
             let checkpoint = session.checkpoint();
             session = scenario.restore_session(checkpoint.clone())?;
-            assert_eq!(session.checkpoint(), checkpoint);
+            assert_eq!(session.checkpoint(), checkpoint, "{route:?} / {option}");
             script = Script::new(scenario)?;
         }
         session.apply_traced(choose, &mut script, &mut trace)?;
@@ -469,8 +470,9 @@ fn replay(
     assert_eq!(
         session.snapshot().phase,
         Phase::Ended {
-            key: "ending.historical_course".into()
-        }
+            key: expected_route(route).ending.into()
+        },
+        "{route:?} / {restore_at:?}"
     );
     Ok((session.checkpoint(), trace))
 }
@@ -478,10 +480,17 @@ fn replay(
 #[test]
 fn toulon_replays_deterministically_and_restores_an_open_window() -> Result<(), Box<dyn Error>> {
     let scenario = load(toulon_path())?;
-    for route in [ToulonRoute::HistoricalCourse, ToulonRoute::NextMorning] {
-        let uninterrupted = replay(&scenario, route, false)?;
-        assert_eq!(replay(&scenario, route, false)?, uninterrupted);
-        assert_eq!(replay(&scenario, route, true)?, uninterrupted);
+    for route in ROUTES {
+        let uninterrupted = replay(&scenario, route, None)?;
+        assert_eq!(replay(&scenario, route, None)?, uninterrupted, "{route:?}");
+        // 每次只恢复一个待选点，避免前一次重建掩盖后续阶段的错误。
+        for (index, option) in route.choices().iter().enumerate() {
+            assert_eq!(
+                replay(&scenario, route, Some(index))?,
+                uninterrupted,
+                "{route:?} / {option}"
+            );
+        }
     }
     Ok(())
 }

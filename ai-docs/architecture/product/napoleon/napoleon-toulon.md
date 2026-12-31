@@ -18,7 +18,7 @@
 | Q8 偏离对照 | 结局回看逐一对照实际锚点结果与史实走向。[分类试排](../../scenarios/anchor-outcomes.md#土伦试排)供后续迁移核对。 |
 | Q9 证据可见性 | 证据供作者和评审核对，玩家阅读三语叙事文案。 |
 | Q10 起点与主角 | 玩家扮演拿破仑，从 1793 年 9 月中旬接任前开始。 |
-| Q11 前提失效 | 首片三个锚点均由 `system` 接替。宿主另支持 `end` 直接终止会话，供不可逆状态使用。 |
+| Q11 前提失效 | 三个锚点均声明 `system`。任命没有前提，错过时按 `on_expire` 接替。军议与港口在失去资格时也会接替。宿主另支持 `end` 直接终止会话，供不可逆状态使用。 |
 
 ## 首片锚点与依据
 
@@ -32,7 +32,7 @@
 
 ## 呈现与验收
 
-首片验收包括史实走向、三条主动偏离和刻意错过窗口的路径。土伦首片以缺席和接替为主。直接终止与恢复由独立虚构剧本验证。第一人称地点、近实时场景推进和土伦专用演出后续接入。[首片验证](../../../task/020-historical-anchor-runtime.md) · [第一人称灰盒](../../application/graybox.md) · [历史场景表现](../../application/historical-presentation.md)
+首片验收包括史实走向、三条主动偏离和刻意错过窗口的路径。土伦首片以缺席和接替为主。直接终止与恢复由独立虚构剧本验证。第一人称地点与近实时场景推进见[行动规划](../../simulation/player-actions.md)，[土伦专用演出](../../../task/037-toulon-presentation.md)尚未接入。[首片验证](../../../task/020-historical-anchor-runtime.md) · [第一人称灰盒](../../application/graybox.md) · [历史场景表现](../../application/historical-presentation.md)
 
 桌面可从剧本列表进入，也可从仓库根运行 `cargo run --locked -- --scenario scenarios/napoleon`。未指定场景时打开 `default_scene`。在两段剧情之间点击「推进到下一时间节点」，可越过空闲时间。以下命令可在无窗口环境复验史实走向。
 

@@ -1,6 +1,6 @@
 # 020 — 历史锚点运行时与土伦叙事首片
 
-- 状态：`implemented`
+- 状态：`done`
 - 依赖：[011 — 事件触发与事件链](011-event-triggers-and-chains.md)、[013 — 无窗口剧本试跑](013-headless-scenario-runs.md)、[019 — 历史锚点与表现设计](019-historical-anchor-design.md)
 - 来源：[历史锚点 #35](https://github.com/Aoidos-Games/aoidos-historia/issues/35)
 
@@ -13,6 +13,8 @@
 `historia-core` 扩展合取条件类型。`historia-luau` 读取 API v3 的锚点声明，生成窗口边界，把结局命令和状态转换放进同一模拟意图。锚点文件纳入 API v3 内容摘要，采用场景目录布局（`schema_version = 2`）的 API v1/v2 包照常加载，旧平铺 `schema_version = 1` 包报告版本迁移诊断。工坊按手写包路径保留原始锚点文件。[包格式](../architecture/scenarios/package-format.md#历史锚点) · [工坊契约](../architecture/scenarios/workshop.md)
 
 ## 验收与验证
+
+下表保留最初交付时的命令与结果。提交 `5224f2e` 将 `scenarios/toulon-1793` 迁入 `scenarios/napoleon/scenes/toulon`，现行路径与三语复验见[任务 036](036-toulon-replay-acceptance.md)。
 
 - [x] 开启、结算、关闭空转、恰好截止、无资格失效及系统接替均可独立复验。
 - [x] 一分钟准点窗口的到场和迟到分别走介入与缺席。普通土伦窗口允许当天或次日接任，实际结算分钟各自留存。
@@ -40,4 +42,4 @@
 
 分领域检查核对了锚点生命周期、存档恢复、工坊与文档。修复覆盖坏档一致性、跨层回调诊断、土伦入场规则与路线输入重复，以及文档归属与发布证据约定。独立终审针对 21 条土伦路线复验固定时间推进与逐节点推进的检查点，并确认工坊将宿主转换与 Luau 回调的回滚轨迹分开展示。[脚本协议](../architecture/scenarios/script-api.md#锚点介入与结局回调) · [RFC 记录](019-historical-anchor-design.md)
 
-第一人称到场、近实时场景和历史演出接入后续推进。后续 API v4 条件组合子、`AdjustFact` 与 schema 2 破坏性升级见[任务 025](025-api-v4-and-schema-v2.md)。[第一人称灰盒](../architecture/application/graybox.md) · [历史场景表现](../architecture/application/historical-presentation.md)
+叙事首片验收完成。第一人称到场与近实时场景见[行动规划](../architecture/simulation/player-actions.md)，土伦专用演出另由[任务 037](037-toulon-presentation.md)跟踪。后续 API v4 条件组合子、`AdjustFact` 与 schema 2 破坏性升级见[任务 025](025-api-v4-and-schema-v2.md)。[第一人称灰盒](../architecture/application/graybox.md) · [历史场景表现](../architecture/application/historical-presentation.md)
