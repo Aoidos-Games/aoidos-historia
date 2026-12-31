@@ -2,11 +2,13 @@
 
 use std::io;
 
-use crate::{Fact, Schedule};
+use crate::{Command, Context, Fact, Moment, RuleEvaluation, Schedule};
 
 use super::*;
 
+mod atomicity;
 mod checkpoint;
+mod rollback;
 mod triggers;
 
 struct RuleFn<F>(F);

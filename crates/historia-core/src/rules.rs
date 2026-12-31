@@ -36,7 +36,7 @@ impl Event {
     }
 }
 
-/// 本次求值可读取的候选状态，包含同一意图中此前事件的结果。
+/// 本次求值可读取的事务内状态，包含同一意图中此前事件的结果。
 #[derive(Clone, Copy, Debug)]
 pub struct Context<'a> {
     pub protagonist: &'a Id,
@@ -124,6 +124,6 @@ pub trait Rules {
         true
     }
 
-    /// 根据事件和只读上下文生成直接或委派的结果。求值失败时，会话丢弃本条意图的候选变更。
+    /// 根据事件和只读上下文生成直接或委派的结果。求值失败时，会话回滚本条意图的全部变更。
     fn evaluate(&mut self, event: &Event, context: Context<'_>) -> RuleEvaluation<Self::Error>;
 }
