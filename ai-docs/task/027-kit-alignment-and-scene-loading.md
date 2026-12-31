@@ -1,6 +1,6 @@
 # 027 — 统一基础库版本与优化场景装配
 
-- 状态：`implemented`
+- 状态：`done`
 - 依赖：[015](015-scenario-performance-baseline.md)、[022](022-adopt-aoidos-kit.md)、[026](026-yuki-kit-sccache.md)
 
 ## 目标与范围
@@ -43,4 +43,4 @@
 - 独立终审由 `gpt-6.2-sol`（`medium`）检查全部差异。终审在前序来源检查之外发现依赖种类缺少约束，当前图正确，但未来可能把暂存库变成产品的直接普通依赖或把调度库带入默认桌面。已补开发依赖、改名构建依赖、间接桌面依赖等正反例，分层 11 项通过。独立终审已复核上述修复后的完整差异，未发现新增问题。
 - 补齐动态选包后，另由两位 `gpt-6.1-terra`（`medium`）分别检查 Rust 路径选择与诊断命令、工作流与回归测试，未发现漏调度。主代理将公共入口和包登记表纳入全部诊断范围，补充混合输入顺序及 PR 与主分支的工作流断言。现有用例没有读取 `YUKI_MIRI_SMALL`，缩小范围的效果来自按包调度。
 - 最终由未参与实现的 `gpt-6.2-sol`（`medium`）独立复核全部 70 个文件，核对了 106 个 Miri 用例名及 12 份 release 日志的中位数与 P95，无新增问题。主代理核对 137 个相对链接及锚点，`git diff HEAD --check` 通过。
-- 托管验证仅跟进普通 Ubuntu CI。Linux AddressSanitizer 和共享缓存的实际传输由托管作业验证。
+- [#68 的 PR](https://github.com/Aoidos-Games/aoidos-historia/actions/runs/52960103228) 与[合并后的主分支](https://github.com/Aoidos-Games/aoidos-historia/actions/runs/52961103907)在 Ubuntu 上各通过 106 项 Miri 和 212 项 AddressSanitizer。共享编译缓存的发布和[后续命中](../benchmark/verification/ci-dependencies.md#托管作业的开销)已核实。其余平台由任务 026 继续记录。

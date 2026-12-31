@@ -68,8 +68,21 @@ jobs:
 
       - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@062d71e5af5fd088141829ed5a54e9a0571c85ff
 
+      # 只发布生成变更计划所需的第三方依赖。桌面测试单独维护包含 Bevy 的缓存。
+      - id: deps-cache
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
+        with:
+          profile: ci-tools
+
       - id: filter
         uses: ./.github/actions/changed-paths
+
+      - if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
+        with:
+          profile: ci-tools
+          mode: save
+          cache-hit: ${{ steps.deps-cache.outputs.cache-hit }}
 
   format:
     name: Format check (ubuntu-24.04)
@@ -88,7 +101,7 @@ jobs:
 
       - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
-          profile: ci-check
+          profile: ci-tools
 
       - id: stylua-cache
         if: needs.changes.outputs.luau_format == 'true' || needs.changes.outputs.luau_format_all == 'true' || needs.changes.outputs.full_scope == 'true'
@@ -175,7 +188,7 @@ jobs:
 
       - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
-          profile: ci-check
+          profile: ci-tools
 
       - id: luau-lsp-cache
         if: needs.changes.outputs.luau_lint == 'true' || needs.changes.outputs.negative_luau == 'true'
@@ -251,6 +264,10 @@ jobs:
 
       - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@062d71e5af5fd088141829ed5a54e9a0571c85ff
 
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
+        with:
+          profile: ci-tools
+
       - id: deny-cache
         uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
@@ -282,7 +299,7 @@ jobs:
 
       - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
-          profile: ci-check
+          profile: ci-tools
 
       - id: sccache
         uses: Yuki-Nagori/yuki-kit/.github/actions/rust-sccache@062d71e5af5fd088141829ed5a54e9a0571c85ff
@@ -326,7 +343,7 @@ jobs:
       - id: deps-cache
         uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
-          profile: ci-check
+          profile: ${{ matrix.package == 'historia-bevy' && 'ci-check' || 'ci-tools' }}
 
       - id: sccache
         uses: Yuki-Nagori/yuki-kit/.github/actions/rust-sccache@062d71e5af5fd088141829ed5a54e9a0571c85ff
@@ -384,7 +401,7 @@ jobs:
       - id: deps-cache
         uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
-          profile: ci-check
+          profile: ${{ matrix.package == 'historia-bevy' && 'ci-check' || 'ci-tools' }}
 
       - id: sccache
         uses: Yuki-Nagori/yuki-kit/.github/actions/rust-sccache@062d71e5af5fd088141829ed5a54e9a0571c85ff
@@ -432,7 +449,7 @@ jobs:
 
       - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
-          profile: ci-check
+          profile: ci-tools
 
       - id: stylua-cache
         uses: ./.github/actions/luau-tool-cache
@@ -503,6 +520,10 @@ jobs:
 
       - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@062d71e5af5fd088141829ed5a54e9a0571c85ff
 
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
+        with:
+          profile: ci-tools
+
       - id: nightly
         run: cargo provision --miri --cache-info >> "$GITHUB_OUTPUT"
 
@@ -544,6 +565,10 @@ jobs:
           persist-credentials: false
 
       - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@062d71e5af5fd088141829ed5a54e9a0571c85ff
+
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
+        with:
+          profile: ci-tools
 
       - name: Run AddressSanitizer test suite
         shell: bash

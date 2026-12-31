@@ -42,7 +42,9 @@
 
 分域 CI、增量选择器与多维质量基线已合入主分支并通过首次 `main` 推送 `CI`。Nightly 和每周冷启动的定时运行均通过 Ubuntu、macOS 作业，Windows 作业中的同一个 `xtask` 测试因工作流换行符为 CRLF 而误报缺少触发规则。[Nightly 日志](https://github.com/Aoidos-Games/aoidos-historia/actions/runs/47716161824/job/146292782331) · [冷启动日志](https://github.com/Aoidos-Games/aoidos-historia/actions/runs/47582633488/job/145870394724)
 
-`xtask` 在断言前将 `ci.yml` 的 CRLF 统一为 LF。在临时副本中将 `.github` 下的 YAML 转为 CRLF，修复前目标测试复现同一错误，修复后通过。删除 `push.paths-ignore` 中的 `LICENSE` 规则后，原断言仍能检出配置缺失。已自检差异，macOS 的 `cargo quality`、`cargo ub-check` 均通过。Windows 托管运行待包含修复的提交触发后验收。
+`xtask` 在断言前将 `ci.yml` 的 CRLF 统一为 LF。在临时副本中将 `.github` 下的 YAML 转为 CRLF，修复前目标测试复现同一错误，修复后通过。删除 `push.paths-ignore` 中的 `LICENSE` 规则后，原断言仍能检出配置缺失。已自检差异，macOS 的 `cargo quality`、`cargo ub-check` 均通过。Windows [每周全量作业](https://github.com/Aoidos-Games/aoidos-historia/actions/runs/52174221995/job/161336256926)已在包含 `9dc3616` 修复的 `d2b92d1` 上通过，日志包含 `changed_paths_action_and_ci_workflow_expose_all_selector_outputs`。
+
+同提交的 [Windows 冷启动](https://github.com/Aoidos-Games/aoidos-historia/actions/runs/52008587947/job/160805363382)在运行测试前因 `historia-luau` 的 `result_large_err` 失败，涉及 46 个函数和 16 个闭包。`DuplicateVersion` 的两个 `Id` 已随 [#68](https://github.com/Aoidos-Games/aoidos-historia/pull/68) 改用 `Box<str>`。[任务 048](048-ci-tools-cache.md) 在 Windows 空目标目录复核该包的全部 Clippy 目标，并检查 CRLF 输入。保留 `implemented`，待含修复的托管 Windows 冷启动通过。
 
 根目录 `LICENSE` 的单文件合并曾触发 `Detect changed paths`，空检查计划随后触发主分支全量测试。入口现统一排除全仓 Markdown 和根目录 `LICENSE`，主分支全量补跑要求计划包含代码、依赖或调度检查。[触发记录](https://github.com/Aoidos-Games/aoidos-historia/actions/runs/47314059022)
 

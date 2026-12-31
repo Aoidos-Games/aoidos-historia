@@ -13,20 +13,27 @@ const PREREQS: &str =
     include_str!("../../../../../.github/actions/linux-desktop-prereqs/action.yml");
 const LUAU_CACHE: &str = include_str!("../../../../../.github/actions/luau-tool-cache/action.yml");
 const CACHE: &str = "uses: Yuki-Nagori/yuki-kit/.github/actions/rust-sccache@";
+const DEPS_CACHE: &str = "uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@";
 
-fn job_body(workflow: &str, name: &str) -> String {
-    let heading = format!("  {name}:");
-    workflow
+/// 当前工作流用两格缩进声明作业。按行切分可同时处理 LF 和 CRLF。
+fn job_bodies(workflow: &str) -> std::collections::BTreeMap<&str, String> {
+    let lines: Vec<_> = workflow
         .lines()
-        .skip_while(|line| *line != heading)
-        .skip(1)
-        .take_while(|line| line.is_empty() || line.starts_with("    "))
-        .collect::<Vec<_>>()
-        .join("\n")
+        .skip_while(|line| *line != "jobs:")
+        .collect();
+    lines
+        .chunk_by(|_, next| next.is_empty() || next.starts_with("    "))
+        .filter_map(|chunk| {
+            let (heading, body) = chunk.split_first()?;
+            let name = heading.strip_prefix("  ")?.strip_suffix(':')?;
+            Some((name, body.join("\n")))
+        })
+        .collect()
 }
 
 #[test]
 fn diagnostics_limit_packages_only_on_pull_requests() {
+    let sections = job_bodies(CI);
     for (name, gate, key, selected, full) in [
         (
             "miri",
@@ -43,7 +50,7 @@ fn diagnostics_limit_packages_only_on_pull_requests() {
             "cargo sanitize",
         ),
     ] {
-        let job = job_body(CI, name);
+        let job = &sections[name];
         let lines: Vec<_> = job.lines().map(str::trim).collect();
         let condition = format!("if: needs.changes.outputs.{gate} == 'true'");
         let packages =
@@ -105,6 +112,108 @@ fn shared_actions_match_direct_kit_dependencies() -> Result {
 }
 
 #[test]
+fn ci_dependency_cache_profiles_and_publication_order() -> Result {
+    const BY_PACKAGE: &str = "${{ matrix.package == 'historia-bevy' && 'ci-check' || 'ci-tools' }}";
+    const DESKTOP: &str = "if: success() && needs.changes.outputs.full_tests == 'true' && matrix.package == 'historia-bevy'";
+    const MAIN: &str =
+        "if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main'";
+    let jobs = [
+        ("changes", "ci-tools", Some(MAIN)),
+        ("format", "ci-tools", None),
+        ("lint-luau", "ci-tools", None),
+        ("dependency-audit", "ci-tools", None),
+        ("runner-tests", "ci-tools", None),
+        ("git-hooks", "ci-tools", None),
+        ("miri", "ci-tools", None),
+        ("sanitize-asan", "ci-tools", None),
+        ("test-l1", BY_PACKAGE, Some(DESKTOP)),
+        ("test-l2", BY_PACKAGE, Some(DESKTOP)),
+        ("main-full-tests", "ci-check", Some("if: success()")),
+        (
+            "lint-clippy",
+            "ci-clippy",
+            Some("if: success() && matrix.package == 'historia-bevy'"),
+        ),
+    ];
+    let has = |step: &str, field: &str| step.lines().any(|line| line.trim_ascii() == field);
+    let matches_cache = |step: &str, profile: &str| {
+        has(step, &format!("profile: {profile}"))
+            && step
+                .lines()
+                .map(str::trim_ascii)
+                .all(|line| !line.starts_with("cargo-profile:") || line == "cargo-profile: debug")
+    };
+    let sections = job_bodies(CI);
+    let mut expected_calls = 0;
+    for (name, profile, publish) in jobs {
+        let body = &sections[name];
+        let steps: Vec<_> = body.split("\n      - ").collect();
+        let find = |needle: &str| {
+            steps
+                .iter()
+                .position(|step| step.contains(needle))
+                .ok_or_else(|| format!("{name} 缺少 {needle}"))
+        };
+        let toolchain = find("/project-toolchain@")?;
+        let restore = find(DEPS_CACHE)?;
+        let work = find(if name == "changes" {
+            "./.github/actions/changed-paths"
+        } else {
+            "cargo "
+        })?;
+        assert!(toolchain < restore && restore < work, "{name} 恢复顺序");
+        assert!(
+            matches_cache(steps[restore], profile),
+            "{name} 恢复分组或构建目录"
+        );
+        assert!(
+            steps[restore].lines().map(str::trim_ascii).all(|line| {
+                !line.starts_with("if:") && (!line.starts_with("mode:") || line == "mode: restore")
+            }),
+            "{name} 必须无条件恢复缓存"
+        );
+        expected_calls += 1;
+        let Some(guard) = publish else { continue };
+
+        let save = steps[work + 1..]
+            .iter()
+            .find(|step| step.contains(DEPS_CACHE) && has(step, "mode: save"))
+            .ok_or_else(|| format!("{name} 缺少保存步骤"))?;
+        assert!(has(save, guard), "{name} 保存条件");
+        assert!(has(steps[restore], "id: deps-cache"), "{name} 缺少恢复标识");
+        assert!(
+            has(save, "cache-hit: ${{ steps.deps-cache.outputs.cache-hit }}"),
+            "{name} 未传递命中状态"
+        );
+        let target = if profile == BY_PACKAGE {
+            "ci-check"
+        } else {
+            profile
+        };
+        assert!(matches_cache(save, target), "{name} 保存分组或构建目录");
+        if target == "ci-check" {
+            assert!(has(save, "save-downloads: \"true\""), "{name} 未共享下载");
+            assert!(
+                has(
+                    save,
+                    "downloads-hit: ${{ steps.toolchain.outputs.download-cache-hit }}"
+                ),
+                "{name} 下载命中状态"
+            );
+        } else {
+            assert!(!save.contains("save-downloads:"), "{name} 不应发布共享下载");
+        }
+        expected_calls += 1;
+    }
+    assert_eq!(
+        CI.matches(DEPS_CACHE).count(),
+        expected_calls,
+        "额外的依赖缓存调用"
+    );
+    Ok(())
+}
+
+#[test]
 fn rust_cache_wraps_only_the_selected_test_jobs() -> Result {
     let ci_jobs = [
         ("runner-tests", "xtask"),
@@ -126,8 +235,12 @@ fn rust_cache_wraps_only_the_selected_test_jobs() -> Result {
                 assert_eq!(flag.trim().trim_matches(['\'', '"']), "false", "包装器冲突");
             }
         }
+        if jobs.is_empty() {
+            continue;
+        }
+        let sections = job_bodies(workflow);
         for (name, selection) in jobs {
-            let job = job_body(workflow, name);
+            let job = &sections[*name];
             let mut steps = job.split("\n      - ");
             let mut next = |needle: &str| {
                 steps
@@ -173,7 +286,8 @@ fn rust_cache_wraps_only_the_selected_test_jobs() -> Result {
 
 #[test]
 fn weekly_luau_cache_wraps_the_coverage_command() -> Result {
-    let job = job_body(WEEKLY, "diagnostics");
+    let sections = job_bodies(WEEKLY);
+    let job = &sections["diagnostics"];
     let action = "uses: ./.github/actions/luau-tool-cache";
     assert_eq!(job.matches(action).count(), 2, "每周 Luau 缓存步骤数");
     let mut steps = job.split("\n      - ");
