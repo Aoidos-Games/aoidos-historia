@@ -49,3 +49,4 @@
 | 025 | [存档与剧本包 schema v2 升级及 API v4](task/025-api-v4-and-schema-v2.md) | `done` | 020 | SQLite v2、包 `schema_version = 2`、条件组合子 `any`/`not` 与 `AdjustFact`（合入 PR #51） |
 | 026 | [同步 yuki-kit 与 Rust 编译缓存](task/026-yuki-kit-sccache.md) | `implemented` | 009、022 | 工程依赖与 Actions 同步锁定，分层及三平台全量测试复用 sccache |
 | 027 | [统一基础库版本与优化场景装配](task/027-kit-alignment-and-scene-loading.md) | `implemented` | 015、022、026 | 统一直接和传递来源，复用测试暂存目录、批量清单和同源 Luau 字节码 |
+| 028 | [恢复 Windows 桌面覆盖率并校验工作区完整性](task/028-workspace-coverage.md) | `implemented` | 027 | 直接插桩桌面测试，防止漏计整个工作区成员 |

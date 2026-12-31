@@ -139,18 +139,27 @@ pub(crate) fn coverage(project: &Project) -> Result {
     run_llvm_cov(project, toolchain, &tool, &report_path)?;
 
     let llvm_report: Value = serde_json::from_slice(&fs::read(&report_path)?)?;
-    validate_coverage_report(&llvm_report)?;
-    let summary = kit::format_coverage_summary(&llvm_report, &metadata, LINE_BASELINE)?;
-    if summary
-        .lines()
-        .any(|line| line.trim_start().starts_with("TOTAL") && line.contains("无可执行行"))
-    {
-        return Err("LLVM coverage 没有第一方可执行行统计".into());
-    }
+    let summary = workspace_coverage(&llvm_report, &metadata)?;
     fs::write(&summary_path, &summary)?;
     print!("{summary}");
     println!("报告目录：{}", directory.display());
     Ok(())
+}
+
+fn workspace_coverage(
+    report: &Value,
+    metadata: &crate::metadata::WorkspaceMetadata,
+) -> Result<String> {
+    validate_coverage_report(report)?;
+    let summary = kit::format_coverage_summary(report, metadata, LINE_BASELINE)?;
+    // 以 Kit 完成源码归属和测试文件过滤后的每包统计为准。允许未命中，拒绝整包漏计。
+    if let Some(row) = summary
+        .lines()
+        .find(|row| row.split_whitespace().nth(1) == Some("0/0"))
+    {
+        return Err(format!("LLVM coverage 缺少可执行行统计：{}", row.trim()).into());
+    }
+    Ok(summary)
 }
 
 fn prepare_coverage_paths(project: &Project) -> Result<(PathBuf, PathBuf, PathBuf)> {
@@ -187,6 +196,8 @@ fn run_llvm_cov(project: &Project, toolchain: &str, tool: &Path, report_path: &P
                 "--json",
                 "--summary-only",
             ])
+            // Windows 下桌面包的长编译命令可能改用响应文件，包装器无法据此识别包名。
+            .args(cfg!(windows).then_some("--no-rustc-wrapper"))
             .args(["--ignore-filename-regex", TEST_SOURCES, "--output-path"])
             .arg(report_path),
     )
@@ -304,6 +315,44 @@ mod tests {
             .expect_err("Miri 不接受依赖原生 VM 的包")
             .to_string();
         assert!(error.contains("historia-luau"), "{error}");
+    }
+
+    #[test]
+    fn workspace_coverage_rejects_missing_members_but_accepts_zero_hits() -> Result {
+        let members = ["core", "desktop"];
+        let metadata = crate::metadata::parse_workspace_metadata(&json!({
+            "workspace_members": members,
+            "packages": members.map(|name| json!({
+                "id": name,
+                "name": name,
+                "manifest_path": format!("/repo/{name}/Cargo.toml"),
+                "dependencies": [],
+            })),
+        }))?;
+        let report = |filename: &str, count: u64| {
+            json!({
+                "type": "llvm.coverage.json.export",
+                "data": [{"files": [
+                    {"filename": "/repo/core/src/lib.rs", "summary": {"lines": {"covered": 1, "count": 1}}},
+                    {"filename": filename, "summary": {"lines": {"covered": 0, "count": count}}},
+                ]}],
+            })
+        };
+        for invalid in [
+            report("/repo/other/src/main.rs", 1),
+            report("/repo/desktop/src/tests.rs", 1),
+            report("/repo/desktop/src/main.rs", 0),
+        ] {
+            let error = workspace_coverage(&invalid, &metadata)
+                .err()
+                .ok_or("已有核心统计时仍应拒绝缺少桌面包的报告")?
+                .to_string();
+            assert!(error.contains("desktop"), "{error}");
+        }
+        let summary = workspace_coverage(&report("/repo/desktop/src/main.rs", 1), &metadata)?;
+        assert!(summary.contains("0/1"), "{summary}");
+        assert!(summary.contains("1/2"), "{summary}");
+        Ok(())
     }
 
     #[test]
