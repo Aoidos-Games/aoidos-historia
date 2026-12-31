@@ -1,0 +1,99 @@
+# 在原生平台构建并上传一次只读桌面候选演练。
+name: Build native desktop candidate
+description: 校验原生检出与质量作业轮次，生成并上传候选包
+inputs:
+  target:
+    description: 原生 Rust 目标三元组
+    required: true
+  quality-attempt:
+    description: 质量作业使用的 GitHub Actions 运行轮次
+    required: true
+outputs:
+  artifact-id:
+    description: 上传产物的 ID
+    value: ${{ steps.upload.outputs.artifact-id }}
+  artifact-digest:
+    description: 上传产物的 SHA-256 摘要
+    value: ${{ steps.upload.outputs.artifact-digest }}
+  manifest-sha256:
+    description: 平台 JSON 清单的 SHA-256
+    value: ${{ steps.package.outputs.manifest-sha256 }}
+  attempt:
+    description: 经核对的工作流轮次
+    value: ${{ steps.package.outputs.attempt }}
+runs:
+  using: composite
+  steps:
+    - id: validate
+      name: 校验候选构建身份
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        QUALITY_ATTEMPT: ${{ inputs.quality-attempt }}
+      run: |
+        set -euo pipefail
+        if [[ ! "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ || "$QUALITY_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]]; then
+          echo '::error::质量检查与构建的运行轮次不一致，请重跑全部作业'
+          exit 1
+        fi
+        [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+        case "$TARGET:$RUNNER_OS" in
+          x86_64-unknown-linux-gnu:Linux|x86_64-pc-windows-msvc:Windows|aarch64-apple-darwin:macOS) ;;
+          *) echo '::error::候选目标与原生平台不匹配'; exit 1 ;;
+        esac
+
+    - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@062d71e5af5fd088141829ed5a54e9a0571c85ff
+      with:
+        restore-downloads: "false"
+
+    - if: ${{ inputs.target == 'x86_64-unknown-linux-gnu' }}
+      uses: ./.github/actions/linux-desktop-prereqs
+
+    - id: package
+      name: 构建并检查桌面候选包
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+      run: |
+        set -euo pipefail
+        host="$(rustc -vV | awk '$1 == "host:" { print $2 }' | tr -d '\r')"
+        if [[ -z "$host" || "$host" != "$TARGET" ]]; then
+          printf '::error::Rust host (%s) 与候选目标 (%s) 不一致\n' "$host" "$TARGET"
+          exit 1
+        fi
+        cargo historia-package build --source "$GITHUB_SHA" --out target/candidate
+
+        shopt -s nullglob dotglob
+        files=(target/candidate/*)
+        manifests=(target/candidate/*.json)
+        if [[ "$RUNNER_OS" == Linux ]]; then
+          archives=(target/candidate/*.tar.gz)
+        else
+          archives=(target/candidate/*.zip)
+        fi
+        if (( ${#files[@]} != 2 || ${#manifests[@]} != 1 || ${#archives[@]} != 1 )); then
+          echo '::error::候选目录必须恰好包含一份平台 JSON 和一份归档'
+          exit 1
+        fi
+        for file in "${files[@]}"; do
+          [[ -f "$file" && ! -L "$file" ]]
+        done
+
+        if [[ "$RUNNER_OS" == macOS ]]; then
+          digest="$(shasum -a 256 "${manifests[0]}")"
+        else
+          digest="$(sha256sum "${manifests[0]}")"
+        fi
+        digest="${digest%% *}"
+        [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+        printf 'manifest-sha256=%s\nattempt=%s\n' "$digest" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+    - id: upload
+      name: 上传平台候选包
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: historia-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.target }}
+        path: target/candidate/
+        retention-days: 14
+        if-no-files-found: error
+        compression-level: 0

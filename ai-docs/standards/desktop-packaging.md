@@ -30,6 +30,19 @@ cargo historia-package build --source "$(git rev-parse HEAD)"
 - 独立交付清单 `schema = 1` 记录 `kind`、`application`、`version`、`commit`、`target`、`profile`、`executable`、`scenarios`、`archive`、`size`、`sha256` 和 `files`。大小以字节计。剧本条目列出版本、场景 ID 和装载器内容摘要。`files` 将包内斜杠相对路径映射到小写 SHA-256。清单版本独立于剧本格式、脚本 API 和 SQLite 结构。
 - 打包时只解开本次刚创建的归档，核对容器文件头、唯一顶层目录、所有普通文件路径与摘要以及 Unix 可执行性。归档工具可能写入时间等元数据。验收绑定最终归档的原始字节，重新打包要重新验收。
 
+## 手动演练
+
+在 Actions 选择 [Desktop rehearsal](../../.github/workflows/desktop-rehearsal.yml)，从 `main` 手动运行。只允许 `Aoidos-Games/aoidos-historia` 主分支的工作流处理触发时的完整提交。质量作业在 Ubuntu 跑 `cargo bootstrap` 和 `cargo quality`，从桌面 crate 读取版本。随后三个原生作业分别按该提交[构建候选](../../.github/actions/desktop-candidate/action.yml)。工作流权限只读，不创建标签、草稿或公开版本，不运行游戏。
+
+汇总作业要求质量检查和三个构建的 [`run_attempt`](https://docs.github.com/en/actions/reference/workflows-and-actions/variables) 与自身相同。它从[直接依赖作业的输出](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#needs-context)取三个不同的产物 ID，逐个[下载](https://github.com/actions/download-artifact/blob/9000827ccba6bdab643e8b6fd33ac0654aef8333/action.yml)本次运行的外层 ZIP，开启 `digest-mismatch: error`。汇总后上传第四份产物，再按 ID 回读，以本次计算的摘要执行 `verify-set`。[交接脚本](../../.github/actions/desktop-candidate/handoff.sh)核对各原生作业给出的清单摘要，最后才写入运行摘要。
+
+### 下载与复核
+
+1. 先在 GitHub 核对原仓库、工作流路径、事件、分支、完整提交、运行 ID、轮次以及本轮所有作业成功状态。保留 `collect` 作业生成的 JSON 交接记录。只信任已核实的主分支工作流和对应运行，单独拿到一份 JSON 无法确认来源。
+2. 记录中的 `artifact.id`、`artifact.name` 和 `artifact.sha256` 对应 [GitHub 上传的外层 ZIP](https://github.com/actions/upload-artifact/blob/cf430e030ddbb5b0abf93d22962f4752f3646cd9/README.md#outputs)。按记录的 ID [下载原始 ZIP](https://docs.github.com/en/rest/actions/artifacts#download-an-artifact)，核对所属运行、名称与 ZIP 的 SHA-256，再拆开外层。每个目标只有一份平台清单和一份游戏归档。保留游戏归档原件。
+3. 按下方[汇总三平台](#汇总三平台)的目录布局，用交接记录中的 `commit`、`tag` 和 `delivery.manifest_sha256` 对下载的 `delivery.json` 执行 `verify-set`。`targets[]` 的 `manifest_sha256` 对应平台 JSON，`sha256` 对应游戏归档。复核成功后再开展解包与平台验收。`platform_acceptance` 初始为 `pending`。
+4. 演练请求保留 14 天。若产物已过期、缺失、摘要错误或混用轮次，停止交付并重跑全部作业。只重试失败作业无法拼接上轮成功的结果。若提交已不适用，从新的 `main` 重新触发。任何重打包或签名后都要重新核验最终字节。
+
 ## 离线复核
 
 先从可信的交接记录取得完整提交、版本标签和对应清单的 SHA-256。用匹配的 `--target` 选平台，格式见上表。标签为 `v` 加桌面 crate 版本，支持预发布后缀。归档主干只使用字母、数字、短横线、下划线和点，暂不接受带 `+` 构建元数据的版本。工具不查询远端标签，也不需要将本机切换到交付提交。

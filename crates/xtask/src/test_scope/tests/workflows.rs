@@ -2,9 +2,13 @@
 
 use crate::Result;
 
+mod rehearsal;
+
 const CI: &str = include_str!("../../../../../.github/workflows/ci.yml");
 const WEEKLY: &str = include_str!("../../../../../.github/workflows/weekly.yml");
 const COLD_START: &str = include_str!("../../../../../.github/workflows/cold-start.yml");
+const REHEARSAL: &str = include_str!("../../../../../.github/workflows/desktop-rehearsal.yml");
+const CANDIDATE: &str = include_str!("../../../../../.github/actions/desktop-candidate/action.yml");
 const PREREQS: &str =
     include_str!("../../../../../.github/actions/linux-desktop-prereqs/action.yml");
 const LUAU_CACHE: &str = include_str!("../../../../../.github/actions/luau-tool-cache/action.yml");
@@ -79,7 +83,9 @@ fn shared_actions_match_direct_kit_dependencies() -> Result {
     assert_eq!(rev.len(), 40);
     assert!(rev.bytes().all(|byte| byte.is_ascii_hexdigit()), "{rev}");
     assert_eq!(revision("yuki-platform ="), Some(rev));
-    for source in [CI, WEEKLY, COLD_START, PREREQS, LUAU_CACHE] {
+    for source in [
+        CI, WEEKLY, COLD_START, REHEARSAL, CANDIDATE, PREREQS, LUAU_CACHE,
+    ] {
         for (_, action) in source.lines().filter_map(|line| line.split_once("uses: ")) {
             let Some((repo, target)) = action.split_once("/.github/actions/") else {
                 continue;
@@ -111,6 +117,8 @@ fn rust_cache_wraps_only_the_selected_test_jobs() -> Result {
         (CI, &ci_jobs[..]),
         (WEEKLY, &weekly_jobs),
         (COLD_START, &[]),
+        (REHEARSAL, &[]),
+        (CANDIDATE, &[]),
     ] {
         assert_eq!(workflow.matches(CACHE).count(), jobs.len() * 2);
         for line in workflow.lines() {

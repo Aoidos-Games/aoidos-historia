@@ -900,9 +900,12 @@ fn dependency_policy_and_ci_workflow_files_route_without_rust_builds() {
 
     for path in [
         ".github/workflows/ci.yml",
+        ".github/workflows/desktop-rehearsal.yml",
         ".github/workflows/weekly.yml",
         ".github/workflows/cold-start.yml",
         ".github/actions/changed-paths/action.yml",
+        ".github/actions/desktop-candidate/action.yml",
+        ".github/actions/desktop-candidate/handoff.sh",
     ] {
         let plan = make_plan_with_packages(&[path.to_owned()], root, &packages);
         assert_flags(
@@ -912,8 +915,14 @@ fn dependency_policy_and_ci_workflow_files_route_without_rust_builds() {
                 ("rust", plan.rust, false),
                 ("code", plan.code, false),
                 ("full", plan.full, false),
+                ("full_tests", plan.full_tests, false),
+                ("needs_desktop_prereqs", plan.needs_desktop_prereqs, false),
             ],
         );
+        assert!(plan.packages_l1.is_empty(), "{path} 不应选择 L1 包");
+        assert!(plan.packages_l2.is_empty(), "{path} 不应选择 L2 包");
+        assert!(plan.miri_packages.is_empty(), "{path} 不应选择 Miri 目标");
+        assert!(plan.asan_packages.is_empty(), "{path} 不应选择 ASan 目标");
     }
 }
 
