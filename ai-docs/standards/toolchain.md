@@ -29,18 +29,13 @@
 | `cargo coverage` | 使用锁定的 `cargo-llvm-cov` 生成 Rust 覆盖率基线，覆盖启用工坊的桌面，报告写入 `target/rust-coverage/`。 |
 | `cargo luau-coverage` | 执行工具链正向夹具和嵌入 VM 的内置剧本用例。报告写入 `target/luau-coverage/`，有效可执行行覆盖率低于 85% 时失败。 |
 | `cargo performance [--samples <次数>] [--scale <档位>]` | 本地按需运行锁定的 release 基准。保留 `verification` 包与 `letter` 场景的校验、首次装配、字节码复用和两条走法。默认另测小、中两档，用 `--scale none` 仅跑原路线。`--help` 列出逐项覆盖参数。计时与[规模夹具](../benchmark/scenario/simulation-scale.md)不进入 CI。 |
+| `cargo historia-package [build] [--source <完整提交>] [--out <新目录>]` | 生成[本机桌面便携包](desktop-packaging.md)和独立清单。默认仅供本地演练，指定主分支提交时检查候选来源。 |
 | `cargo dependency-audit` | 按需安装锁定的 cargo-deny，对全 feature 下的锁定依赖执行 RustSec 公告、许可证、依赖约束和来源检查。 |
 | `cargo hooks install` | 编译并启用[本地 Git hooks](commits.md#本地-git-hooks)。 |
 
 Luau 检查（StyLua 与 Luau LSP）同时读取 `scenarios/`、`tests/luau/fixtures/` 与 `crates/historia-workshop/src/workshop/` 下的 `.luau` 脚本（排除 `.d.luau` 声明与负向夹具）。负向夹具放在 `tests/luau/fixtures/negative/`，由 `cargo quality` 中的检查与测试核对预期结果。Luau LSP 加载 `crates/historia-luau/types/historia.d.luau` 并开启 `LuauSolverV2`，使声明支持只读字段。
 
 从仓库根目录打开 VS Code 时，[工作区设置](../../.vscode/settings.json)加载同一份 Luau 声明。仓库使用 standard 平台，关闭 Rojo 源映射和 Roblox Studio 插件。其他编辑器需要为 Luau LSP 配置该声明文件和新求解器。[Luau LSP 编辑器设置](https://github.com/JohnnyMorganz/luau-lsp/tree/1.70.1/editors/code)
-
-以下入口随对应产物接入。
-
-| 入口 | 语义 |
-| --- | --- |
-| `cargo historia-package` | 单独进入桌面打包。按[持续集成](ci.md)成熟度接入。 |
 
 诊断命令省略 `--packages` 时运行全部登记目标。用逗号选择子集，例如 `cargo ub-check --isolated --packages=historia-core` 或 `cargo sanitize --packages=historia-luau,historia-workshop`。空项、重复项、未登记的包和重复选项在启动诊断工具前报错。[持续集成](ci.md)说明 PR 怎样从变更计划选包。
 
