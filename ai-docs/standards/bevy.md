@@ -27,9 +27,9 @@
 
 [线程与并行](../architecture/foundation/concurrency.md)说明任务池和当前线程归属。`configure_desktop` 中的 `.chain()` 保留以下同帧依赖。
 
-- `tick` 先处理已到期的分钟，`input` 再按当前会话接收动作。启用工坊时，`editor_updates` 消费本帧打开请求。随后 `poll` 协调宿主结果和页面转移。
+- `tick` 先提交到期分钟，`input` 再按当前投影接收动作。时钟批次内保留的首个操作在[结果发布](../architecture/foundation/concurrency.md#会话代际与发布)后重新校验。启用工坊时，`editor_updates` 消费本帧打开请求。随后 `poll` 协调宿主结果和页面转移。
 - `render` 读取宿主版本及滚动位置。`update_clock_label` 依赖 `render` 的 `Commands` 生效并生成 `ClockLabel`，调整顺序时须保留延迟应用边界。
-- `scroll` 只需先于读取滚动位置的投影，和 `tick` 没有直接依赖。`sync_window_title` 读取语言，`smoke` 只检查冒烟状态，两者无需依赖前一个绘制步骤。当前多数系统共享非 `Send` 宿主，暂时保留原链，拆分前测量开销并验证同帧行为。
+- `scroll` 只需先于读取滚动位置的投影，和 `tick` 没有直接依赖。`sync_window_title` 读取语言，`smoke` 只检查冒烟状态，两者无需依赖前一个绘制步骤。当前多数系统通过 `NonSend` 共享宿主，暂时保留原链，拆分前测量开销并验证同帧行为。
 
 ## 渲染、资源与验证
 

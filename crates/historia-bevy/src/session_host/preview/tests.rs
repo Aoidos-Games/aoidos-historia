@@ -8,6 +8,7 @@ use crate::scenario_source::LocalScenarios;
 use yuki_platform::staging::Staging;
 
 use super::*;
+use crate::session_host::tests::wait_for_host;
 
 #[test]
 fn preview_keeps_the_host_transition_and_rolled_back_callback_separate()
@@ -41,14 +42,14 @@ end
 "#,
     )?;
     let mut host = Host::new(LocalScenarios::new(None), "en".to_owned(), false);
-    host.preview_prepared(Arc::new(load(scratch.path())?), true)?;
+    assert_eq!(
+        host.preview_prepared(Arc::new(load(scratch.path())?), true)?,
+        Page::Loading
+    );
+    wait_for_host(&mut host, Page::InSession)?;
     host.handle(&Action::AdvanceTo("6".to_owned()), Page::InSession);
-    let before = host
-        .active
-        .as_ref()
-        .ok_or("缺少试玩会话")?
-        .session
-        .checkpoint();
+    host.wait_for_simulation()?;
+    let before = host.test_checkpoint()?;
     let Phase::AwaitingChoice { instance, .. } = before.snapshot.phase else {
         return Err("缺少锚点选择".into());
     };
@@ -56,6 +57,7 @@ end
         &Action::Choose(instance, Id::new("stamp")?),
         Page::InSession,
     );
+    host.wait_for_simulation()?;
 
     let trace = host.take_preview_trace_update().ok_or("缺少试玩轨迹")?;
     let parent = trace
@@ -75,13 +77,29 @@ end
             "Invalid event command · approve-permit #1 · Unknown message key · \"moment.unlisted\""
         )
     );
-    assert_eq!(
-        host.active
-            .as_ref()
-            .ok_or("缺少试玩会话")?
-            .session
-            .checkpoint(),
-        before
-    );
+    assert_eq!(host.test_checkpoint()?, before);
     Ok(())
+}
+
+#[test]
+fn preview_batches_bound_details_and_preserve_the_seed() {
+    let mut console = PreviewConsole::default();
+    console.start_run(7);
+    let mut batch = TraceBatch::default();
+    for index in 0..=TRACE_DETAILS {
+        batch.record(&[], Some(format!("错误 {index} {}", "界".repeat(1025))));
+    }
+    assert_eq!(batch.trace.len(), TRACE_DETAILS);
+    console.append(batch);
+    let mut last = TraceBatch::default();
+    last.record(&[], Some("最后一条".to_owned()));
+    console.append(last);
+    let lines = console
+        .take_trace_update(UiLocale::English)
+        .unwrap_or_default();
+    assert_eq!(lines.len(), TRACE_DETAILS + 1);
+    assert_eq!(lines[0], "#1 · seed 7");
+    assert!(lines[1].starts_with("Rolled back · 错误 2 "));
+    assert_eq!(lines[1].chars().count(), MAX_TRACE_CHARACTERS + 1);
+    assert_eq!(lines[TRACE_DETAILS], "Rolled back · 最后一条");
 }

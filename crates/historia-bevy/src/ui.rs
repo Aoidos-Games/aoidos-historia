@@ -100,6 +100,7 @@ pub(super) fn render(
     host: NonSend<Host>,
     page: Res<State<Page>>,
     mut rendered: Local<Option<(Page, u64)>>,
+    mut target: Local<String>,
     roots: Query<(Entity, &ScrollPosition), With<ViewRoot>>,
     fields: Query<&EditableText, With<FastForwardField>>,
 ) {
@@ -115,13 +116,12 @@ pub(super) fn render(
     } else {
         Vec2::ZERO
     };
-    let target = if same_page {
-        fields
-            .single()
-            .map_or_else(|_| String::new(), |field| field.value().to_string())
-    } else {
-        String::new()
-    };
+    // 请求跨帧时输入框会暂时收起。重绘时沿用同页内容，离开页面即丢弃。
+    if !same_page {
+        target.clear();
+    } else if let Ok(field) = fields.single() {
+        *target = field.value().to_string();
+    }
     *rendered = Some(key);
     for (entity, _) in &roots {
         commands.entity(entity).despawn();
@@ -151,7 +151,7 @@ pub(super) fn render(
             spawn_header(panel, view.title, view.clock, locale);
             spawn_controls(panel, view.controls, locale);
             if let Some((label, submit)) = view.fast_forward {
-                spawn_fast_forward(panel, label, submit, target, locale);
+                spawn_fast_forward(panel, label, submit, std::mem::take(&mut *target), locale);
             }
             if let Some(scene) = &view.scene {
                 scene_view::spawn_scene(panel, scene, locale);

@@ -126,6 +126,16 @@ impl Desktop {
         Ok(())
     }
 
+    fn jump_target(&mut self) -> Result<String, Box<dyn Error>> {
+        self.wait(Page::InSession, "快轉欄位", |world| {
+            let mut fields = world.query_filtered::<&EditableText, With<FastForwardField>>();
+            fields
+                .single(world)
+                .ok()
+                .map(|field| field.value().to_string())
+        })
+    }
+
     fn jump(&mut self, target: &str, submit: &str) -> TestResult {
         let world = self.0.world_mut();
         let mut fields = world.query_filtered::<&mut EditableText, With<FastForwardField>>();
@@ -202,6 +212,10 @@ fn recover_a_slot_and_finish_the_letter_after_restart() -> TestResult {
     game.jump("invalid", "快轉")?;
     game.see(Page::InSession, "請輸入有效的模擬分鐘")?;
     game.check_clock("日序 1 · 08:00")?;
+    game.jump("750", "快轉")?;
+    let target = game.jump_target()?;
+    game.check_clock("日序 1 · 12:30")?;
+    assert_eq!(target, "750", "跨帧快进后应保留目标分钟");
     game.jump("1080", "快轉")?;
     game.see(
         Page::InSession,
@@ -213,6 +227,10 @@ fn recover_a_slot_and_finish_the_letter_after_restart() -> TestResult {
         .query_filtered::<&Window, With<PrimaryWindow>>()
         .single(world)?;
     assert_eq!(window.title, "Aoidos Historia · 往事錄");
+    game.press(Page::InSession, "返回內容列表")?;
+    game.press(Page::Menu, "讀取欄位 1")?;
+    game.press(Page::InSession, "親自到渡口送信")?;
+    assert_eq!(game.jump_target()?, "", "重新读档不应沿用上一局的目标");
     Ok(())
 }
 

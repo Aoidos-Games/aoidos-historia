@@ -1,4 +1,4 @@
-//! 在主线程装配会话，在后台读取剧本目录，只发布当前请求的结果。
+//! 主线程协调页面、存档和时钟。只发布当前会话的已提交投影。
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use historia_core::{ChoiceInstance, Id, Intent, Minute, Phase, Session};
+use historia_core::{ChoiceInstance, Id, Minute};
 use historia_luau::{
     PackageError, Scenario, ScenarioSummary, Scene, Script, load_scene, locale_preferences,
 };
@@ -18,18 +18,21 @@ use crate::navigation::Page;
 use crate::navigation::WorkshopOpenRequest;
 use crate::scenario_source::LocalScenarios;
 use crate::session_clock::SessionClock;
-use crate::storage::{
-    LoadedSave, RecoveryMode, SaveSummary, SessionId, Slot, Storage, StorageError,
-};
+use crate::storage::{RecoveryMode, SaveSummary, SessionId, Slot, Storage, StorageError};
 
+mod drive;
 mod errors;
+mod launch;
 #[cfg(feature = "workshop")]
 mod preview;
+mod simulation;
 mod storage_flow;
 mod view;
 use errors::ScriptDiagnostic;
+use launch::{Launch, Ready};
 #[cfg(feature = "workshop")]
 use preview::PreviewConsole;
+use simulation::Simulation;
 use storage_flow::SaveConfirmation;
 use view::format_minute;
 
@@ -234,8 +237,7 @@ struct Entry {
 
 struct Active {
     scenario: Arc<Scenario>,
-    script: Script,
-    session: Session,
+    simulation: Simulation,
     session_id: Option<SessionId>,
     source_hint: Option<PathBuf>,
 }
@@ -249,18 +251,7 @@ enum Loaded {
         conflicts: BTreeSet<(Id, String, Id)>,
         retained: BTreeSet<PathBuf>,
     },
-    Scenario {
-        path: PathBuf,
-        scene: Option<Id>,
-        source_hint: Option<PathBuf>,
-        candidate: Result<Arc<Scenario>, CatalogDiagnostic>,
-        previous: Option<Arc<Scenario>>,
-    },
-    Restored {
-        scenario: Arc<Scenario>,
-        saved: Box<LoadedSave>,
-        source_hint: Option<PathBuf>,
-    },
+    Ready(Box<Ready>),
     SaveInspected(SaveConfirmation),
     Saved {
         slot: Slot,
@@ -367,7 +358,7 @@ pub(super) struct Host {
     #[cfg(feature = "workshop")]
     preview: PreviewConsole,
     seed: u64,
-    history_page: usize,
+    simulation_thread: Option<thread::JoinHandle<()>>,
     unresolved_keys: RefCell<BTreeSet<(Id, String)>>,
 }
 
@@ -391,7 +382,7 @@ impl Host {
             seed: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |elapsed| elapsed.as_nanos() as u64),
-            history_page: 0,
+            simulation_thread: None,
             unresolved_keys: RefCell::new(BTreeSet::new()),
         }
     }
@@ -414,7 +405,7 @@ impl Host {
     }
 
     pub fn visible_minute(&self) -> Option<Minute> {
-        Some(self.active.as_ref()?.session.snapshot().minute)
+        Some(self.active.as_ref()?.simulation.view().minute)
     }
 
     pub fn clock_text(&self) -> Option<(Minute, String)> {
@@ -430,12 +421,12 @@ impl Host {
             return Some(Err(error));
         }
         let active = self.active.as_ref()?;
-        let session = active.session.snapshot();
+        let session = active.simulation.view();
         Some(Ok(SmokeSession {
             scenario: &active.scenario.id,
             scene: &active.scenario.scene_id,
             minute: session.minute,
-            moments: session.timeline.len(),
+            moments: session.total,
         }))
     }
 
@@ -459,11 +450,9 @@ impl Host {
         {
             return None;
         }
-        if let (Page::InSession, Action::Advance(minute)) = (page, action)
-            && !self.active.as_ref().is_some_and(|active| {
-                active.session.snapshot().phase == Phase::Running
-                    && active.session.next_event_minute() == Some(*minute)
-            })
+        if page == Page::InSession
+            && let Some(active) = &mut self.active
+            && !active.simulation.handle_now(action)
         {
             return None;
         }
@@ -515,18 +504,9 @@ impl Host {
                 self.preview.console_open = !self.preview.console_open;
                 Ok(None)
             }
-            (Page::InSession, Action::OlderHistory) => {
-                if let Some(active) = &self.active {
-                    let last = active.session.snapshot().timeline.len().saturating_sub(1)
-                        / HISTORY_PAGE_SIZE;
-                    self.history_page = self.history_page.saturating_add(1).min(last);
-                }
-                Ok(None)
-            }
-            (Page::InSession, Action::NewerHistory) => {
-                self.history_page = self.history_page.saturating_sub(1);
-                Ok(None)
-            }
+            (Page::InSession, Action::OlderHistory | Action::NewerHistory) => self
+                .history(matches!(action, Action::OlderHistory))
+                .map(|()| None),
             (Page::InSession, Action::InspectSave(slot)) => self.inspect_slot(*slot).map(|()| None),
             (Page::InSession, Action::SelectRecovery(mode)) => {
                 let confirmation = self.save.confirmation.as_mut()?;
@@ -586,15 +566,14 @@ impl Host {
         let expected =
             selected.map(|entry| (entry.summary.id.clone(), entry.summary.version.clone()));
         let previous = selected.and_then(|entry| entry.verified.clone());
-        self.start(move || {
+        self.start_session(move || {
             let identity = expected
                 .as_ref()
                 .map(|(id, version)| (id, version.as_str()));
             let candidate = load_selected(&path, scene.as_ref(), identity).map(Arc::new);
-            Ok(Loaded::Scenario {
+            Ok(Launch::Scenario {
                 source_hint: path.canonicalize().ok(),
                 path,
-                scene,
                 candidate,
                 previous,
             })
@@ -620,16 +599,24 @@ impl Host {
         &mut self,
         work: impl FnOnce() -> Result<Loaded, String> + Send + 'static,
     ) -> Result<(), String> {
+        self.spawn_job("historia-package", move |sender| {
+            let _ = sender.send(work());
+        })
+        .map(drop)
+    }
+
+    fn spawn_job(
+        &mut self,
+        name: &'static str,
+        work: impl FnOnce(mpsc::SyncSender<Result<Loaded, String>>) + Send + 'static,
+    ) -> Result<thread::JoinHandle<()>, String> {
         if self.pending.is_some() {
             return Err(self.ui_locale().busy_loading_error());
         }
         let (sender, receiver) = mpsc::sync_channel(1);
-        thread::Builder::new()
-            .name("historia-package".to_owned())
-            .spawn(move || {
-                // 只有当前会话宿主可以决定是否发布后台结果。
-                let _ = sender.send(work());
-            })
+        let handle = thread::Builder::new()
+            .name(name.to_owned())
+            .spawn(move || work(sender))
             .map_err(|error| {
                 tracing::warn!(%error, "could not start background host task");
                 self.ui_locale().label(
@@ -642,7 +629,7 @@ impl Host {
             receiver,
             canceled: false,
         });
-        Ok(())
+        Ok(handle)
     }
 
     fn publish(&mut self, loaded: Loaded) -> Result<Page, String> {
@@ -658,18 +645,7 @@ impl Host {
                 self.save.slots = slots;
                 Ok(self.publish_catalog(entries, diagnostics, refreshed, conflicts, retained))
             }
-            Loaded::Scenario {
-                path,
-                scene,
-                source_hint,
-                candidate,
-                previous,
-            } => self.publish_scenario(path, scene, source_hint, candidate, previous),
-            Loaded::Restored {
-                scenario,
-                saved,
-                source_hint,
-            } => self.publish_restore(scenario, *saved, source_hint),
+            Loaded::Ready(ready) => Ok(self.publish_ready(*ready)),
             Loaded::SaveInspected(confirmation) => {
                 self.save.confirmation = Some(confirmation);
                 Ok(Page::InSession)
@@ -718,48 +694,6 @@ impl Host {
         Page::Menu
     }
 
-    fn publish_scenario(
-        &mut self,
-        path: PathBuf,
-        _scene: Option<Id>,
-        source_hint: Option<PathBuf>,
-        candidate: Result<Arc<Scenario>, CatalogDiagnostic>,
-        previous: Option<Arc<Scenario>>,
-    ) -> Result<Page, String> {
-        let seed = self.next_seed();
-        let locale = self.ui_locale();
-        let result = candidate
-            .map_err(|error| error.render(locale))
-            .and_then(|scenario| prepare(scenario, seed, locale));
-        let mut active = match result {
-            Ok(active) => active,
-            Err(error) => {
-                let Some(previous) = previous else {
-                    return Err(error);
-                };
-                let active = prepare(previous, seed, locale)?;
-                self.error = Some(error);
-                active
-            }
-        };
-        let loaded_scene = active.scenario.scene_id.clone();
-        if let Some(entry) = self.catalog.find_mut(&path, &loaded_scene) {
-            entry.verified = Some(active.scenario.clone());
-        }
-        active.source_hint = source_hint;
-        self.active = Some(active);
-        self.started();
-        if self.smoke {
-            let minute = self
-                .active
-                .as_ref()
-                .and_then(|active| active.session.next_event_minute())
-                .ok_or_else(|| self.ui_locale().no_pending_event_error())?;
-            self.advance(&Action::Advance(minute))?;
-        }
-        Ok(Page::InSession)
-    }
-
     fn publish_saved(
         &mut self,
         slot: Slot,
@@ -779,6 +713,7 @@ impl Host {
     }
 
     pub fn finish_pending(&mut self) -> Option<Page> {
+        self.poll_simulation();
         let pending = self.pending.as_ref()?;
         let result = match pending.receiver.try_recv() {
             Ok(result) => result,
@@ -805,118 +740,6 @@ impl Host {
             }
         })
     }
-
-    fn next_seed(&mut self) -> u64 {
-        self.seed = self.seed.wrapping_add(1);
-        if self.smoke { 0 } else { self.seed }
-    }
-
-    fn started(&mut self) {
-        self.clock = SessionClock::default();
-        self.save.clear_session();
-        self.history_page = 0;
-    }
-
-    fn advance(&mut self, action: &Action) -> Result<(), String> {
-        let intent = match action {
-            Action::Advance(_) => Intent::AdvanceToStoryPoint,
-            Action::AdvanceTo(value) => {
-                let minute = value.trim().parse().map_err(|_| {
-                    self.ui_locale().label(
-                        "请输入有效的模拟分钟",
-                        "請輸入有效的模擬分鐘",
-                        "Enter a valid simulation minute.",
-                    )
-                })?;
-                self.clock.stop_and_clear();
-                Intent::AdvanceTo(Minute(minute))
-            }
-            Action::Choose(instance, option) => Intent::Choose {
-                instance: *instance,
-                option: option.clone(),
-            },
-            _ => return Ok(()),
-        };
-        self.clock.clear_remainder();
-        self.apply_intent(intent)
-    }
-
-    fn apply_intent(&mut self, intent: Intent) -> Result<(), String> {
-        let locale = self.ui_locale();
-        let active = self
-            .active
-            .as_mut()
-            .ok_or_else(|| locale.no_active_session_error())?;
-        #[cfg(feature = "workshop")]
-        if self.preview.active {
-            return self.preview.apply_intent(active, intent, locale);
-        }
-        active
-            .session
-            .apply(intent, &mut active.script)
-            .map_err(|error| {
-                tracing::warn!(%error, scenario = %active.scenario.id, "session intent failed");
-                locale.apply_error(&error)
-            })
-    }
-
-    pub fn advance_clock(&mut self, elapsed: Duration) {
-        if self.smoke || self.pending.is_some() || self.save.confirmation.is_some() {
-            return;
-        }
-        if !self
-            .active
-            .as_ref()
-            .is_some_and(|active| active.session.snapshot().phase == Phase::Running)
-        {
-            self.clock.clear_remainder();
-            return;
-        }
-        for _ in 0..self.clock.accumulate(elapsed) {
-            let Some(active) = self.active.as_ref() else {
-                break;
-            };
-            if active.session.snapshot().phase != Phase::Running {
-                self.clock.clear_remainder();
-                break;
-            }
-            let Some(next) = active.session.snapshot().minute.0.checked_add(1) else {
-                self.clock.stop_and_clear();
-                break;
-            };
-            let due = active
-                .session
-                .next_event_minute()
-                .is_some_and(|minute| minute.0 <= next);
-            if let Err(error) = self.apply_intent(Intent::AdvanceTo(Minute(next))) {
-                self.error = Some(error);
-                self.clock.stop_and_clear();
-                self.revision = self.revision.wrapping_add(1);
-                break;
-            }
-            if due {
-                self.revision = self.revision.wrapping_add(1);
-            }
-        }
-    }
-}
-
-fn prepare(scenario: Arc<Scenario>, seed: u64, locale: UiLocale) -> Result<Active, String> {
-    let script = Script::new(&scenario).map_err(|error| {
-        tracing::warn!(%error, scenario = %scenario.id, "scenario script could not be initialized");
-        locale.script_error(&ScriptDiagnostic::from(&error))
-    })?;
-    let session = scenario.new_session(seed).map_err(|error| {
-        tracing::warn!(%error, scenario = %scenario.id, "session could not be initialized");
-        locale.domain_error(&error)
-    })?;
-    Ok(Active {
-        scenario,
-        script,
-        session,
-        session_id: None,
-        source_hint: None,
-    })
 }
 
 fn load_selected(

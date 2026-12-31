@@ -1,6 +1,6 @@
 //! 将宿主与会话状态投影为界面只读视图。
 
-use historia_core::{Minute, Phase, Snapshot};
+use historia_core::{Minute, Phase};
 use historia_luau::{choice_key, option_key};
 
 use crate::navigation::Page;
@@ -143,14 +143,20 @@ impl Host {
 
     fn populate_in_session(&self, view: &mut View, ui_locale: UiLocale) {
         if let Some(active) = &self.active {
-            let session = active.session.snapshot();
+            let session = active.simulation.view();
+            let disconnected = active.simulation.disconnected();
+            let available = active.simulation.available();
             view.title = self.resolve_message(active, &active.scenario.title_key);
             if !active.scenario.scene.objects.is_empty() {
                 view.scene = Some(active.scenario.scene.clone());
             }
-            view.clock = self.clock_text();
-            self.append_timeline(view, active, session, ui_locale);
-            self.append_phase_controls(view, active, session, ui_locale);
+            if disconnected {
+                view.error = Some(ui_locale.simulation_stopped_error());
+            } else {
+                view.clock = Some((session.minute, format_minute(ui_locale, session.minute)));
+            }
+            self.append_timeline(view, active, session, available, ui_locale);
+            self.append_phase_controls(view, active, session, available, ui_locale);
             if let Some(slot) = self.save.notice {
                 let label = ui_locale.label("已保存到槽位", "已儲存至欄位", "Saved to slot");
                 view.lines.push(format!("{label} {}", slot.number()));
@@ -169,7 +175,7 @@ impl Host {
             if self.apply_pending_or_confirmation(view, ui_locale) {
                 return;
             }
-            self.append_runtime_controls(view, session, ui_locale);
+            self.append_runtime_controls(view, session, available, disconnected, ui_locale);
         }
         let label = ("返回内容列表", "返回內容列表", "Back to content list");
         #[cfg(feature = "workshop")]
@@ -200,40 +206,27 @@ impl Host {
         &self,
         view: &mut View,
         active: &Active,
-        session: &Snapshot,
+        session: &super::simulation::Projection,
+        available: bool,
         ui_locale: UiLocale,
     ) {
         let ended = matches!(session.phase, Phase::Ended { .. });
-        let history = if ended { HISTORY_PAGE_SIZE } else { 7 };
-        let skip = if ended {
-            self.history_page.saturating_mul(HISTORY_PAGE_SIZE)
-        } else {
-            0
-        };
-        view.lines.extend(
-            session
-                .timeline
-                .iter()
-                .rev()
-                .skip(skip)
-                .take(history)
-                .rev()
-                .map(|moment| {
-                    format!(
-                        "{} · {}",
-                        format_minute(ui_locale, moment.minute),
-                        self.resolve_message(active, &moment.key)
-                    )
-                }),
-        );
-        if ended {
-            if skip > 0 {
+        view.lines.extend(session.timeline.iter().map(|moment| {
+            format!(
+                "{} · {}",
+                format_minute(ui_locale, moment.minute),
+                self.resolve_message(active, &moment.key)
+            )
+        }));
+        if ended && available {
+            let skip = session.page.saturating_mul(HISTORY_PAGE_SIZE);
+            if session.page > 0 {
                 view.controls.push((
                     ui_locale.label("较新记录", "較新紀錄", "Newer entries"),
                     Action::NewerHistory,
                 ));
             }
-            if session.timeline.len() > skip.saturating_add(history) {
+            if session.total > skip.saturating_add(HISTORY_PAGE_SIZE) {
                 view.controls.push((
                     ui_locale.label("较早记录", "較早紀錄", "Older entries"),
                     Action::OlderHistory,
@@ -246,12 +239,13 @@ impl Host {
         &self,
         view: &mut View,
         active: &Active,
-        session: &Snapshot,
+        session: &super::simulation::Projection,
+        available: bool,
         ui_locale: UiLocale,
     ) {
         match &session.phase {
             Phase::Running => {
-                if let Some(minute) = active.session.next_event_minute() {
+                if available && let Some(minute) = session.next_event {
                     view.actions.push((
                         ui_locale.label(
                             "推进到下一时间节点",
@@ -269,12 +263,14 @@ impl Host {
             } => {
                 view.lines
                     .push(self.resolve_message(active, &choice_key(choice)));
-                view.actions.extend(options.iter().map(|option| {
-                    (
-                        self.resolve_message(active, &option_key(option)),
-                        Action::Choose(*instance, option.clone()),
-                    )
-                }));
+                if available {
+                    view.actions.extend(options.iter().map(|option| {
+                        (
+                            self.resolve_message(active, &option_key(option)),
+                            Action::Choose(*instance, option.clone()),
+                        )
+                    }));
+                }
             }
             Phase::Ended { key } => {
                 view.lines.push(self.resolve_message(active, key));
@@ -378,8 +374,15 @@ impl Host {
         true
     }
 
-    fn append_runtime_controls(&self, view: &mut View, session: &Snapshot, ui_locale: UiLocale) {
-        if session.phase == Phase::Running {
+    fn append_runtime_controls(
+        &self,
+        view: &mut View,
+        session: &super::simulation::Projection,
+        available: bool,
+        disconnected: bool,
+        ui_locale: UiLocale,
+    ) {
+        if session.phase == Phase::Running && !disconnected {
             let toggle = if self.clock.paused() {
                 ui_locale.label("继续时间", "繼續時間", "Resume time")
             } else {
@@ -394,7 +397,7 @@ impl Host {
                 };
                 (format!("{selected}{rate}×"), Action::Rate(rate))
             }));
-            if self.clock.paused() {
+            if available && self.clock.paused() {
                 view.fast_forward = Some((
                     ui_locale.label("模拟分钟", "模擬分鐘", "Simulation minute"),
                     ui_locale.label("快进", "快轉", "Fast-forward"),
@@ -409,7 +412,7 @@ impl Host {
             ]
             .map(|(label, language)| (label.to_owned(), Action::Language(language))),
         );
-        if !self.is_preview() && self.save.storage.is_some() {
+        if available && !self.is_preview() && self.save.storage.is_some() {
             view.controls.extend(Slot::ALL.map(|slot| {
                 (
                     format!(

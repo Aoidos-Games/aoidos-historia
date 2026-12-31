@@ -4,12 +4,12 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use historia_core::{Event, Id, Intent, TraceStep};
+use historia_core::{Event, Id, TraceStep};
 use historia_luau::Scenario;
 
 use crate::navigation::{Page, WorkshopOpenRequest};
 
-use super::{Action, Active, Host, UiLocale, View, prepare};
+use super::{Action, Host, Launch, UiLocale, View};
 
 #[cfg(test)]
 mod tests;
@@ -22,6 +22,11 @@ pub(super) struct PreviewConsole {
     trace_changed: bool,
     trace_locale: Option<UiLocale>,
     serial: u64,
+}
+
+#[derive(Default)]
+pub(super) struct TraceBatch {
+    trace: VecDeque<TraceLine>,
 }
 
 enum TraceLine {
@@ -39,6 +44,8 @@ enum TraceLine {
 }
 
 const MAX_TRACE_CHARACTERS: usize = 1_024;
+// 控制台额外保留首行的试玩序号和种子。
+const TRACE_DETAILS: usize = 95;
 
 fn truncate_trace(line: &mut String) {
     if let Some((end, _)) = line.char_indices().nth(MAX_TRACE_CHARACTERS) {
@@ -81,50 +88,8 @@ impl TraceLine {
     }
 }
 
-impl PreviewConsole {
-    pub(super) fn leave(&mut self) -> Page {
-        if std::mem::take(&mut self.active) {
-            self.trace_changed = true;
-            Page::Workshop
-        } else {
-            Page::Menu
-        }
-    }
-
-    fn start_run(&mut self, seed: u64) {
-        self.serial = self.serial.wrapping_add(1);
-        self.trace.clear();
-        self.push_trace(TraceLine::Run {
-            serial: self.serial,
-            seed,
-        });
-    }
-
-    fn push_trace(&mut self, mut line: TraceLine) {
-        match &mut line {
-            TraceLine::Event { detail, .. }
-            | TraceLine::Detail(detail)
-            | TraceLine::Failure(detail) => {
-                truncate_trace(detail);
-            }
-            TraceLine::Run { .. } => {}
-        }
-        const MAX_LINES: usize = 96;
-        if self.trace.len() == MAX_LINES {
-            // 第一行保存试玩序号和种子，回看时始终可用。
-            let _ = self.trace.remove(1);
-        }
-        self.trace.push_back(line);
-        self.trace_changed = true;
-    }
-
-    fn take_trace_update(&mut self, locale: UiLocale) -> Option<Vec<String>> {
-        let locale_changed = self.trace_locale.replace(locale) != Some(locale);
-        (std::mem::take(&mut self.trace_changed) || (locale_changed && self.active))
-            .then(|| self.trace.iter().map(|line| line.render(locale)).collect())
-    }
-
-    fn record_trace(&mut self, trace: &[TraceStep], error: Option<String>) {
+impl TraceBatch {
+    pub(super) fn record(&mut self, trace: &[TraceStep], error: Option<String>) {
         for step in trace {
             let (event, minute, source, choice) = match &step.event {
                 Event::ScheduledEvent {
@@ -141,40 +106,78 @@ impl PreviewConsole {
                 } => (event, minute, source, Some((choice, option))),
             };
             let source = source.as_ref().map_or("–", Id::as_str);
-            self.push_trace(TraceLine::Event {
+            self.push(TraceLine::Event {
                 detail: format!("{} · {event} ← {source}", minute.0),
                 host: step.host,
                 rolled_back: error.is_some(),
             });
             if let Some((choice, option)) = choice {
-                self.push_trace(TraceLine::Detail(format!("  {choice} → {option}")));
+                self.push(TraceLine::Detail(format!("  {choice} → {option}")));
             }
             if let Some(commands) = &step.commands {
                 for (index, command) in commands.iter().enumerate() {
-                    self.push_trace(TraceLine::Detail(format!("  {} {command:?}", index + 1)));
+                    self.push(TraceLine::Detail(format!("  {} {command:?}", index + 1)));
                 }
             }
         }
         if let Some(error) = error {
-            self.push_trace(TraceLine::Failure(error));
+            self.push(TraceLine::Failure(error));
         }
     }
 
-    pub(super) fn apply_intent(
-        &mut self,
-        active: &mut Active,
-        intent: Intent,
-        locale: UiLocale,
-    ) -> Result<(), String> {
-        let mut trace = Vec::new();
-        let result = active
-            .session
-            .apply_traced(intent, &mut active.script, &mut trace);
-        self.record_trace(&trace, result.as_ref().err().map(ToString::to_string));
-        result.map_err(|error| {
-            tracing::warn!(%error, scenario = %active.scenario.id, "preview session intent failed");
-            locale.apply_error(&error)
-        })
+    fn push(&mut self, mut line: TraceLine) {
+        truncate_trace_line(&mut line);
+        if self.trace.len() == TRACE_DETAILS {
+            self.trace.pop_front();
+        }
+        self.trace.push_back(line);
+    }
+}
+
+fn truncate_trace_line(line: &mut TraceLine) {
+    match line {
+        TraceLine::Event { detail, .. }
+        | TraceLine::Detail(detail)
+        | TraceLine::Failure(detail) => truncate_trace(detail),
+        TraceLine::Run { .. } => {}
+    }
+}
+
+impl PreviewConsole {
+    pub(super) fn leave(&mut self) -> Page {
+        if std::mem::take(&mut self.active) {
+            self.trace_changed = true;
+            Page::Workshop
+        } else {
+            Page::Menu
+        }
+    }
+
+    pub(super) fn start_run(&mut self, seed: u64) {
+        self.serial = self.serial.wrapping_add(1);
+        self.trace.clear();
+        self.trace.push_back(TraceLine::Run {
+            serial: self.serial,
+            seed,
+        });
+        self.trace_changed = true;
+    }
+
+    fn take_trace_update(&mut self, locale: UiLocale) -> Option<Vec<String>> {
+        let locale_changed = self.trace_locale.replace(locale) != Some(locale);
+        (std::mem::take(&mut self.trace_changed) || (locale_changed && self.active))
+            .then(|| self.trace.iter().map(|line| line.render(locale)).collect())
+    }
+
+    pub(super) fn append(&mut self, batch: TraceBatch) {
+        if !batch.trace.is_empty() {
+            let count = (self.trace.len() + batch.trace.len()).saturating_sub(TRACE_DETAILS + 1);
+            if count != 0 {
+                self.trace.drain(1..1 + count);
+            }
+            self.trace.extend(batch.trace);
+            self.trace_changed = true;
+        }
     }
 
     pub(super) fn append_controls(&self, view: &mut View, ui_locale: UiLocale) {
@@ -217,17 +220,14 @@ impl Host {
         scenario: Arc<Scenario>,
         console_open: bool,
     ) -> Result<Page, String> {
-        self.preview.console_open = console_open;
         if self.pending.is_some() {
             return Err(self.ui_locale().busy_loading_error());
         }
-        let seed = self.next_seed();
-        self.active = Some(prepare(scenario, seed, self.ui_locale())?);
-        self.started();
+        let page = self.start_session(move || Ok(Launch::Preview(scenario)))?;
+        self.preview.console_open = console_open;
         self.preview.active = true;
-        self.preview.start_run(seed);
         self.revision = self.revision.wrapping_add(1);
-        Ok(Page::InSession)
+        Ok(page)
     }
 
     pub(crate) fn preview_console_open(&self) -> Option<bool> {

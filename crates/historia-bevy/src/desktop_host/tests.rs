@@ -1,5 +1,6 @@
 use std::error::Error;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use historia_luau::{Scenario, load};
 
@@ -22,8 +23,9 @@ fn editor_updates_hands_off_preview_console_and_rescan_across_pages() -> Result<
     );
     assert!(matches!(
         *app.world().resource::<NextState<Page>>(),
-        NextState::Pending(Page::InSession)
+        NextState::Pending(Page::Loading)
     ));
+    wait_for_preview(&mut app, Page::InSession)?;
     let status = app.world().resource::<PreviewStatus>();
     assert!(status.active);
     assert!(
@@ -42,8 +44,6 @@ fn editor_updates_hands_off_preview_console_and_rescan_across_pages() -> Result<
     );
 
     // 2. 试玩态在会话中关闭控制台，editor_updates 将状态回写到 WorkshopFeedback。
-    app.insert_resource(State::new(Page::InSession));
-    app.insert_resource(NextState::<Page>::Unchanged);
     app.world_mut()
         .non_send_mut::<Host>()
         .handle(&Action::ToggleConsole, Page::InSession);
@@ -51,8 +51,12 @@ fn editor_updates_hands_off_preview_console_and_rescan_across_pages() -> Result<
     assert!(!app.world().resource::<WorkshopFeedback>().console_open());
 
     // 3. 回到菜单页并收到 rescan 命令时，触发后台目录重扫并切入加载页。
-    app.insert_resource(State::new(Page::Menu));
-    app.insert_resource(NextState::<Page>::Unchanged);
+    app.world_mut()
+        .non_send_mut::<Host>()
+        .handle(&Action::Exit, Page::InSession);
+    app.world_mut()
+        .resource_mut::<NextState<Page>>()
+        .set(Page::Menu);
     app.world_mut().resource_mut::<WorkshopCommand>().rescan = true;
     app.update();
     assert!(!app.world().resource::<WorkshopCommand>().rescan);
@@ -65,13 +69,13 @@ fn editor_updates_hands_off_preview_console_and_rescan_across_pages() -> Result<
 }
 
 #[test]
-fn failed_preview_assembly_reports_diagnostic_without_leaving_workshop()
--> Result<(), Box<dyn Error>> {
+fn failed_preview_assembly_returns_to_workshop_with_diagnostic() -> Result<(), Box<dyn Error>> {
     let mut scenario = load(&preview_path())?;
     scenario.source = "error('preview initialization failed')".to_owned();
     let mut app = workshop_app(scenario);
 
     app.update();
+    wait_for_preview(&mut app, Page::Workshop)?;
 
     let world = app.world();
     let feedback = world.resource::<WorkshopFeedback>();
@@ -96,6 +100,22 @@ fn failed_preview_assembly_reports_diagnostic_without_leaving_workshop()
     Ok(())
 }
 
+fn wait_for_preview(app: &mut App, expected: Page) -> Result<(), Box<dyn Error>> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        app.update();
+        let page = *app.world().resource::<State<Page>>().get();
+        if page != Page::Loading {
+            assert_eq!(page, expected);
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err("等待后台装配试玩超时".into());
+        }
+        std::thread::yield_now();
+    }
+}
+
 fn preview_path() -> PathBuf {
     PathBuf::from(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -114,13 +134,17 @@ fn workshop_app(scenario: Scenario) -> App {
         })
         .init_resource::<PreviewStatus>()
         .insert_resource(feedback)
-        .insert_resource(State::new(Page::Workshop))
-        .insert_resource(NextState::<Page>::Unchanged)
+        .add_plugins(bevy::state::app::StatesPlugin)
+        .insert_state(Page::Workshop)
         .insert_non_send(Host::new(
             LocalScenarios::new(None),
             "zh-Hans".to_owned(),
             false,
         ))
-        .add_systems(Update, editor_updates);
+        // 固定从加载页开始轮询，使装配速度不影响入口和返回页的断言。
+        .add_systems(
+            Update,
+            (editor_updates, poll.run_if(in_state(Page::Loading))).chain(),
+        );
     app
 }
