@@ -220,9 +220,6 @@ impl Host {
         scenario: Arc<Scenario>,
         console_open: bool,
     ) -> Result<Page, String> {
-        if self.pending.is_some() {
-            return Err(self.ui_locale().busy_loading_error());
-        }
         let page = self.start_session(move || Ok(Launch::Preview(scenario)))?;
         self.preview.console_open = console_open;
         self.preview.active = true;
@@ -243,6 +240,6 @@ impl Host {
     }
 
     pub(crate) fn can_rescan(&self) -> bool {
-        self.pending.is_none()
+        self.operation.idle() && self.active.is_none()
     }
 }

@@ -68,3 +68,4 @@
 | 044 | [桌面便携包与交付清单](task/044-desktop-package.md) | `done` | 006、043 | 本机 release 构建、许可归集、官方剧本校验和归档回读 |
 | 045 | [桌面候选离线复验](task/045-desktop-candidate-verification.md) | `done` | 044 | 校验单平台归档与解包树，汇总并复核同源三平台交付清单 |
 | 046 | [桌面候选手动演练](task/046-desktop-rehearsal.md) | `implemented` | 045 | 绑定主分支提交、同轮构建、下载回读与待验收交接记录 |
+| 047 | [会话宿主的加载与存档状态](task/047-session-host-operations.md) | `done` | 029、043 | 互斥处理加载取消、槽位检查与写入，保留断线后的回执 |

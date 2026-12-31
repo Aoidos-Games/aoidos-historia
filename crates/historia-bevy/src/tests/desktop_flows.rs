@@ -185,6 +185,18 @@ fn recover_a_slot_and_finish_the_letter_after_restart() -> TestResult {
         .collect();
     assert_eq!(backups.len(), 1, "只能归档一份原件");
     assert_eq!(fs::read(&backups[0])?, original, "备份须逐字节保留原件");
+    let archived = fs::read(&slot)?;
+    game.press(Page::InSession, "Save to slot 1")?;
+    game.see(Page::InSession, "Overwrite slot 1")?;
+    for label in ["Back to content list", "Save to slot 2", "繁體中文"] {
+        assert!(
+            Desktop::button(game.0.world_mut(), label).is_none(),
+            "确认期间不应显示 {label}"
+        );
+    }
+    game.press(Page::InSession, "Cancel")?;
+    game.see(Page::InSession, "Who will carry the letter across?")?;
+    assert_eq!(fs::read(&slot)?, archived, "取消覆盖不应改写存档");
     game.press(Page::InSession, "Back to content list")?;
     game.see(Page::Menu, "Slot 1 · Available")?;
     drop(game);

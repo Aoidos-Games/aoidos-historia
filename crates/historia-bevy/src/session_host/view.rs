@@ -7,7 +7,7 @@ use crate::navigation::Page;
 use crate::session_clock::RATES;
 use crate::storage::{RecoveryMode, SaveSummary, SaveTarget, Slot};
 
-use super::{Action, Active, HISTORY_PAGE_SIZE, Host, UiLocale, View};
+use super::{Action, Active, HISTORY_PAGE_SIZE, Host, Operation, SaveConfirmation, UiLocale, View};
 
 fn save_caption(summary: &SaveSummary) -> String {
     let identity = &summary.identity;
@@ -32,7 +32,11 @@ impl Host {
         };
         match page {
             Page::Menu => self.populate_menu(&mut view, ui_locale),
-            Page::Loading => populate_loading(&mut view, ui_locale),
+            Page::Loading => populate_loading(
+                &mut view,
+                ui_locale,
+                matches!(&self.operation, Operation::Loading(_)),
+            ),
             Page::InSession => self.populate_in_session(&mut view, ui_locale),
             #[cfg(feature = "workshop")]
             Page::Workshop => {}
@@ -41,6 +45,11 @@ impl Host {
     }
 
     fn populate_menu(&self, view: &mut View, ui_locale: UiLocale) {
+        if matches!(&self.operation, Operation::Discarding(_)) {
+            view.error = None;
+            view.lines.push(ui_locale.busy_loading_error());
+            return;
+        }
         view.lines.push(ui_locale.label(
             "选择官方剧本或模组。",
             "選擇官方劇本或模組。",
@@ -145,37 +154,61 @@ impl Host {
         if let Some(active) = &self.active {
             let session = active.simulation.view();
             let disconnected = active.simulation.disconnected();
-            let available = active.simulation.available();
+            let available = active.simulation.available() && self.operation.idle();
             view.title = self.resolve_message(active, &active.scenario.title_key);
             if !active.scenario.scene.objects.is_empty() {
                 view.scene = Some(active.scenario.scene.clone());
             }
             if disconnected {
-                view.error = Some(ui_locale.simulation_stopped_error());
+                let stopped = ui_locale.simulation_stopped_error();
+                if let Some(error) = view.error.take()
+                    && error != stopped
+                {
+                    view.lines.push(error);
+                }
+                view.error = Some(stopped);
             } else {
                 view.clock = Some((session.minute, format_minute(ui_locale, session.minute)));
             }
             self.append_timeline(view, active, session, available, ui_locale);
             self.append_phase_controls(view, active, session, available, ui_locale);
-            if let Some(slot) = self.save.notice {
+            if let Some(notice) = &self.save.notice {
                 let label = ui_locale.label("已保存到槽位", "已儲存至欄位", "Saved to slot");
-                view.lines.push(format!("{label} {}", slot.number()));
+                view.lines.push(format!("{label} {}", notice.slot.number()));
+                if let Some(path) = &notice.archive {
+                    view.lines.push(format!(
+                        "{} · {}",
+                        ui_locale.label(
+                            "原存档已归档至",
+                            "原存檔已封存至",
+                            "Previous save archived to"
+                        ),
+                        path.display()
+                    ));
+                }
             }
-            if let Some(path) = &self.save.archive {
-                view.lines.push(format!(
-                    "{} · {}",
-                    ui_locale.label(
-                        "原存档已归档至",
-                        "原存檔已封存至",
-                        "Previous save archived to"
-                    ),
-                    path.display()
-                ));
+            match &self.operation {
+                Operation::Idle => {
+                    self.append_runtime_controls(view, session, available, disconnected, ui_locale)
+                }
+                Operation::Inspecting(_) => view.lines.push(ui_locale.label(
+                    "正在检查存档…",
+                    "正在檢查存檔…",
+                    "Inspecting save slot…",
+                )),
+                Operation::Writing(_) => view.lines.push(ui_locale.label(
+                    "正在写入存档…",
+                    "正在寫入存檔…",
+                    "Writing save…",
+                )),
+                Operation::Confirming(confirmation) => {
+                    Self::append_confirmation(view, confirmation, ui_locale)
+                }
+                Operation::Loading(_) | Operation::Discarding(_) => {}
             }
-            if self.apply_pending_or_confirmation(view, ui_locale) {
-                return;
-            }
-            self.append_runtime_controls(view, session, available, disconnected, ui_locale);
+        }
+        if !self.operation.idle() {
+            return;
         }
         let label = ("返回内容列表", "返回內容列表", "Back to content list");
         #[cfg(feature = "workshop")]
@@ -278,27 +311,11 @@ impl Host {
         }
     }
 
-    /// 当存档后台任务进行中或等待覆盖确认时接管操作按钮，返回 `true` 表示跳过常规控件。
-    fn apply_pending_or_confirmation(&self, view: &mut View, ui_locale: UiLocale) -> bool {
-        if self.pending.is_some() {
-            view.lines.push(ui_locale.label(
-                "正在处理存档…",
-                "正在處理存檔…",
-                "Working with save slot…",
-            ));
-            view.controls.clear();
-            view.actions.clear();
-            return true;
-        }
-        let Some(confirmation) = &self.save.confirmation else {
-            return false;
-        };
-        view.controls.clear();
-        view.actions.clear();
+    fn append_confirmation(view: &mut View, confirmation: &SaveConfirmation, ui_locale: UiLocale) {
         match &confirmation.target {
             SaveTarget::Recovery(recovery) => {
                 view.lines.push(ui_locale.storage_message(&recovery.reason));
-                match confirmation.mode {
+                match confirmation.mode() {
                     None => {
                         view.lines.push(ui_locale.label(
                             "请选择如何处理原存档。",
@@ -331,10 +348,10 @@ impl Host {
                     }
                     Some(RecoveryMode::Replace) => {
                         view.lines.push(ui_locale.label(
-                        "确认直接覆盖原存档？原文件将无法保留。",
-                        "確認直接覆寫原存檔？原檔案將無法保留。",
-                        "Overwrite the existing save directly? The original file cannot be preserved.",
-                    ));
+                            "确认直接覆盖原存档？原文件将无法保留。",
+                            "確認直接覆寫原存檔？原檔案將無法保留。",
+                            "Overwrite the existing save directly? The original file cannot be preserved.",
+                        ));
                         view.actions.push((
                             ui_locale.label(
                                 "确认直接覆盖",
@@ -371,7 +388,6 @@ impl Host {
             ui_locale.label("取消", "取消", "Cancel"),
             Action::CancelSave,
         ));
-        true
     }
 
     fn append_runtime_controls(
@@ -429,11 +445,13 @@ impl Host {
     }
 }
 
-fn populate_loading(view: &mut View, ui_locale: UiLocale) {
+fn populate_loading(view: &mut View, ui_locale: UiLocale, loading: bool) {
     view.lines
         .push(ui_locale.label("正在加载内容…", "正在載入內容…", "Loading content…"));
-    view.actions
-        .push((ui_locale.label("取消", "取消", "Cancel"), Action::Cancel));
+    if loading {
+        view.actions
+            .push((ui_locale.label("取消", "取消", "Cancel"), Action::Cancel));
+    }
 }
 
 pub(super) fn format_minute(locale: UiLocale, minute: Minute) -> String {

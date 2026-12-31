@@ -4,7 +4,6 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -23,6 +22,7 @@ use crate::storage::{RecoveryMode, SaveSummary, SessionId, Slot, Storage, Storag
 mod drive;
 mod errors;
 mod launch;
+mod operation;
 #[cfg(feature = "workshop")]
 mod preview;
 mod simulation;
@@ -30,6 +30,7 @@ mod storage_flow;
 mod view;
 use errors::ScriptDiagnostic;
 use launch::{Launch, Ready};
+use operation::Operation;
 #[cfg(feature = "workshop")]
 use preview::PreviewConsole;
 use simulation::Simulation;
@@ -123,8 +124,8 @@ impl UiLocale {
 
     pub(super) fn busy_loading_error(self) -> String {
         self.label(
-            "上一次目录读取还在结束，请稍后重试。",
-            "上一次目錄讀取仍在結束，請稍後重試。",
+            "上一次加载正在结束，请稍候。",
+            "上一次載入正在結束，請稍候。",
             "The previous background load is still finishing. Please try again shortly.",
         )
     }
@@ -252,12 +253,6 @@ enum Loaded {
         retained: BTreeSet<PathBuf>,
     },
     Ready(Box<Ready>),
-    SaveInspected(SaveConfirmation),
-    Saved {
-        slot: Slot,
-        summary: SaveSummary,
-        archive: Option<PathBuf>,
-    },
 }
 
 #[derive(Debug)]
@@ -284,11 +279,6 @@ impl CatalogDiagnostic {
             Self::Script(error) => locale.script_error(error),
         }
     }
-}
-
-struct Pending {
-    receiver: Receiver<Result<Loaded, String>>,
-    canceled: bool,
 }
 
 #[derive(Default)]
@@ -329,24 +319,20 @@ type SlotSummaries = Vec<(Slot, Result<Option<SaveSummary>, StorageError>)>;
 struct SaveState {
     storage: Option<Storage>,
     slots: SlotSummaries,
-    confirmation: Option<SaveConfirmation>,
-    notice: Option<Slot>,
-    archive: Option<PathBuf>,
+    notice: Option<SaveNotice>,
 }
 
-impl SaveState {
-    fn clear_session(&mut self) {
-        self.confirmation = None;
-        self.notice = None;
-        self.archive = None;
-    }
+#[derive(Debug, Eq, PartialEq)]
+struct SaveNotice {
+    slot: Slot,
+    archive: Option<PathBuf>,
 }
 
 pub(super) struct Host {
     source: LocalScenarios,
     language: String,
     catalog: CatalogState,
-    pending: Option<Pending>,
+    operation: Operation,
     #[cfg(feature = "workshop")]
     pending_workshop_open: Option<WorkshopOpenRequest>,
     active: Option<Active>,
@@ -368,7 +354,7 @@ impl Host {
             source,
             language,
             catalog: CatalogState::default(),
-            pending: None,
+            operation: Operation::Idle,
             #[cfg(feature = "workshop")]
             pending_workshop_open: None,
             active: None,
@@ -396,7 +382,7 @@ impl Host {
     }
 
     pub fn set_save_directory(&mut self, directory: PathBuf) {
-        if !self.smoke {
+        if !self.smoke && self.operation.idle() {
             self.save = SaveState {
                 storage: Some(Storage::new(directory)),
                 ..SaveState::default()
@@ -440,23 +426,20 @@ impl Host {
 
     /// 处理当前页面的动作，并返回调用方需要切换到的页面。
     pub fn handle(&mut self, action: &Action, page: Page) -> Option<Page> {
-        if page == Page::InSession
-            && (self.pending.is_some()
-                || self
-                    .save
-                    .confirmation
-                    .as_ref()
-                    .is_some_and(|confirmation| !confirmation.accepts(action)))
-        {
-            return None;
-        }
-        if page == Page::InSession
-            && let Some(active) = &mut self.active
-            && !active.simulation.handle_now(action)
-        {
-            return None;
-        }
         let result = match (page, action) {
+            (Page::Menu, _) if !self.operation.idle() || self.active.is_some() => return None,
+            (Page::InSession, _) if self.operation.waiting() => return None,
+            (Page::InSession, _) if self.operation.confirmation().is_some() => {
+                self.respond_to_save(action)?.map(|()| None)
+            }
+            (Page::InSession, _)
+                if self
+                    .active
+                    .as_mut()
+                    .is_some_and(|active| !active.simulation.handle_now(action)) =>
+            {
+                return None;
+            }
             (Page::Menu, Action::Open { root, scene }) => {
                 self.open(root.clone(), scene.clone()).map(Some)
             }
@@ -467,15 +450,12 @@ impl Host {
                 self.request_workshop(root.clone(), scene.clone(), *copy);
                 Ok(Some(Page::Workshop))
             }
-            (Page::Loading, Action::Cancel) => {
-                if let Some(pending) = &mut self.pending {
-                    pending.canceled = true;
-                }
+            (Page::Loading, Action::Cancel) if self.operation.cancel_loading() => {
                 Ok(Some(self.after_preview()))
             }
             (Page::InSession, Action::Exit) => {
                 self.active = None;
-                self.save.clear_session();
+                self.save.notice = None;
                 if self.is_preview() {
                     Ok(Some(self.after_preview()))
                 } else if self.catalog.is_empty() {
@@ -508,16 +488,6 @@ impl Host {
                 .history(matches!(action, Action::OlderHistory))
                 .map(|()| None),
             (Page::InSession, Action::InspectSave(slot)) => self.inspect_slot(*slot).map(|()| None),
-            (Page::InSession, Action::SelectRecovery(mode)) => {
-                let confirmation = self.save.confirmation.as_mut()?;
-                confirmation.mode = Some(*mode);
-                Ok(None)
-            }
-            (Page::InSession, Action::ConfirmSave) => self.confirm_save().map(|()| None),
-            (Page::InSession, Action::CancelSave) => {
-                self.save.confirmation = None;
-                Ok(None)
-            }
             _ => return None,
         };
         self.revision = self.revision.wrapping_add(1);
@@ -587,52 +557,7 @@ impl Host {
         self.start(move || Ok(scan_catalog(&source, refreshed, &known, storage.as_ref())))
     }
 
-    fn start(
-        &mut self,
-        work: impl FnOnce() -> Result<Loaded, String> + Send + 'static,
-    ) -> Result<Page, String> {
-        self.spawn(work)?;
-        Ok(Page::Loading)
-    }
-
-    fn spawn(
-        &mut self,
-        work: impl FnOnce() -> Result<Loaded, String> + Send + 'static,
-    ) -> Result<(), String> {
-        self.spawn_job("historia-package", move |sender| {
-            let _ = sender.send(work());
-        })
-        .map(drop)
-    }
-
-    fn spawn_job(
-        &mut self,
-        name: &'static str,
-        work: impl FnOnce(mpsc::SyncSender<Result<Loaded, String>>) + Send + 'static,
-    ) -> Result<thread::JoinHandle<()>, String> {
-        if self.pending.is_some() {
-            return Err(self.ui_locale().busy_loading_error());
-        }
-        let (sender, receiver) = mpsc::sync_channel(1);
-        let handle = thread::Builder::new()
-            .name(name.to_owned())
-            .spawn(move || work(sender))
-            .map_err(|error| {
-                tracing::warn!(%error, "could not start background host task");
-                self.ui_locale().label(
-                    "无法启动后台加载任务",
-                    "無法啟動背景載入工作",
-                    "Could not start the background loader.",
-                )
-            })?;
-        self.pending = Some(Pending {
-            receiver,
-            canceled: false,
-        });
-        Ok(handle)
-    }
-
-    fn publish(&mut self, loaded: Loaded) -> Result<Page, String> {
+    fn publish(&mut self, loaded: Loaded) -> Page {
         match loaded {
             Loaded::Catalog {
                 entries,
@@ -643,18 +568,9 @@ impl Host {
                 retained,
             } => {
                 self.save.slots = slots;
-                Ok(self.publish_catalog(entries, diagnostics, refreshed, conflicts, retained))
+                self.publish_catalog(entries, diagnostics, refreshed, conflicts, retained)
             }
-            Loaded::Ready(ready) => Ok(self.publish_ready(*ready)),
-            Loaded::SaveInspected(confirmation) => {
-                self.save.confirmation = Some(confirmation);
-                Ok(Page::InSession)
-            }
-            Loaded::Saved {
-                slot,
-                summary,
-                archive,
-            } => Ok(self.publish_saved(slot, summary, archive)),
+            Loaded::Ready(ready) => self.publish_ready(*ready),
         }
     }
 
@@ -692,53 +608,6 @@ impl Host {
         self.catalog.entries = entries;
         self.catalog.diagnostics = diagnostics;
         Page::Menu
-    }
-
-    fn publish_saved(
-        &mut self,
-        slot: Slot,
-        summary: SaveSummary,
-        archive: Option<PathBuf>,
-    ) -> Page {
-        if let Some(active) = &mut self.active {
-            active.session_id = Some(summary.session_id.clone());
-        }
-        // 菜单保留最近一次扫描的结果，成功保存后只刷新刚提交的槽位。
-        if let Some((_, status)) = self.save.slots.iter_mut().find(|(id, _)| *id == slot) {
-            *status = Ok(Some(summary));
-        }
-        self.save.notice = Some(slot);
-        self.save.archive = archive;
-        Page::InSession
-    }
-
-    pub fn finish_pending(&mut self) -> Option<Page> {
-        self.poll_simulation();
-        let pending = self.pending.as_ref()?;
-        let result = match pending.receiver.try_recv() {
-            Ok(result) => result,
-            Err(TryRecvError::Disconnected) => Err(self.ui_locale().scenario_loader_exited_error()),
-            Err(TryRecvError::Empty) => return None,
-        };
-        let canceled = pending.canceled;
-        self.pending = None;
-        self.revision = self.revision.wrapping_add(1);
-        if canceled {
-            // 取消只放弃发布。保留工作位直到读取结束，避免重复操作积累线程。
-            self.error = None;
-            return None;
-        }
-        Some(match result.and_then(|loaded| self.publish(loaded)) {
-            Ok(page) => page,
-            Err(error) => {
-                self.error = Some(error);
-                if self.active.is_some() {
-                    Page::InSession
-                } else {
-                    self.after_preview()
-                }
-            }
-        })
     }
 }
 

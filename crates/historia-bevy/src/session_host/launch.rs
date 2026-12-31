@@ -130,13 +130,10 @@ impl Host {
         load: impl FnOnce() -> Result<Launch, String> + Send + 'static,
     ) -> Result<Page, String> {
         let locale = self.ui_locale();
-        if self.active.is_some() {
-            return Err(locale.busy_loading_error());
-        }
         let (handoff, predecessor) = sync_channel::<JoinHandle<()>>(1);
         let smoke = self.smoke;
         let seed = if smoke { 0 } else { self.seed.wrapping_add(1) };
-        let current = self.spawn_job("historia-simulation", move |sender| {
+        let current = self.start_loading("historia-simulation", move |sender| {
             // 上一代可能正提交最后一个意图。只在新的后台线程中等待其释放 VM。
             if let Ok(previous) = predecessor.recv() {
                 let _ = previous.join();
@@ -159,7 +156,7 @@ impl Host {
             seed,
         } = ready;
         self.clock = SessionClock::default();
-        self.save.clear_session();
+        self.save.notice = None;
         self.error = None;
         match origin {
             Origin::New { path, warning } => {

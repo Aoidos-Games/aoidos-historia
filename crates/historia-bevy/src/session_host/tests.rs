@@ -2,7 +2,8 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
 use std::path::Path;
-use std::time::Duration;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use historia_core::Phase;
 use historia_luau::load;
@@ -11,8 +12,22 @@ use yuki_platform::staging::Staging;
 
 use super::*;
 
+mod lifecycle;
 mod recovery;
 mod worker_flow;
+
+pub(super) fn catalog() -> PathBuf {
+    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenarios"))
+}
+
+/// 显式指定仓库剧本目录，避免重扫或退回菜单时访问本机玩家目录。
+pub(super) fn fixture_host(language: &str) -> Host {
+    Host::new(
+        LocalScenarios::new(Some(catalog())),
+        language.to_owned(),
+        false,
+    )
+}
 
 #[test]
 fn package_version_errors_localize_legacy_migration_guidance() {
@@ -70,12 +85,9 @@ fn package_version_errors_localize_legacy_migration_guidance() {
 
 #[test]
 fn cancellation_keeps_the_worker_slot_and_discards_its_result() -> Result<(), Box<dyn Error>> {
-    let mut host = Host::new(LocalScenarios::new(None), "en".to_owned(), false);
+    let mut host = fixture_host("en");
     let (sender, receiver) = mpsc::sync_channel(1);
-    host.pending = Some(Pending {
-        receiver,
-        canceled: false,
-    });
+    host.operation = Operation::Loading(receiver);
     assert_eq!(
         host.handle(&Action::Cancel, Page::Loading),
         Some(Page::Menu)
@@ -86,7 +98,7 @@ fn cancellation_keeps_the_worker_slot_and_discards_its_result() -> Result<(), Bo
     assert!(host.finish_pending().is_none());
     sender.send(Err("已取消读取的诊断".to_owned()))?;
     assert!(host.finish_pending().is_none());
-    assert!(host.pending.is_none());
+    assert!(host.operation.idle());
     assert!(host.error.is_none());
     Ok(())
 }
@@ -98,7 +110,7 @@ fn workshop_preview_uses_the_runtime_and_returns_to_the_draft() -> Result<(), Bo
         env!("CARGO_MANIFEST_DIR"),
         "/../../scenarios/verification"
     ));
-    let mut host = Host::new(LocalScenarios::new(None), "zh-Hans".to_owned(), false);
+    let mut host = fixture_host("zh-Hans");
     assert_eq!(
         host.preview_prepared(Arc::new(load(&root)?), false)?,
         Page::Loading
@@ -126,7 +138,7 @@ fn workshop_preview_uses_the_runtime_and_returns_to_the_draft() -> Result<(), Bo
 
 #[test]
 fn startup_scan_shows_bundled_titles_without_loading_lua() -> Result<(), Box<dyn Error>> {
-    let catalog = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenarios"));
+    let catalog = catalog();
     for (language, titles) in [
         ("zh-Hans", ["渡口茶棚", "小镇来信", "土伦，1793"]),
         (
@@ -193,11 +205,11 @@ fn startup_scan_shows_bundled_titles_without_loading_lua() -> Result<(), Box<dyn
 
 #[test]
 fn hong_kong_chinese_uses_traditional_ui_and_scenario_text() -> Result<(), Box<dyn Error>> {
-    let catalog = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenarios"));
+    let catalog = catalog();
     let source = LocalScenarios::new(Some(catalog.clone()));
     let mut host = Host::new(source.clone(), "zh-hongkong".to_owned(), false);
     assert_eq!(
-        host.publish(scan_catalog(&source, false, &[], None))?,
+        host.publish(scan_catalog(&source, false, &[], None)),
         Page::Menu
     );
 
@@ -235,12 +247,12 @@ fn hong_kong_chinese_uses_traditional_ui_and_scenario_text() -> Result<(), Box<d
 
 #[test]
 fn regional_english_preferences_share_the_english_ui() -> Result<(), Box<dyn Error>> {
-    let catalog = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenarios"));
+    let catalog = catalog();
     for language in ["en-US", "en-GB", "fr-CA"] {
         let source = LocalScenarios::new(Some(catalog.clone()));
         let mut host = Host::new(source.clone(), language.to_owned(), false);
         assert_eq!(
-            host.publish(scan_catalog(&source, false, &[], None))?,
+            host.publish(scan_catalog(&source, false, &[], None)),
             Page::Menu
         );
         let menu = host.view(Page::Menu);
@@ -284,7 +296,7 @@ fn reopening_reads_updates_and_retains_last_usable_scenario_on_error() -> Result
         false,
     );
     assert_eq!(
-        host.publish(scan_catalog(&host.source, false, &[], None))?,
+        host.publish(scan_catalog(&host.source, false, &[], None)),
         Page::Menu
     );
     open_and_wait(&mut host, &root, "ferry")?;
@@ -333,7 +345,7 @@ fn refresh_retains_only_previous_packages_still_available_without_a_conflict()
         scenario.version.clone(),
         scenario.scene_id.clone(),
     );
-    let mut host = Host::new(LocalScenarios::new(None), "en".to_owned(), false);
+    let mut host = fixture_host("en");
     for (retained, conflicts, expected) in [
         (BTreeSet::from([root.clone()]), BTreeSet::new(), 1),
         (BTreeSet::new(), BTreeSet::new(), 0),
@@ -369,7 +381,7 @@ fn refresh_retains_only_previous_packages_still_available_without_a_conflict()
             conflicts,
             retained,
         };
-        assert_eq!(host.publish(loaded)?, Page::Menu);
+        assert_eq!(host.publish(loaded), Page::Menu);
         assert_eq!(host.catalog.entries.len(), expected);
     }
     Ok(())
@@ -386,7 +398,7 @@ fn open_and_wait(host: &mut Host, root: &Path, scene: &str) -> Result<(), Box<dy
 
 #[test]
 fn advancing_to_a_story_point_processes_hidden_anchor_boundaries() -> Result<(), Box<dyn Error>> {
-    let catalog = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenarios"));
+    let catalog = catalog();
     let mut host = Host::new(
         LocalScenarios::new(Some(catalog.clone())),
         "zh-Hans".to_owned(),
@@ -459,7 +471,7 @@ fn advancing_to_a_story_point_processes_hidden_anchor_boundaries() -> Result<(),
 
 #[test]
 fn clock_stops_on_choice_and_language_reprojects_the_same_snapshot() -> Result<(), Box<dyn Error>> {
-    let catalog = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenarios"));
+    let catalog = catalog();
     let mut host = Host::new(
         LocalScenarios::new(Some(catalog.clone())),
         "zh-Hans".to_owned(),
@@ -509,7 +521,7 @@ fn workshop_trace_reports_a_rolled_back_intent() -> Result<(), Box<dyn Error>> {
         env!("CARGO_MANIFEST_DIR"),
         "/../../tests/luau/fixtures/positive/packages/rollback"
     ));
-    let mut host = Host::new(LocalScenarios::new(None), "en".to_owned(), false);
+    let mut host = fixture_host("en");
     assert_eq!(
         host.preview_prepared(Arc::new(load(&path)?), false)?,
         Page::Loading
@@ -544,7 +556,7 @@ fn workshop_trace_reports_a_rolled_back_intent() -> Result<(), Box<dyn Error>> {
 
 #[test]
 fn host_saves_and_restores_a_pending_choice_from_a_slot() -> Result<(), Box<dyn Error>> {
-    let catalog = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenarios"));
+    let catalog = catalog();
     let sandbox = Staging::create(&std::env::temp_dir(), "historia-host-save")?;
     let storage = Storage::new(sandbox.path().to_path_buf());
     let empty = sandbox.path().join("empty catalog");
@@ -558,7 +570,7 @@ fn host_saves_and_restores_a_pending_choice_from_a_slot() -> Result<(), Box<dyn 
     let before = host.test_checkpoint()?;
     host.handle(&Action::InspectSave(Slot::Two), Page::InSession);
     wait_for_host(&mut host, Page::InSession)?;
-    assert!(host.save.confirmation.is_some());
+    assert!(host.operation.confirmation().is_some());
     host.handle(&Action::ConfirmSave, Page::InSession);
     wait_for_host(&mut host, Page::InSession)?;
     assert!(host.save.notice.is_some());
@@ -575,17 +587,41 @@ fn host_saves_and_restores_a_pending_choice_from_a_slot() -> Result<(), Box<dyn 
     Ok(())
 }
 
+fn wait_for_operation(host: &mut Host) -> Result<Option<Page>, Box<dyn Error>> {
+    if !host.operation.waiting() {
+        return Err("未启动后台操作".into());
+    }
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let page = host.finish_pending();
+        if page.is_some() || !host.operation.waiting() {
+            return Ok(page);
+        }
+        if Instant::now() >= deadline {
+            return Err("等待后台操作超时".into());
+        }
+        std::thread::yield_now();
+    }
+}
+
 pub(super) fn wait_for_host(host: &mut Host, expected: Page) -> Result<(), Box<dyn Error>> {
-    let pending = host.pending.take().ok_or("未启动后台操作")?;
     assert_eq!(
-        host.publish(pending.receiver.recv_timeout(Duration::from_secs(10))??)?,
-        expected
+        wait_for_operation(host)?,
+        Some(expected),
+        "后台结果进入了意外页面，{:?}",
+        host.error
     );
     Ok(())
 }
 
+fn wait_for_host_error(host: &mut Host, expected: Page) -> Result<String, Box<dyn Error>> {
+    wait_for_host(host, expected)?;
+    assert!(host.operation.idle(), "失败后应当释放后台工作位");
+    host.error.clone().ok_or_else(|| "失败后未报告诊断".into())
+}
+
 fn copy_bundled_scenario(name: &str, destination: &Path) -> Result<(), Box<dyn Error>> {
-    let source = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenarios")).join(name);
+    let source = catalog().join(name);
     copy_dir(&source, destination)
 }
 
@@ -618,12 +654,7 @@ fn restore_slot_reports_localized_error_for_empty_slot() -> Result<(), Box<dyn E
         let mut host = Host::new(source.clone(), language.to_owned(), false);
         host.save.storage = Some(storage.clone());
         host.handle(&Action::LoadSlot(Slot::One), Page::Menu);
-        let pending = host.pending.take().ok_or("未启动读档任务")?;
-        let error = pending
-            .receiver
-            .recv_timeout(Duration::from_secs(10))?
-            .err()
-            .ok_or("空槽位读取应当失败")?;
+        let error = wait_for_host_error(&mut host, Page::Menu)?;
         assert!(
             error.contains(expected_fragment),
             "语言 {language} 返回的错误应包含 {expected_fragment:?}，实际为 {error:?}"
@@ -640,7 +671,7 @@ fn workshop_preview_rejects_saving_to_slot() -> Result<(), Box<dyn Error>> {
         "/../../scenarios/verification"
     ));
     let sandbox = Staging::create(&std::env::temp_dir(), "historia-preview-no-save")?;
-    let mut host = Host::new(LocalScenarios::new(None), "zh-Hans".to_owned(), false);
+    let mut host = fixture_host("zh-Hans");
     host.save.storage = Some(Storage::new(sandbox.path().to_path_buf()));
     assert_eq!(
         host.preview_prepared(Arc::new(load(&root)?), false)?,
@@ -649,7 +680,7 @@ fn workshop_preview_rejects_saving_to_slot() -> Result<(), Box<dyn Error>> {
     wait_for_host(&mut host, Page::InSession)?;
 
     host.handle(&Action::InspectSave(Slot::One), Page::InSession);
-    assert!(host.pending.is_none());
+    assert!(host.operation.idle());
     assert_eq!(host.error.as_deref(), Some("当前无法保存会话"));
     Ok(())
 }
@@ -690,12 +721,7 @@ fn restore_slot_rejects_missing_scenario_and_filters_relative_source_hint()
     let mut host = Host::new(source, "zh-Hans".to_owned(), false);
     host.save.storage = Some(storage);
     host.handle(&Action::LoadSlot(Slot::One), Page::Menu);
-    let pending = host.pending.take().ok_or("未启动读档任务")?;
-    let error = pending
-        .receiver
-        .recv_timeout(Duration::from_secs(10))?
-        .err()
-        .ok_or("缺少剧本且仅有相对 source_hint 时应当失败")?;
+    let error = wait_for_host_error(&mut host, Page::Menu)?;
     assert!(
         error.contains("缺少存档所需的剧本"),
         "预期返回缺少剧本错误，实际为 {error:?}"
@@ -728,12 +754,7 @@ fn restore_slot_rejects_scenario_when_content_digest_differs() -> Result<(), Box
     let mut reopened = Host::new(source, "zh-Hans".to_owned(), false);
     reopened.save.storage = Some(storage);
     reopened.handle(&Action::LoadSlot(Slot::One), Page::Menu);
-    let pending = reopened.pending.take().ok_or("未启动读档任务")?;
-    let error = pending
-        .receiver
-        .recv_timeout(Duration::from_secs(10))?
-        .err()
-        .ok_or("剧本摘要变更后读档应当失败")?;
+    let error = wait_for_host_error(&mut reopened, Page::Menu)?;
     assert!(
         error.contains("内容不匹配"),
         "预期返回摘要不匹配错误，实际为 {error:?}"
@@ -772,12 +793,7 @@ fn restore_slot_rejects_installed_digest_mismatch_without_using_source_hint()
     let mut reopened = Host::new(source, "zh-Hans".to_owned(), false);
     reopened.save.storage = Some(storage);
     reopened.handle(&Action::LoadSlot(Slot::One), Page::Menu);
-    let pending = reopened.pending.take().ok_or("未启动读档任务")?;
-    let error = pending
-        .receiver
-        .recv_timeout(Duration::from_secs(10))?
-        .err()
-        .ok_or("已安装场景摘要不同时不应改读 source_hint")?;
+    let error = wait_for_host_error(&mut reopened, Page::Menu)?;
     let installed_path = installed.canonicalize()?;
     assert!(
         error.contains("内容不匹配"),
@@ -800,7 +816,7 @@ fn restore_slot_rejects_installed_digest_mismatch_without_using_source_hint()
 
 #[test]
 fn intent_and_storage_errors_follow_session_language_changes() -> Result<(), Box<dyn Error>> {
-    let catalog = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenarios"));
+    let catalog = catalog();
     let save_directory =
         Staging::create(&std::env::temp_dir(), "historia-localized-storage-failure")?;
     let mut host = Host::new(
@@ -852,7 +868,7 @@ fn intent_and_storage_errors_follow_session_language_changes() -> Result<(), Box
 
 #[test]
 fn no_active_session_error_remains_localized() {
-    let mut host = Host::new(LocalScenarios::new(None), "zh-Hans".to_owned(), false);
+    let mut host = fixture_host("zh-Hans");
     for (language, expected) in [
         ("zh-Hans", "没有活动会话"),
         ("zh-Hant", "沒有進行中的會話"),

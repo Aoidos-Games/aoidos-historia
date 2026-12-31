@@ -4,7 +4,7 @@ use std::time::Duration;
 use historia_core::{Intent, Minute, Phase};
 
 use super::simulation::Work;
-use super::{Action, Host};
+use super::{Action, Host, Operation};
 
 impl Host {
     pub(super) fn advance(&mut self, action: &Action) -> Result<(), String> {
@@ -60,7 +60,7 @@ impl Host {
     }
 
     pub fn advance_clock(&mut self, elapsed: Duration) {
-        if self.smoke || self.pending.is_some() || self.save.confirmation.is_some() {
+        if self.smoke || !self.operation.idle() {
             return;
         }
         let Some(active) = &self.active else {
@@ -95,6 +95,10 @@ impl Host {
             Ok(None) => return,
             Ok(Some(changes)) => changes,
             Err(_) => {
+                // 断线后无法再索取检查点。检查和写入中的任务仍须接收回执。
+                if matches!(self.operation, Operation::Confirming(_)) {
+                    self.operation = Operation::Idle;
+                }
                 self.clock.stop_and_clear();
                 self.error = Some(self.ui_locale().simulation_stopped_error());
                 self.revision = self.revision.wrapping_add(1);

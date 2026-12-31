@@ -1,12 +1,7 @@
 use super::*;
 
 fn test_host(directory: &Path, language: &str) -> Host {
-    let catalog = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenarios"));
-    let mut host = Host::new(
-        LocalScenarios::new(Some(catalog)),
-        language.to_owned(),
-        false,
-    );
+    let mut host = fixture_host(language);
     host.set_save_directory(directory.to_owned());
     host
 }
@@ -133,10 +128,18 @@ fn menu_and_both_confirmation_steps_explain_recovery_in_each_language() -> Resul
                 .iter()
                 .any(|(_, action)| matches!(action, Action::ConfirmSave))
         );
+        let revision = host.revision();
         host.handle(&Action::ConfirmSave, Page::InSession);
-        assert!(host.pending.is_none(), "跳过选择不能发起写入");
+        assert_eq!(host.revision(), revision, "过早确认不应刷新界面");
+        assert_eq!(
+            host.operation
+                .confirmation()
+                .map(|prompt| (prompt.slot, prompt.mode())),
+            Some((Slot::One, None)),
+            "过早确认应保留槽位和未选择的恢复方式"
+        );
         host.handle(&Action::CancelSave, Page::InSession);
-        assert!(host.save.confirmation.is_none());
+        assert!(host.operation.idle());
         for (slot, mode, label) in [
             (Slot::One, RecoveryMode::Archive, choices[2]),
             (Slot::Two, RecoveryMode::Replace, choices[3]),
@@ -161,8 +164,7 @@ fn menu_and_both_confirmation_steps_explain_recovery_in_each_language() -> Resul
                 mode == RecoveryMode::Replace
             );
             host.handle(&Action::CancelSave, Page::InSession);
-            assert!(host.save.confirmation.is_none());
-            assert!(host.pending.is_none());
+            assert!(host.operation.idle());
         }
         assert_eq!(fs::read(&old_path)?, original);
         assert_eq!(fs::read(&damaged)?, b"broken save");
@@ -198,12 +200,7 @@ fn ordinary_confirmation_cannot_overwrite_a_recreated_slot_at_the_same_revision(
     assert_ne!(new.session_id, old.session_id);
     let before = fs::read(&path)?;
     first.handle(&Action::ConfirmSave, Page::InSession);
-    let pending = first.pending.take().ok_or("未发起覆盖请求")?;
-    let message = pending
-        .receiver
-        .recv_timeout(Duration::from_secs(10))?
-        .err()
-        .ok_or("旧确认不应覆盖新档")?;
+    let message = wait_for_host_error(&mut first, Page::InSession)?;
     assert!(message.contains("slot changed"));
     assert_eq!(fs::read(path)?, before);
     Ok(())
@@ -256,8 +253,10 @@ fn confirmed_recovery_updates_menu_and_can_reopen_both_slots() -> Result<(), Box
         Page::InSession,
     );
     confirm(&mut host)?;
-    let backup = host.save.archive.clone().ok_or("未返回归档位置")?;
-    assert_eq!(fs::read(&backup)?, original);
+    let notice = host.save.notice.as_ref().ok_or("未返回保存回执")?;
+    assert_eq!(notice.slot, Slot::One);
+    let backup = notice.archive.as_ref().ok_or("未返回归档位置")?;
+    assert_eq!(fs::read(backup)?, original);
     assert!(
         host.view(Page::InSession)
             .lines
@@ -270,8 +269,13 @@ fn confirmed_recovery_updates_menu_and_can_reopen_both_slots() -> Result<(), Box
         Page::InSession,
     );
     confirm(&mut host)?;
-    assert_eq!(host.save.archive, None);
-    assert_eq!(host.save.notice, Some(Slot::Two));
+    assert_eq!(
+        host.save.notice,
+        Some(SaveNotice {
+            slot: Slot::Two,
+            archive: None
+        })
+    );
     assert_eq!(
         fs::read_dir(directory)?
             .filter_map(Result::ok)
@@ -325,21 +329,17 @@ fn changed_or_inaccessible_slot_never_replaces_the_running_session() -> Result<(
     );
     fs::write(&slot, b"broken two")?;
     host.handle(&Action::ConfirmSave, Page::InSession);
-    let error = |host: &mut Host| -> Result<String, Box<dyn Error>> {
-        let pending = host.pending.take().ok_or("未启动槽位任务")?;
-        Ok(pending
-            .receiver
-            .recv_timeout(Duration::from_secs(10))?
-            .err()
-            .ok_or("应拒绝操作")?)
-    };
-    assert!(error(&mut host)?.contains("slot changed"));
-    assert!(host.save.confirmation.is_none());
+    assert!(wait_for_host_error(&mut host, Page::InSession)?.contains("slot changed"));
     assert_eq!(fs::read(&slot)?, b"broken two");
     fs::create_dir(directory.join("slot-3.sqlite3"))?;
     host.handle(&Action::InspectSave(Slot::Three), Page::InSession);
-    assert!(error(&mut host)?.contains("Could not access the save"));
-    assert!(host.save.confirmation.is_none());
+    assert!(wait_for_host_error(&mut host, Page::InSession)?.contains("Could not access the save"));
     assert!(host.active.is_some());
+    let revision = host.revision();
+    let old_error = host.error.clone();
+    host.handle(&Action::ConfirmSave, Page::InSession);
+    host.handle(&Action::CancelSave, Page::InSession);
+    assert_eq!(host.revision(), revision, "过期确认和取消不能推进修订");
+    assert_eq!(host.error, old_error, "过期动作不能清除已有错误");
     Ok(())
 }
