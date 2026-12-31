@@ -2,7 +2,7 @@
 
 土伦用作第一个历史场景。首个场景验证一条玩家可经历的内容路径和一份可替换的表现配置。场景表现消费已提交的世界事实、纪事和语义事件。Luau 继续生成领域命令。渲染、镜头、过渡时间及资源可用性由 Bevy 适配器负责，状态留在适配器中。灰盒与后续美术可以消费同一批事件与资源 ID。[历史锚点设计](../simulation/anchors.md) · [拿破仑剧本](../product/napoleon/napoleon-toulon.md)
 
-现有土伦场景提供[叙事首片](../product/napoleon/napoleon-toulon.md)和通用占位布局。下列演出和图层仍是设计候选，土伦专用接入由[任务 037](../../task/037-toulon-presentation.md)跟踪。
+现有土伦场景提供[叙事首片](../product/napoleon/napoleon-toulon.md)和通用占位布局。下列演出和图层仍是设计候选。叙事首片与专用演出的验收范围见[版本规划与土伦首片](../../task-index.md#版本规划与土伦首片)。
 
 ## 演出指令
 

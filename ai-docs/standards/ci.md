@@ -2,23 +2,48 @@
 
 CI 复用[Cargo 工具链](toolchain.md)，共享平台来源、工具版本、锁文件与 feature 选择。流程存在、实际运行通过和完成桌面冒烟分别记录。
 
-工作流定义触发条件和作业依赖。[变更路径 Action](../../.github/actions/changed-paths/action.yml)调用 `cargo test-plan --ci` 计算变更域、L1/L2 分层包闭包与诊断包列表。[桌面宿主前置 Action](../../.github/actions/linux-desktop-prereqs/action.yml)通过 `linux-apt-install` 安装 Ubuntu 桌面构建与冒烟依赖。所有 `Yuki-Nagori/yuki-kit/.github/actions/*` 与根 [Cargo.toml](../../Cargo.toml) 直接引用的工程库锁定到同一完整提交。[Dependabot](../../.github/dependabot.yml) 将这些 Action 的常规版本更新归入 `yuki-kit` 组，合并前一并核对 Cargo 依赖和上游锁定版本。
+## 触发与检查范围
 
-| 工作流 / 触发 | 当前检查 | 后续扩展 |
+| 工作流 | 触发 | 平台与范围 |
 | --- | --- | --- |
-| `ci.yml`（PR、主分支推送） | 顶层 `paths-ignore` 跳过纯 Markdown 与根目录 `LICENSE`。`changes` 计算路径计划后并行调度 `format`（`cargo format --changed --check`）、按 crate 独立矩阵运行的 `lint-clippy`（`cargo lint clippy --package <crate> --check`）、`lint-luau`（`layering` / `luau` / `scenarios` / `negative-luau`）、`dependency-audit`（PR 与 `main` 均在清单/配置变更时运行）、`runner-tests`、按 crate 独立矩阵分阶段运行的 `test-l1`（直接改动包）→ `test-l2`（反向依赖下游包）、独立 `git-hooks`，以及条件 `miri` 与 `sanitize-asan`。`main` 上代码、依赖或调度检查范围未全量覆盖时，由 `main-full-tests` 补跑 `--workspace`。 | 性能热点和交互自动化仅在本地按需运行。 |
-| [`weekly.yml`](../../.github/workflows/weekly.yml)（每周与手动触发） | 每周一北京时间 01:23 同时调度三平台 `full-tests`（Ubuntu / Windows / macOS ARM64 的 `test-rust --workspace`）、Ubuntu `full-lint`（`format`、`lint`、`scenarios`、`negative-luau`、`dependency-audit`、Git hooks）、`desktop-smoke` 与 `diagnostics`（Miri、AddressSanitizer、Rust 覆盖率和 Luau 覆盖率）。 | 补充原生边界验证。 |
-| `cold-start.yml`（每周与手动触发） | 每周日北京时间 01:43 调度。Ubuntu x64、Windows x64 和 macOS ARM64 从空项目缓存运行 `cargo bootstrap`、`cargo quality` 与 Git hooks 验证。 | 以同一提交的冷启动作为缓存效果对照。 |
-| [`desktop-rehearsal.yml`](../../.github/workflows/desktop-rehearsal.yml)（仅手动） | 从 `main` 依次执行全仓质量检查、三个原生目标构建、同轮产物汇总与回读，产生[待验收的交接记录](desktop-packaging.md#手动演练)。 | 下载后在 checkout 外核验真实窗口、数据路径和签名状态。经授权的发布另行实施。 |
+| [`ci.yml`](../../.github/workflows/ci.yml) | PR、`main` 推送 | Ubuntu 按变更选包。仅修改 Markdown 或根目录 `LICENSE` 时跳过 |
+| [`weekly.yml`](../../.github/workflows/weekly.yml) | 北京时间每周一 01:23 或手动 | 三平台全仓测试。Ubuntu 另跑完整静态检查、窗口冒烟和诊断 |
+| [`cold-start.yml`](../../.github/workflows/cold-start.yml) | 北京时间每周日 01:43 或手动 | 三平台从空项目缓存运行 `cargo bootstrap`、`cargo quality` 与 Git hooks 验证。可对照同一提交的缓存效果 |
+| [`desktop-rehearsal.yml`](../../.github/workflows/desktop-rehearsal.yml) | 仅手动，从 `main` 运行 | 质量检查、三平台构建、同轮产物汇总与回读。生成[待验收的交接记录](desktop-packaging.md#手动演练)，下载后另验窗口、数据路径和签名状态。发布需单独授权 |
 
-- 固定镜像为 `ubuntu-24.04`、`windows-2025` 和 `macos-26`。macOS 验证 Apple Silicon ARM64。每周诊断和冷启动的三平台矩阵关闭 `fail-fast`，单个平台运行失败时其余作业继续。记录 Rust host triple。
-- Rust 全量检查和选中桌面包的分域检查均覆盖默认游戏与全部桌面 feature，包括工坊及灰盒。原生桌面冒烟使用默认游戏构建。
-- [CI 工作流](../../.github/workflows/ci.yml)在 `on.push` 与 `on.pull_request` 对全仓 Markdown 与根目录 `LICENSE` 使用同一排除规则，纯文档变更直接跳过 `Detect changed paths`。代码与文档一起改动时，选择器按代码计算检查范围。空差异、基线缺失、未知路径或 `ai-docs/` 下非 Markdown 文件由 `test-plan --ci` 保守回退全量检查。PR 新运行替换同一 PR 的旧运行，每次主分支推送使用独立并发组。`main-locked` 规则集要求通过 PR 合并，并允许纯文档 PR 跳过检查。
-- PR 的 Miri 从直接改动的 Rust 包中选出已登记的纯 Rust 目标。AddressSanitizer 从 L1、L2 的并集中选择已登记目标。公共调度入口、诊断实现、元数据或全量回退会选中所有登记目标。`miri_packages`、`asan_packages` 非空时分别启动对应作业，并通过 `--packages` 传给[诊断命令](toolchain.md#cargo-入口)。主分支推送沿用触发条件，启动后运行该诊断的全部目标。每周诊断始终运行全部目标。
-- Linux 桌面冒烟用 Xvfb 与 Mesa lavapipe 运行验证剧本的默认场景《渡口茶棚》（`verification/ferry`），校验第 5 分钟有 2 条时间线记录，并检查缺少图形适配器时的错误退出。
-- 审计复用 [Cargo 工具链](toolchain.md#cargo-入口)，每次获取 RustSec 公告。Dependabot 每周检查 Cargo 和 Actions 更新。私密报告入口见[安全问题报告](../../SECURITY.md)。
-- Workflow 默认只读。仅 `miri` 作业额外授予 `actions: read` 读取最新 `main` 每周诊断摘要。
-- 覆盖率按[85% 基准与统计口径](testing.md#覆盖率基准)生成报告。性能用固定夹具、环境和构建配置产出可比较结果，记录原始统计。Miri 优先验证纯 Rust 目标，真实 Luau 和 SQLite 用普通集成或已验证的 sanitizer 路径覆盖。
+[桌面交互流程](testing.md#本地桌面流程)与[性能热点测量](../benchmark/README.md)仅在本地显式运行。
+
+固定镜像为 `ubuntu-24.04`、`windows-2025` 和 `macos-26`，分别验证 Linux x64、Windows x64 和 macOS ARM64。记录 Rust host triple。每周全仓测试、每周诊断和冷启动的矩阵关闭 `fail-fast`，单项失败时其余作业继续。
+
+## 普通 CI 怎样选包
+
+`main-locked` 规则集要求通过 PR 合并，允许纯文档 PR 跳过检查。`on.push` 与 `on.pull_request` 使用同一排除规则。PR 新运行替换同一 PR 的旧运行，每次主分支推送使用独立并发组。
+
+工作流启动后，`changes` 通过[变更路径 Action](../../.github/actions/changed-paths/action.yml)调用 `cargo test-plan --ci` 计算变更域、L1/L2 分层包列表与诊断包列表。代码与文档一起改动时按代码计算范围。空差异、基线缺失、未知路径或 `ai-docs/` 下非 Markdown 文件回退全量检查。
+
+| 作业 | 选择与执行 |
+| --- | --- |
+| `format`、`lint-clippy` | 分别执行 `cargo format --changed --check` 和按包并行的 `cargo lint clippy --package <crate> --check` |
+| `lint-luau` | 按需执行 `layering`、`luau`、`scenarios` 和 `negative-luau` 检查 |
+| `dependency-audit`、`runner-tests`、`git-hooks` | 分别检查依赖、调度器与 Git hooks。清单或相关配置变更在 PR 和主分支都触发依赖审计 |
+| `test-l1` → `test-l2` | 先测直接改动包，再测反向依赖的下游包。各阶段按包并行 |
+| `main-full-tests` | 主分支的代码、依赖或调度器测试变更未获全量覆盖时，在分层测试成功或跳过后补跑 `--workspace` |
+| `miri`、`sanitize-asan` | 按诊断包列表分别触发。PR 按包运行，主分支触发后运行对应诊断的全部登记目标 |
+
+PR 的 Miri 从直接改动的 Rust 包中选出已登记的纯 Rust 目标，AddressSanitizer 从 L1、L2 的并集选取已登记目标。公共调度入口、诊断实现、元数据或全量回退会选中所有登记目标。`miri_packages`、`asan_packages` 非空时通过 `--packages` 传给[诊断命令](toolchain.md#cargo-入口)。
+
+## 每周验证
+
+- `full-tests` 执行 `test-rust --workspace`。与普通 CI 的桌面包检查一样，覆盖默认游戏与全部桌面 feature，包括工坊及灰盒。
+- `full-lint` 检查格式、分层、Clippy、Luau、剧本包、负向夹具、依赖与 Git hooks。
+- `desktop-smoke` 在 Linux 用 Xvfb 与 Mesa lavapipe 运行默认游戏构建，打开《渡口茶棚》（`verification/ferry`），校验第 5 分钟有 2 条时间线记录，并检查缺少图形适配器时的错误退出。
+- `diagnostics` 对全部登记目标运行 Miri 和 AddressSanitizer，另生成 Rust 与 Luau 覆盖率报告。[覆盖率基准](testing.md#覆盖率基准)区分 Rust 的 85% 参考值和 Luau 的 85% 通过条件。真实 Luau 和 SQLite 用普通集成或已验证的 sanitizer 路径覆盖。
+
+## 工具与权限
+
+[桌面宿主前置 Action](../../.github/actions/linux-desktop-prereqs/action.yml)通过 `linux-apt-install` 安装 Ubuntu 桌面构建与冒烟依赖。所有 `Yuki-Nagori/yuki-kit/.github/actions/*` 与根 [Cargo.toml](../../Cargo.toml) 直接引用的工程库锁定到同一完整提交。[Dependabot](../../.github/dependabot.yml) 将这些 Action 的常规版本更新归入 `yuki-kit` 组，合并前一并核对 Cargo 依赖和上游锁定版本。
+
+依赖审计每次获取 RustSec 公告。Dependabot 每周检查 Cargo 和 Actions 更新。私密报告入口见[安全问题报告](../../SECURITY.md)。工作流默认只读。普通 CI 的 `miri` 作业额外授予 `actions: read`，读取 `main` 最新一轮每周工作流的状态与链接。
 
 ## 缓存边界
 

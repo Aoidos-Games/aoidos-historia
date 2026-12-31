@@ -22,4 +22,4 @@
 
 缓存根缺失、路径无法表示为 UTF-8 或创建失败时，使用系统临时目录。创建失败时尝试向 stderr 报告。即使诊断写入失败，仍继续尝试回退或启动应用。日志路径可在安装后通过 `aoidos_platform::crash::crash_log_path()` 查询。
 
-原生处理器独立于 tracing 和 Rust panic 钩子。触发时尽力向日志及 stderr 写出信号或 Windows SEH 码和 PID。Unix 还会尝试回溯，再恢复默认处置并重发信号，Windows 继续由系统处理异常。如果故障发生在分配器内部，Unix 回溯可能缺失或阻塞。阻塞时无法保证执行到信号重发。应用不会主动上传日志。平台测试方法和验收边界见[任务 023](../../task/023-desktop-crash-reporting.md)。
+原生处理器独立于 tracing 和 Rust panic 钩子。触发时尽力向日志及 stderr 写出信号或 Windows SEH 码和 PID。Unix 还会尝试回溯，再恢复默认处置并重发信号，Windows 继续由系统处理异常。如果故障发生在分配器内部，Unix 回溯可能缺失或阻塞。阻塞时无法保证执行到信号重发。应用不会主动上传日志。平台测试方法和验收边界见[桌面基础与平台适配](../../task-index.md#桌面基础与平台适配)中的进程崩溃日志记录。
