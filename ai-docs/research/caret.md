@@ -23,3 +23,9 @@
 | `tests/src/coverage.rs`、`miri.rs`、`sanitize.rs`、`performance.rs`、`package.rs` 及 CI | 复用通用命令和验证思路，替换目标列表和产物格式，按本项目的可测构件逐步接入。 |
 
 桌面编辑器、`.pa`、Qt/QML、C++/CXX、CMake/Ninja、GoogleTest SDK、Python/native 专用检查和图标资产属于来源项目。移植时以 Rust、Bevy 和 Luau 工作流为边界。适用的署名约定见[源码署名与移植来源](../standards/comments.md#源码署名与移植来源)。
+
+## Rust 编译缓存
+
+对照 Caret `d132ce4000748bc0428de87adbcb884a83373f40`（Apache-2.0）的 [caret-sccache](https://github.com/VibeSTEM/caret/tree/d132ce4000748bc0428de87adbcb884a83373f40/.github/actions/caret-sccache) 与 [CI 接入](https://github.com/VibeSTEM/caret/blob/d132ce4000748bc0428de87adbcb884a83373f40/.github/workflows/ci.yml)。可复用的做法是把工具安装、第三方构建产物和编译对象分开，按负载选择有容量上限的快照，并区分快照恢复与编译命中。
+
+[yuki-kit 的共享实现](https://github.com/Yuki-Nagori/yuki-kit/tree/062d71e5af5fd088141829ed5a54e9a0571c85ff/.github/actions/rust-sccache)已包含工具校验和发布限制。《往事录》直接调用该 Action，按是否构建 Bevy 区分负载。这里没有 `caret_ffi` 的合并静态库，保留默认包装器即可。实际作业范围见[持续集成](../standards/ci.md#rust-编译缓存)。

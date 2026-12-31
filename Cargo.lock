@@ -202,7 +202,7 @@ dependencies = [
 [[package]]
 name = "aoidos-foundation"
 version = "0.1.0"
-source = "git+https://github.com/Aoidos-Games/aoidos-kit.git?rev=c873ef88fa177018340c0022f6386b0d2dccd56d#c873ef88fa177018340c0022f6386b0d2dccd56d"
+source = "git+https://github.com/Aoidos-Games/aoidos-kit.git?rev=e0ba4793778c3f6b6a14eab987b8ae8ceb36058d#e0ba4793778c3f6b6a14eab987b8ae8ceb36058d"
 dependencies = [
  "glam",
 ]
@@ -210,7 +210,7 @@ dependencies = [
 [[package]]
 name = "aoidos-platform"
 version = "0.1.0"
-source = "git+https://github.com/Aoidos-Games/aoidos-kit.git?rev=c873ef88fa177018340c0022f6386b0d2dccd56d#c873ef88fa177018340c0022f6386b0d2dccd56d"
+source = "git+https://github.com/Aoidos-Games/aoidos-kit.git?rev=e0ba4793778c3f6b6a14eab987b8ae8ceb36058d#e0ba4793778c3f6b6a14eab987b8ae8ceb36058d"
 dependencies = [
  "yuki-platform",
 ]
@@ -2604,6 +2604,7 @@ dependencies = [
  "serde_json",
  "toml",
  "tracing",
+ "yuki-platform",
 ]
 
 [[package]]
@@ -2623,6 +2624,7 @@ dependencies = [
  "serde",
  "sha2",
  "toml",
+ "yuki-platform",
 ]
 
 [[package]]
@@ -2632,6 +2634,7 @@ dependencies = [
  "aoidos-platform",
  "historia-core",
  "historia-luau",
+ "yuki-platform",
 ]
 
 [[package]]
@@ -5481,12 +5484,12 @@ dependencies = [
 [[package]]
 name = "yuki-platform"
 version = "0.1.0"
-source = "git+https://github.com/Yuki-Nagori/yuki-kit?rev=91ad94673447dcf4463fb9b5e417443d4750df52#91ad94673447dcf4463fb9b5e417443d4750df52"
+source = "git+https://github.com/Yuki-Nagori/yuki-kit?rev=062d71e5af5fd088141829ed5a54e9a0571c85ff#062d71e5af5fd088141829ed5a54e9a0571c85ff"
 
 [[package]]
 name = "yuki-xtask"
 version = "0.1.0"
-source = "git+https://github.com/Yuki-Nagori/yuki-kit?rev=91ad94673447dcf4463fb9b5e417443d4750df52#91ad94673447dcf4463fb9b5e417443d4750df52"
+source = "git+https://github.com/Yuki-Nagori/yuki-kit?rev=062d71e5af5fd088141829ed5a54e9a0571c85ff#062d71e5af5fd088141829ed5a54e9a0571c85ff"
 dependencies = [
  "serde",
  "serde_json",

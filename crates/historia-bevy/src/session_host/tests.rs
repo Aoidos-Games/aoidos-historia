@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use historia_luau::load;
 
-use crate::test_support::Scratch;
+use yuki_platform::staging::Staging;
 
 use super::*;
 
@@ -208,12 +208,12 @@ fn regional_english_preferences_share_the_english_ui() -> Result<(), Box<dyn Err
 #[test]
 fn reopening_reads_updates_and_retains_last_usable_scenario_on_error() -> Result<(), Box<dyn Error>>
 {
-    let sandbox = Scratch::new("historia-reload")?;
+    let sandbox = Staging::create(&std::env::temp_dir(), "historia-reload")?;
     let root = sandbox.path().join("verification");
     copy_bundled_scenario("verification", &root)?;
 
     let mut host = Host::new(
-        LocalScenarios::new(Some(sandbox.0.clone())),
+        LocalScenarios::new(Some(sandbox.path().to_path_buf())),
         "zh-Hans".to_owned(),
         false,
     );
@@ -486,9 +486,9 @@ fn workshop_trace_reports_a_rolled_back_intent() -> Result<(), Box<dyn Error>> {
 #[test]
 fn host_saves_and_restores_a_pending_choice_from_a_slot() -> Result<(), Box<dyn Error>> {
     let catalog = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenarios"));
-    let sandbox = Scratch::new("historia-host-save")?;
-    let storage = Storage::new(sandbox.0.clone());
-    let empty = sandbox.0.join("empty catalog");
+    let sandbox = Staging::create(&std::env::temp_dir(), "historia-host-save")?;
+    let storage = Storage::new(sandbox.path().to_path_buf());
+    let empty = sandbox.path().join("empty catalog");
     fs::create_dir(&empty)?;
     let source = LocalScenarios::new(Some(empty));
     let mut host = Host::new(source.clone(), "en".to_owned(), false);
@@ -546,9 +546,9 @@ fn copy_dir(source: &Path, destination: &Path) -> Result<(), Box<dyn Error>> {
 
 #[test]
 fn restore_slot_reports_localized_error_for_empty_slot() -> Result<(), Box<dyn Error>> {
-    let sandbox = Scratch::new("historia-empty-slot")?;
-    let storage = Storage::new(sandbox.0.clone());
-    let empty_catalog = sandbox.0.join("catalog");
+    let sandbox = Staging::create(&std::env::temp_dir(), "historia-empty-slot")?;
+    let storage = Storage::new(sandbox.path().to_path_buf());
+    let empty_catalog = sandbox.path().join("catalog");
     fs::create_dir(&empty_catalog)?;
     let source = LocalScenarios::new(Some(empty_catalog));
 
@@ -580,9 +580,9 @@ fn workshop_preview_rejects_saving_to_slot() -> Result<(), Box<dyn Error>> {
         env!("CARGO_MANIFEST_DIR"),
         "/../../scenarios/verification"
     ));
-    let sandbox = Scratch::new("historia-preview-no-save")?;
+    let sandbox = Staging::create(&std::env::temp_dir(), "historia-preview-no-save")?;
     let mut host = Host::new(LocalScenarios::new(None), "zh-Hans".to_owned(), false);
-    host.save.storage = Some(Storage::new(sandbox.0.clone()));
+    host.save.storage = Some(Storage::new(sandbox.path().to_path_buf()));
     host.preview_prepared(Arc::new(load(&root)?), false)?;
 
     host.handle(&Action::InspectSave(Slot::One), Page::InSession);
@@ -596,9 +596,9 @@ fn restore_slot_rejects_missing_scenario_and_filters_relative_source_hint()
 -> Result<(), Box<dyn Error>> {
     use crate::storage::{SaveIdentity, SaveRequest};
 
-    let sandbox = Scratch::new("historia-missing-scenario")?;
-    let storage = Storage::new(sandbox.0.clone());
-    let empty_catalog = sandbox.0.join("empty");
+    let sandbox = Staging::create(&std::env::temp_dir(), "historia-missing-scenario")?;
+    let storage = Storage::new(sandbox.path().to_path_buf());
+    let empty_catalog = sandbox.path().join("empty");
     fs::create_dir(&empty_catalog)?;
     let source = LocalScenarios::new(Some(empty_catalog));
 
@@ -641,9 +641,9 @@ fn restore_slot_rejects_missing_scenario_and_filters_relative_source_hint()
 
 #[test]
 fn restore_slot_rejects_scenario_when_content_digest_differs() -> Result<(), Box<dyn Error>> {
-    let sandbox = Scratch::new("historia-digest-mismatch")?;
-    let storage = Storage::new(sandbox.0.clone());
-    let catalog = sandbox.0.join("catalog");
+    let sandbox = Staging::create(&std::env::temp_dir(), "historia-digest-mismatch")?;
+    let storage = Storage::new(sandbox.path().to_path_buf());
+    let catalog = sandbox.path().join("catalog");
     let copied = catalog.join("verification");
     copy_bundled_scenario("verification", &copied)?;
     let source = LocalScenarios::new(Some(catalog));
@@ -680,11 +680,11 @@ fn restore_slot_rejects_scenario_when_content_digest_differs() -> Result<(), Box
 #[test]
 fn restore_slot_rejects_installed_digest_mismatch_without_using_source_hint()
 -> Result<(), Box<dyn Error>> {
-    let sandbox = Scratch::new("historia-digest-hint")?;
-    let storage = Storage::new(sandbox.0.clone());
-    let catalog = sandbox.0.join("catalog");
+    let sandbox = Staging::create(&std::env::temp_dir(), "historia-digest-hint")?;
+    let storage = Storage::new(sandbox.path().to_path_buf());
+    let catalog = sandbox.path().join("catalog");
     let installed = catalog.join("verification");
-    let opened = sandbox.0.join("opened");
+    let opened = sandbox.path().join("opened");
     copy_bundled_scenario("verification", &installed)?;
     copy_bundled_scenario("verification", &opened)?;
     let source = LocalScenarios::new(Some(catalog));
@@ -737,7 +737,8 @@ fn restore_slot_rejects_installed_digest_mismatch_without_using_source_hint()
 #[test]
 fn intent_and_storage_errors_follow_session_language_changes() -> Result<(), Box<dyn Error>> {
     let catalog = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenarios"));
-    let save_directory = Scratch::new("historia-localized-storage-failure")?;
+    let save_directory =
+        Staging::create(&std::env::temp_dir(), "historia-localized-storage-failure")?;
     let mut host = Host::new(
         LocalScenarios::new(Some(catalog.clone())),
         "zh-Hans".to_owned(),

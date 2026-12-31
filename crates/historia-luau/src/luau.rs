@@ -1,12 +1,11 @@
 //! 剧本目录加载与 Luau 规则宿主。
 
 mod anchors;
+mod bytecode;
 mod locale;
 mod package;
 mod scene;
 mod script;
-#[cfg(test)]
-mod test_support;
 mod verification;
 
 pub use locale::{locale_preferences, normalize_locale};

@@ -7,6 +7,7 @@ use std::path::Path;
 use historia_core::{Fact, MAX_COMMANDS_PER_EVENT, Minute};
 
 use super::*;
+use crate::bytecode::EntryCache;
 
 const ENTRY_PATH: &str = "rules/main.luau";
 
@@ -23,13 +24,18 @@ fn build_for_version(
     api_version: u32,
     coverage: bool,
 ) -> Result<Script, ScriptError> {
+    let cache = EntryCache::default();
     Script::build(
         &id("sample"),
         Path::new(ENTRY_PATH),
         source,
         api_version,
         Arc::default(),
-        coverage,
+        if coverage {
+            Compilation::Coverage
+        } else {
+            Compilation::Standard(&cache)
+        },
     )
 }
 
@@ -371,6 +377,53 @@ fn enforces_memory_and_output_budgets_and_recovers_the_vm() {
 }
 
 #[test]
+fn repeated_assembly_shares_only_matching_standard_bytecode() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios/verification");
+    let mut scenario = crate::load_scene_named(&root, Some("letter")).expect("加载来信");
+    scenario.source = "return function(".to_owned();
+    let error = Script::new(&scenario)
+        .err()
+        .expect("首次编译应拒绝语法错误");
+    assert_eq!(error.phase, ScriptPhase::Compile);
+
+    scenario.source = "return function()\n    return {}\nend".to_owned();
+    let first = Script::new(&scenario).expect("修复后能编译");
+    let second = Script::new(&scenario.clone()).expect("从副本重新装配");
+    assert!(
+        Arc::ptr_eq(&first.bytecode, &second.bytecode),
+        "相同源码应复用字节码"
+    );
+    assert!(
+        !Rc::ptr_eq(&first.remaining, &second.remaining),
+        "执行预算应独立"
+    );
+    assert!(first.coverage().is_empty());
+
+    let covered = Script::with_coverage(&scenario).expect("覆盖率单独编译");
+    assert_eq!(covered.coverage().get(&2), Some(&0));
+    assert!(
+        !Arc::ptr_eq(&first.bytecode, &covered.bytecode),
+        "插桩字节码应隔离"
+    );
+
+    let mut edited = scenario.clone();
+    edited.source = "return function(".to_owned();
+    let error = Script::new(&edited).err().expect("修改后应重新编译");
+    assert_eq!(error.phase, ScriptPhase::Compile);
+    assert_eq!(error.entry_path, edited.entry_path);
+    edited.source = "error('modified entry')".to_owned();
+    let error = Script::new(&edited).err().expect("应执行修改过的入口");
+    assert_eq!(error.phase, ScriptPhase::Entry);
+    assert!(error.to_string().contains("modified entry"), "{error}");
+
+    let original = Script::new(&scenario).expect("原始入口仍可装配");
+    assert!(
+        Arc::ptr_eq(&first.bytecode, &original.bytecode),
+        "修改副本不能覆盖原缓存"
+    );
+}
+
+#[test]
 fn coverage_merges_true_vm_hits_and_tracks_unreached_lines() {
     let mut script = build_for_version(
         "return function(event)\n    if event.event == 'unreached' then\n        return {}\n    end\n    return {}\nend",
@@ -517,7 +570,7 @@ fn formats_nested_entry_paths_with_forward_slashes() {
         "return function(",
         2,
         Arc::default(),
-        false,
+        Compilation::Standard(&EntryCache::default()),
     )
     .err()
     .expect("invalid syntax should fail");

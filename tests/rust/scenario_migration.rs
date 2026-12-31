@@ -1,8 +1,8 @@
 //! 通过实际目录与 VM 验证事件顺序、脚本命令和提交边界。
 
 use std::error::Error;
-use std::path::{Path, PathBuf};
-use std::{env, fs, io};
+use std::fs;
+use std::path::Path;
 
 use historia_core::{
     ApplyError, Context, DomainError, Event, Fact, Id, Intent, Minute, Phase, RuleEvaluation,
@@ -12,6 +12,11 @@ use historia_luau::{
     PackageError, RunReport, RunStop, Script, ScriptError, load, load_scene, measure_coverage,
     run_scenario,
 };
+
+#[path = "fixtures/scenario_package.rs"]
+mod scenario_package;
+
+use scenario_package::ScenarioPackage;
 
 const SCENARIO: &str = "scenarios/verification";
 const ROLLBACK: &str = "tests/luau/fixtures/positive/packages/rollback";
@@ -388,55 +393,17 @@ fn failed_town_letter_run_preserves_replay_inputs_and_stop_state() -> Result<(),
     Ok(())
 }
 
-struct TemporaryPackage(PathBuf);
-
-impl TemporaryPackage {
-    fn new() -> io::Result<Self> {
-        let mut suffix = 0_u64;
-        loop {
-            let path =
-                env::temp_dir().join(format!("historia scenario {} {suffix}", std::process::id()));
-            match fs::create_dir(&path) {
-                Ok(()) => return Ok(Self(path)),
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => suffix += 1,
-                Err(error) => return Err(error),
-            }
-        }
-    }
-}
-
-fn copy_dir(source: &Path, destination: &Path) -> io::Result<()> {
-    fs::create_dir_all(destination)?;
-    for entry in fs::read_dir(source)? {
-        let entry = entry?;
-        let target = destination.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            copy_dir(&entry.path(), &target)?;
-        } else {
-            fs::copy(entry.path(), target)?;
-        }
-    }
-    Ok(())
-}
-
-impl Drop for TemporaryPackage {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
 #[test]
 fn town_letter_trigger_diagnostics_keep_rule_and_file_context() -> Result<(), Box<dyn Error>> {
     let source = repository().join(SCENARIO);
-    let temporary = TemporaryPackage::new()?;
-    let root = temporary.0.canonicalize()?;
-    copy_dir(&source, &root)?;
+    let temporary = ScenarioPackage::copy(&source, "historia scenario", "letter")?;
+    let root = temporary.path().canonicalize()?;
     let manifest_path = root.join("scenario.toml");
     let world_path = root.join("scenes/letter/world.toml");
     let manifest = fs::read_to_string(&manifest_path)?;
     let world = fs::read_to_string(&world_path)?;
 
-    fs::write(&world_path, world.replacen("weight = 2", "weight = 0", 1))?;
+    temporary.replace("world.toml", "weight = 2", "weight = 0")?;
     assert!(matches!(
         load_scene(&root, Some(&Id::new("letter")?)),
         Err(PackageError::Domain { path, source: DomainError::InvalidWeightedEvent { pool, position: 1, error } })

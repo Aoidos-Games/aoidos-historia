@@ -24,7 +24,7 @@ use tools::Tool;
 
 pub(crate) type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-const USAGE: &str = "cargo bootstrap [all|stylua|luau-lsp] | cargo provision [--cache-info] [--quality] [--coverage] [--miri] | cargo format [--check] [--changed] | cargo lint [clippy|luau|layering|scenarios|negative-luau] --check [--changed|--package <crate>] | cargo scenario check <路径> | cargo quality | cargo test-plan [--ci|--base <ref>] | cargo test-scope [l1|l2|all] [--base <ref>] | cargo verify-changed [--base <ref>] | cargo run --locked -p xtask -- test-rust <JSON|--workspace> | cargo ub-check [--quick] [--isolated] | cargo sanitize | cargo coverage | cargo luau-coverage | cargo performance [--samples 1..=1000] | cargo dependency-audit | cargo hooks install";
+const USAGE: &str = "cargo bootstrap [all|stylua|luau-lsp] | cargo provision [--cache-info] [--quality] [--coverage] [--miri] | cargo format [--check] [--changed] | cargo lint [clippy|luau|layering|scenarios|negative-luau] --check [--changed|--package <crate>] | cargo scenario check <路径> | cargo quality | cargo test-plan [--ci|--base <ref>] | cargo test-scope [l1|l2|all] [--base <ref>] | cargo verify-changed [--base <ref>] | cargo run --locked -p xtask -- test-rust <JSON|--workspace> | cargo ub-check [--quick] [--isolated] [--packages=<包名,包名>] | cargo sanitize [--packages=<包名,包名>] | cargo coverage | cargo luau-coverage | cargo performance [--samples 1..=1000] | cargo dependency-audit | cargo hooks install";
 
 fn main() -> ExitCode {
     let arguments = env::args_os().skip(1).collect::<Vec<_>>();
@@ -70,25 +70,8 @@ fn dispatch(arguments: &[OsString]) -> Result {
                 checks::scenarios(&project)?;
                 checks::test(&project)
             }
-            "ub-check" => {
-                let mut mode = yuki_xtask::diagnostics::MiriMode::Full;
-                let mut home = yuki_xtask::diagnostics::MiriHome::Shared;
-                for flag in rest {
-                    match *flag {
-                        "--quick" if mode == yuki_xtask::diagnostics::MiriMode::Full => {
-                            mode = yuki_xtask::diagnostics::MiriMode::Quick;
-                        }
-                        "--isolated" if home == yuki_xtask::diagnostics::MiriHome::Shared => {
-                            home = yuki_xtask::diagnostics::MiriHome::Isolated;
-                        }
-                        _ => {
-                            return Err(format!("未知或重复 ub-check 参数：{flag}\n{USAGE}").into());
-                        }
-                    }
-                }
-                diagnostics::miri(&project, mode, home)
-            }
-            "sanitize" if rest.is_empty() => diagnostics::sanitize(&project),
+            "ub-check" => diagnostics::miri(&project, rest),
+            "sanitize" => diagnostics::sanitize(&project, rest),
             "coverage" if rest.is_empty() => diagnostics::coverage(&project),
             "luau-coverage" if rest.is_empty() => luau_coverage::run(&project),
             "performance" => performance::run(&project, rest),

@@ -1,8 +1,8 @@
 //! 无窗口运行虚构渡口剧本，验证锚点边界、事务和恢复。
 
 use std::error::Error;
-use std::path::{Path, PathBuf};
-use std::{env, fs, io};
+use std::fs;
+use std::path::Path;
 
 use historia_core::{
     ApplyError, Command, DomainError, Event, Fact, Id, Intent, MAX_COMMANDS_PER_EVENT, Minute,
@@ -10,8 +10,10 @@ use historia_core::{
 };
 use historia_luau::{RunReport, RunStop, Script, ScriptPhase, load, run_scenario};
 
-#[path = "fixtures/text_edit.rs"]
-mod text_edit;
+#[path = "fixtures/scenario_package.rs"]
+mod scenario_package;
+
+use scenario_package::ScenarioPackage;
 
 const SEED: u64 = 0;
 
@@ -144,9 +146,9 @@ fn an_anchor_choice_commits_each_authored_outcome_once() -> Result<(), Box<dyn E
 
 #[test]
 fn an_opening_minute_offer_is_already_eligible() -> Result<(), Box<dyn Error>> {
-    let scratch = ScratchPackage::new()?;
+    let scratch = ScenarioPackage::copy(fixture(), "historia anchor fixture", "main")?;
     scratch.replace("world.toml", "minute = 6", "minute = 4")?;
-    let scenario = load(&scratch.0)?;
+    let scenario = load(scratch.path())?;
     let mut session = scenario.new_session(SEED)?;
     let mut script = Script::new(&scenario)?;
 
@@ -160,13 +162,13 @@ fn an_opening_minute_offer_is_already_eligible() -> Result<(), Box<dyn Error>> {
 
 #[test]
 fn a_punctual_anchor_only_offers_at_its_nominal_minute() -> Result<(), Box<dyn Error>> {
-    let scratch = ScratchPackage::new()?;
+    let scratch = ScenarioPackage::copy(fixture(), "historia anchor fixture", "main")?;
     scratch.replace(
         "anchors.toml",
         "window = { opens = 4, closes = 10, nominal = 6 }",
         "window = { opens = 6, closes = 7, nominal = 6 }",
     )?;
-    let scenario = load(&scratch.0)?;
+    let scenario = load(scratch.path())?;
     let mut on_time = scenario.new_session(SEED)?;
     let mut script = Script::new(&scenario)?;
     on_time.apply(Intent::AdvanceTo(Minute(6)), &mut script)?;
@@ -178,7 +180,7 @@ fn a_punctual_anchor_only_offers_at_its_nominal_minute() -> Result<(), Box<dyn E
     assert_eq!(timeline(&on_time), [(6, "moment.redirected")]);
 
     scratch.replace("world.toml", "minute = 6", "minute = 7")?;
-    let late_scenario = load(&scratch.0)?;
+    let late_scenario = load(scratch.path())?;
     let mut late = late_scenario.new_session(SEED)?;
     let mut late_script = Script::new(&late_scenario)?;
     let next_choice = late.checkpoint().next_choice;
@@ -207,10 +209,10 @@ fn a_punctual_anchor_only_offers_at_its_nominal_minute() -> Result<(), Box<dyn E
 
 #[test]
 fn a_closing_minute_offer_leaves_only_the_missed_outcome() -> Result<(), Box<dyn Error>> {
-    let scratch = ScratchPackage::new()?;
+    let scratch = ScenarioPackage::copy(fixture(), "historia anchor fixture", "main")?;
     scratch.replace("world.toml", "minute = 6", "minute = 11")?;
     scratch.replace("world.toml", "minute = 8", "minute = 13")?;
-    let scenario = load(&scratch.0)?;
+    let scenario = load(scratch.path())?;
     let mut session = scenario.new_session(SEED)?;
     let mut script = Script::new(&scenario)?;
     session.apply(Intent::AdvanceTo(Minute(9)), &mut script)?;
@@ -246,9 +248,9 @@ fn a_closing_minute_offer_leaves_only_the_missed_outcome() -> Result<(), Box<dyn
 
 #[test]
 fn invalid_opening_prerequisites_run_the_authored_system_outcome() -> Result<(), Box<dyn Error>> {
-    let scratch = ScratchPackage::new()?;
+    let scratch = ScenarioPackage::copy(fixture(), "historia anchor fixture", "main")?;
     scratch.replace("world.toml", "keeper = 0", "keeper = 1")?;
-    let scenario = load(&scratch.0)?;
+    let scenario = load(scratch.path())?;
     let mut session = scenario.new_session(SEED)?;
     let mut script = Script::new(&scenario)?;
     session.apply(Intent::AdvanceTo(Minute(4)), &mut script)?;
@@ -266,7 +268,7 @@ fn invalid_opening_prerequisites_run_the_authored_system_outcome() -> Result<(),
 #[test]
 fn a_lost_prerequisite_is_rechecked_at_the_offer_and_can_end_the_session()
 -> Result<(), Box<dyn Error>> {
-    let scratch = ScratchPackage::new()?;
+    let scratch = ScenarioPackage::copy(fixture(), "historia anchor fixture", "main")?;
     scratch.replace(
         "world.toml",
         "event = \"offer-permit\"\nminute = 2",
@@ -277,7 +279,7 @@ fn a_lost_prerequisite_is_rechecked_at_the_offer_and_can_end_the_session()
         "{ policy = \"system\", outcome = \"transferred\" }",
         "{ policy = \"end\", key = \"ending.lost-seal\" }",
     )?;
-    let scenario = load(&scratch.0)?;
+    let scenario = load(scratch.path())?;
     let mut session = scenario.new_session(SEED)?;
     let mut script = Script::new(&scenario)?;
     session.apply(Intent::AdvanceTo(Minute(5)), &mut script)?;
@@ -304,14 +306,14 @@ fn a_lost_prerequisite_is_rechecked_at_the_offer_and_can_end_the_session()
 #[test]
 fn an_invalid_outcome_command_rolls_back_choice_facts_timeline_randomness_and_queue()
 -> Result<(), Box<dyn Error>> {
-    let scratch = ScratchPackage::new()?;
+    let scratch = ScenarioPackage::copy(fixture(), "historia anchor fixture", "main")?;
     scratch.replace(
         "main.luau",
         "{ kind = \"DrawEvent\", pool = \"permit-notice\" },",
         "{ kind = \"DrawEvent\", pool = \"permit-notice\" },\n\
          { kind = \"RecordMoment\", key = \"moment.unlisted\" },",
     )?;
-    let scenario = load(&scratch.0)?;
+    let scenario = load(scratch.path())?;
     let mut session = scenario.new_session(SEED)?;
     let mut script = Script::new(&scenario)?;
     session.apply(Intent::AdvanceTo(Minute(6)), &mut script)?;
@@ -340,13 +342,13 @@ fn an_invalid_outcome_command_rolls_back_choice_facts_timeline_randomness_and_qu
 #[test]
 fn an_invalid_first_authored_command_reports_the_callback_and_original_position()
 -> Result<(), Box<dyn Error>> {
-    let scratch = ScratchPackage::new()?;
+    let scratch = ScenarioPackage::copy(fixture(), "historia anchor fixture", "main")?;
     scratch.replace(
         "main.luau",
         r#"{ kind = "SetFact", fact = "permit_status", value = "approve-permit" },"#,
         r#"{ kind = "RecordMoment", key = "moment.unlisted" },"#,
     )?;
-    let scenario = load(&scratch.0)?;
+    let scenario = load(scratch.path())?;
     let report = run_scenario(&scenario, SEED, &["stamp"]);
     let RunStop::Failed { diagnostic } = &report.stop else {
         panic!(
@@ -366,7 +368,7 @@ fn an_invalid_first_authored_command_reports_the_callback_and_original_position(
 
 #[test]
 fn an_outcome_can_offer_an_ordinary_choice_that_survives_restore() -> Result<(), Box<dyn Error>> {
-    let scratch = ScratchPackage::new()?;
+    let scratch = ScenarioPackage::copy(fixture(), "historia anchor fixture", "main")?;
     scratch.replace(
         "world.toml",
         r#"permit = ["stamp", "redirect"]"#,
@@ -392,7 +394,7 @@ fn an_outcome_can_offer_an_ordinary_choice_that_survives_restore() -> Result<(),
         "{ kind = \"DrawEvent\", pool = \"permit-notice\" },\n\
          { kind = \"OfferChoice\", choice = \"receipt\" },",
     )?;
-    let scenario = load(&scratch.0)?;
+    let scenario = load(scratch.path())?;
     let mut session = scenario.new_session(SEED)?;
     let mut script = Script::new(&scenario)?;
     session.apply(Intent::AdvanceTo(Minute(6)), &mut script)?;
@@ -493,7 +495,7 @@ fn an_outcome_can_offer_an_ordinary_choice_that_survives_restore() -> Result<(),
 #[test]
 fn an_outcome_callback_error_rolls_back_the_boundary_and_prior_events() -> Result<(), Box<dyn Error>>
 {
-    let scratch = ScratchPackage::new()?;
+    let scratch = ScenarioPackage::copy(fixture(), "historia anchor fixture", "main")?;
     scratch.replace(
         "world.toml",
         "event = \"offer-permit\"\nminute = 6",
@@ -504,7 +506,7 @@ fn an_outcome_callback_error_rolls_back_the_boundary_and_prior_events() -> Resul
         "elseif event.event == \"transfer-shift\" then",
         "elseif event.event == \"transfer-shift\" then\nerror(\"permit ledger unavailable\")",
     )?;
-    let scenario = load(&scratch.0)?;
+    let scenario = load(scratch.path())?;
     let mut session = scenario.new_session(SEED)?;
     let mut script = Script::new(&scenario)?;
     let before = session.checkpoint();
@@ -614,11 +616,11 @@ fn restore_rejects_an_invalid_anchor_stage() -> Result<(), Box<dyn Error>> {
 
 #[test]
 fn an_outcome_reserves_one_command_for_the_anchor_stage() -> Result<(), Box<dyn Error>> {
-    let scratch = ScratchPackage::new()?;
+    let scratch = ScenarioPackage::copy(fixture(), "historia anchor fixture", "main")?;
     let maximum = MAX_COMMANDS_PER_EVENT - 1;
     for count in [maximum, maximum + 1] {
         fs::write(
-            scratch.0.join("scenes/main/main.luau"),
+            scratch.path().join("scenes/main/main.luau"),
             format!(
                 "return function(event)\n\
                  if event.event == \"approve-permit\" then\n\
@@ -626,7 +628,7 @@ fn an_outcome_reserves_one_command_for_the_anchor_stage() -> Result<(), Box<dyn 
                  end\nreturn {{}}\nend"
             ),
         )?;
-        let scenario = load(&scratch.0)?;
+        let scenario = load(scratch.path())?;
         let mut session = scenario.new_session(SEED)?;
         let mut script = Script::new(&scenario)?;
         session.apply(Intent::AdvanceTo(Minute(6)), &mut script)?;
@@ -646,51 +648,4 @@ fn an_outcome_reserves_one_command_for_the_anchor_stage() -> Result<(), Box<dyn 
         }
     }
     Ok(())
-}
-
-struct ScratchPackage(PathBuf);
-
-impl ScratchPackage {
-    fn new() -> io::Result<Self> {
-        let mut suffix = 0_u64;
-        let package = loop {
-            let path =
-                env::temp_dir().join(format!("historia anchor {} {suffix}", std::process::id()));
-            match fs::create_dir(&path) {
-                Ok(()) => break Self(path),
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => suffix += 1,
-                Err(error) => return Err(error),
-            }
-        };
-        copy_dir(fixture(), &package.0)?;
-        Ok(package)
-    }
-
-    fn replace(&self, file: &str, original: &str, replacement: &str) -> io::Result<()> {
-        text_edit::replace_once(
-            &self.0.join("scenes/main").join(file),
-            original,
-            replacement,
-        )
-    }
-}
-
-fn copy_dir(source: &Path, destination: &Path) -> io::Result<()> {
-    fs::create_dir_all(destination)?;
-    for entry in fs::read_dir(source)? {
-        let entry = entry?;
-        let target = destination.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            copy_dir(&entry.path(), &target)?;
-        } else {
-            fs::copy(entry.path(), target)?;
-        }
-    }
-    Ok(())
-}
-
-impl Drop for ScratchPackage {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
 }

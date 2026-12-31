@@ -42,8 +42,8 @@ pub(crate) struct Plan {
     pub(crate) packages_l1: BTreeSet<String>,
     pub(crate) packages_l2: BTreeSet<String>,
     pub(crate) needs_desktop_prereqs: bool,
-    pub(crate) miri: bool,
-    pub(crate) sanitize_asan: bool,
+    pub(crate) miri_packages: BTreeSet<String>,
+    pub(crate) asan_packages: BTreeSet<String>,
     pub(crate) full_tests: bool,
     pub(crate) full: bool,
 }
@@ -84,12 +84,22 @@ impl Plan {
         self.packages_l1.union(&self.packages_l2).cloned().collect()
     }
 
+    fn needs_miri(&self) -> bool {
+        !self.miri_packages.is_empty()
+    }
+
+    fn needs_asan(&self) -> bool {
+        !self.asan_packages.is_empty()
+    }
+
     pub(crate) fn write_github_outputs(&self, mut output: impl Write) -> Result {
         let packages = json_array(&self.packages());
         let packages_l1 = json_array(&self.packages_l1);
         let packages_l2 = json_array(&self.packages_l2);
         let rust_lint_packages = json_array(&self.rust_lint_packages);
         let rust_format_packages = json_array(&self.rust_format_packages);
+        let miri_packages = json_array(&self.miri_packages);
+        let asan_packages = json_array(&self.asan_packages);
         let full_tests = self.full || self.full_tests;
 
         writeln!(output, "code={}", self.code)?;
@@ -115,8 +125,10 @@ impl Plan {
             "needs_desktop_prereqs={}",
             self.needs_desktop_prereqs
         )?;
-        writeln!(output, "miri={}", self.miri)?;
-        writeln!(output, "sanitize_asan={}", self.sanitize_asan)?;
+        writeln!(output, "miri={}", self.needs_miri())?;
+        writeln!(output, "miri_packages={miri_packages}")?;
+        writeln!(output, "sanitize_asan={}", self.needs_asan())?;
+        writeln!(output, "asan_packages={asan_packages}")?;
         writeln!(output, "full_tests={full_tests}")?;
         Ok(())
     }
@@ -365,6 +377,7 @@ struct ScopeCollector<'a> {
     root: &'a Path,
     packages: &'a Packages,
     plan: Plan,
+    all_diagnostics: bool,
     changed_packages: BTreeSet<String>,
     rust_source_packages: BTreeSet<String>,
 }
@@ -375,6 +388,7 @@ impl<'a> ScopeCollector<'a> {
             root,
             packages,
             plan: Plan::default(),
+            all_diagnostics: false,
             changed_packages: BTreeSet::new(),
             rust_source_packages: BTreeSet::new(),
         }
@@ -419,7 +433,7 @@ impl<'a> ScopeCollector<'a> {
             path,
             ".github/dependabot.yml"
                 | ".github/workflows/ci.yml"
-                | ".github/workflows/nightly.yml"
+                | ".github/workflows/weekly.yml"
                 | ".github/workflows/cold-start.yml"
         ) || path.starts_with(".github/actions/changed-paths/")
         {
@@ -427,9 +441,16 @@ impl<'a> ScopeCollector<'a> {
             return true;
         }
         if path.starts_with(".github/actions/linux-desktop-prereqs/") {
+            self.plan.runner_tests = true;
             self.plan.needs_desktop_prereqs = true;
             self.plan.rust = true;
             self.mark_changed("historia-bevy");
+            return true;
+        }
+        if path.starts_with(".github/actions/luau-tool-cache/") {
+            // 负向夹具作业会实际准备并运行 StyLua 和 Luau LSP。
+            self.plan.runner_tests = true;
+            self.plan.negative_luau = true;
             return true;
         }
         if path.starts_with(".githooks/") {
@@ -525,8 +546,7 @@ impl<'a> ScopeCollector<'a> {
             self.plan.negative_luau = true;
         } else if is_xtask_submodule(path, "diagnostics") {
             self.plan.cargo_deps = true;
-            self.plan.miri = true;
-            self.plan.sanitize_asan = true;
+            self.all_diagnostics = true;
         } else if is_xtask_submodule(path, "tools") {
             self.plan.cargo_deps = true;
             self.plan.luau_lint = true;
@@ -540,8 +560,7 @@ impl<'a> ScopeCollector<'a> {
         } else if is_xtask_submodule(path, "metadata") {
             // metadata 被 layering、diagnostics 和 test_scope 共用，按公共元数据模块路由。
             self.plan.layering = true;
-            self.plan.miri = true;
-            self.plan.sanitize_asan = true;
+            self.all_diagnostics = true;
         } else if is_xtask_submodule(path, "test_scope")
             || is_xtask_submodule(path, "luau_coverage")
             || is_xtask_submodule(path, "performance")
@@ -551,6 +570,7 @@ impl<'a> ScopeCollector<'a> {
         } else {
             // main.rs、command.rs、paths.rs 等公共调度边界改动需复验全部检查域。
             enable_all_check_domains(&mut self.plan);
+            self.all_diagnostics = true;
         }
         true
     }
@@ -619,13 +639,19 @@ fn make_plan_with_packages(paths: &[String], root: &Path, packages: &Packages) -
 
     let ScopeCollector {
         mut plan,
+        all_diagnostics,
         changed_packages,
         rust_source_packages,
         ..
     } = collector;
 
     expand_dependency_impacts(&mut plan, &changed_packages, &all_packages, &reverse);
-    derive_ci_flags(&mut plan, all_packages, rust_source_packages);
+    derive_ci_flags(
+        &mut plan,
+        all_packages,
+        rust_source_packages,
+        all_diagnostics,
+    );
     plan
 }
 
@@ -666,6 +692,7 @@ fn derive_ci_flags(
     plan: &mut Plan,
     all_packages: BTreeSet<String>,
     mut rust_source_packages: BTreeSet<String>,
+    all_diagnostics: bool,
 ) {
     if plan.full {
         enable_all_check_domains(plan);
@@ -680,16 +707,20 @@ fn derive_ci_flags(
         || plan.needs_desktop_prereqs
         || test_packages.contains("historia-bevy")
         || plan.rust_lint_packages.contains("historia-bevy");
-    plan.miri = plan.full
-        || plan.miri
-        || MIRI_PACKAGES
+    // 解释器只跟随纯 Rust 源码。ASan 覆盖受影响的测试和下游消费者。
+    let diagnostic_packages = |registered: &[&str], affected: &BTreeSet<String>| {
+        registered
             .iter()
-            .any(|package| plan.rust_lint_packages.contains(*package));
-    plan.sanitize_asan = plan.full
-        || plan.sanitize_asan
-        || ASAN_PACKAGES
-            .iter()
-            .any(|package| test_packages.contains(*package));
+            .copied()
+            .filter(|name| {
+                all_packages.contains(*name)
+                    && (plan.full || all_diagnostics || affected.contains(*name))
+            })
+            .map(str::to_owned)
+            .collect()
+    };
+    plan.miri_packages = diagnostic_packages(&MIRI_PACKAGES, &plan.rust_lint_packages);
+    plan.asan_packages = diagnostic_packages(&ASAN_PACKAGES, &test_packages);
     plan.full_tests = plan.full || (!all_packages.is_empty() && test_packages == all_packages);
     plan.format = !plan.rust_format_packages.is_empty()
         || plan.luau_format

@@ -1,6 +1,6 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use yuki_platform::staging::Staging;
 
 use historia_core::{Intent, Phase, Session};
 use historia_luau::{ANCHORS_FILE, Placement, Prefab, STAGING_DIR};
@@ -9,36 +9,15 @@ use super::staging::STAGE_MARKER;
 use super::template::generated_script;
 use super::*;
 
-struct Scratch(PathBuf);
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
 fn story_path(package: &Path, name: &str) -> PathBuf {
     package.join("scenes/story").join(name)
 }
 
-fn new_scratch() -> Scratch {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    loop {
-        let nonce = NEXT.fetch_add(1, Ordering::Relaxed);
-        let path =
-            std::env::temp_dir().join(format!("historia-workshop-{}-{nonce}", std::process::id()));
-        match fs::create_dir(&path) {
-            Ok(()) => return Scratch(path),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => panic!("create scratch {}: {error}", path.display()),
-        }
-    }
-}
-
 #[test]
 fn publish_reopen_and_keep_revisions() {
-    let scratch = new_scratch();
-    let catalog = scratch.0.join("catalog");
+    let scratch = Staging::create(&std::env::temp_dir(), "historia-workshop")
+        .expect("create workshop test directory");
+    let catalog = scratch.path().join("catalog");
     let draft = Draft::default();
     let path = draft.publish(&catalog).expect("publish");
     assert_eq!(path.file_name().unwrap(), "my-story-0.1.0");
@@ -66,7 +45,8 @@ fn publish_reopen_and_keep_revisions() {
 
 #[test]
 fn checked_in_schema_one_template_remains_editable_and_republishes_current_template() {
-    let scratch = new_scratch();
+    let scratch = Staging::create(&std::env::temp_dir(), "historia-workshop")
+        .expect("create workshop test directory");
     let fixture = Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/src/workshop/fixtures/schema-1-package"
@@ -79,7 +59,7 @@ fn checked_in_schema_one_template_remains_editable_and_republishes_current_templ
     reopened.title = "兼容旧模板".to_owned();
     reopened.version = "0.2.0".to_owned();
     let next = reopened
-        .publish(&scratch.0)
+        .publish(scratch.path())
         .expect("publish migrated template");
     let (loaded, sources) = load_with_sources(&next, None).expect("load migrated package");
     assert_eq!(sources.editor_schema(), Some(EDITOR_SCHEMA));
@@ -89,8 +69,9 @@ fn checked_in_schema_one_template_remains_editable_and_republishes_current_templ
 
 #[test]
 fn publish_lock_protects_active_stages_and_cleanup_only_removes_owned_directories() {
-    let scratch = new_scratch();
-    let staging = staging_directory(&scratch.0).expect("create staging directory");
+    let scratch = Staging::create(&std::env::temp_dir(), "historia-workshop")
+        .expect("create workshop test directory");
+    let staging = staging_directory(scratch.path()).expect("create staging directory");
     let lock = PublishLock::acquire(&staging).expect("acquire publishing lock");
     let active = staging.join("123-4");
     fs::create_dir(&active).expect("create active stage");
@@ -106,7 +87,7 @@ fn publish_lock_protects_active_stages_and_cleanup_only_removes_owned_directorie
     fs::create_dir(&package_with_notes).expect("create numeric directory with authored package");
     write_package(&Draft::default(), &package_with_notes).expect("write package");
     fs::write(package_with_notes.join("author-notes.md"), "keep").expect("write author notes");
-    let outside = scratch.0.join("outside");
+    let outside = scratch.path().join("outside");
     fs::create_dir(&outside).expect("create outside directory");
     fs::write(outside.join("keep"), "keep").expect("write outside marker");
     #[cfg(unix)]
@@ -114,7 +95,7 @@ fn publish_lock_protects_active_stages_and_cleanup_only_removes_owned_directorie
         .expect("create stage-shaped symlink");
 
     assert!(matches!(
-        Draft::default().publish(&scratch.0),
+        Draft::default().publish(scratch.path()),
         Err(WorkshopError::Invalid { .. })
     ));
     assert!(active.join("in-progress").exists());
@@ -124,7 +105,7 @@ fn publish_lock_protects_active_stages_and_cleanup_only_removes_owned_directorie
 
     drop(lock);
     let _published = Draft::default()
-        .publish(&scratch.0)
+        .publish(scratch.path())
         .expect("publish after active lock releases");
     assert!(!active.exists());
     assert!(!legacy.exists());
@@ -137,8 +118,9 @@ fn publish_lock_protects_active_stages_and_cleanup_only_removes_owned_directorie
 
 #[test]
 fn updating_layout_preserves_a_multiline_handwritten_title() {
-    let scratch = new_scratch();
-    let catalog = scratch.0.join("catalog");
+    let scratch = Staging::create(&std::env::temp_dir(), "historia-workshop")
+        .expect("create workshop test directory");
+    let catalog = scratch.path().join("catalog");
     let first = Draft::default()
         .publish(&catalog)
         .expect("publish original");
@@ -164,9 +146,10 @@ fn updating_layout_preserves_a_multiline_handwritten_title() {
 
 #[test]
 fn source_validation_tracks_nested_entries_and_layers_only_edited_fields() {
-    let scratch = new_scratch();
+    let scratch = Staging::create(&std::env::temp_dir(), "historia-workshop")
+        .expect("create workshop test directory");
     let path = Draft::default()
-        .publish(&scratch.0)
+        .publish(scratch.path())
         .expect("publish source");
     let manifest_path = path.join("scenario.toml");
     let manifest = fs::read_to_string(&manifest_path).expect("read manifest");
@@ -222,10 +205,10 @@ fn source_validation_tracks_nested_entries_and_layers_only_edited_fields() {
     draft.scene = village_scene();
     draft.version = "0.2.0".to_owned();
     assert!(matches!(
-        original.publish(original.draft(), &draft, &scratch.0, None, &path),
+        original.publish(original.draft(), &draft, scratch.path(), None, &path),
         Err(WorkshopError::SourceChanged(stale)) if stale == path
     ));
-    assert!(!scratch.0.join("my-story-0.2.0").exists());
+    assert!(!scratch.path().join("my-story-0.2.0").exists());
     let preview = updated
         .prepare_preview(original.draft(), &draft)
         .expect("prepare edited layout");
@@ -241,8 +224,9 @@ fn source_validation_tracks_nested_entries_and_layers_only_edited_fields() {
 
 #[test]
 fn preserves_other_locales_and_existing_choice_prompt() {
-    let scratch = new_scratch();
-    let catalog = scratch.0.join("catalog");
+    let scratch = Staging::create(&std::env::temp_dir(), "historia-workshop")
+        .expect("create workshop test directory");
+    let catalog = scratch.path().join("catalog");
     let first = Draft::default().publish(&catalog).expect("publish");
     fs::write(
         story_path(&first, "locales/zh-Hans.toml"),
@@ -275,8 +259,9 @@ fn preserves_other_locales_and_existing_choice_prompt() {
 
 #[test]
 fn generated_script_produces_both_endings() {
-    let scratch = new_scratch();
-    let scenario_path = Draft::default().publish(&scratch.0).expect("publish");
+    let scratch = Staging::create(&std::env::temp_dir(), "historia-workshop")
+        .expect("create workshop test directory");
+    let scenario_path = Draft::default().publish(scratch.path()).expect("publish");
     let scenario = load(&scenario_path).expect("load");
     for (choice, ending) in [("left", "ending.left"), ("right", "ending.right")] {
         let mut session = Session::new(scenario.world.clone()).expect("session");
@@ -311,7 +296,8 @@ fn generated_script_produces_both_endings() {
 
 #[test]
 fn reject_invalid_scene_and_version_components() {
-    let scratch = new_scratch();
+    let scratch = Staging::create(&std::env::temp_dir(), "historia-workshop")
+        .expect("create workshop test directory");
     let mut draft = Draft::default();
     draft.scene.objects.push(Placement {
         kind: Prefab::Tree,
@@ -319,7 +305,7 @@ fn reject_invalid_scene_and_version_components() {
         y: 1,
     });
     assert!(matches!(
-        draft.publish(&scratch.0),
+        draft.publish(scratch.path()),
         Err(WorkshopError::Invalid { .. })
     ));
     draft.scene.objects = vec![Placement {
@@ -328,7 +314,7 @@ fn reject_invalid_scene_and_version_components() {
         y: 1,
     }];
     assert!(matches!(
-        draft.publish(&scratch.0),
+        draft.publish(scratch.path()),
         Err(WorkshopError::Invalid { detail, .. }) if detail.contains("超出 8×6 网格")
     ));
     draft.scene = Scene::default();
@@ -342,7 +328,7 @@ fn reject_invalid_scene_and_version_components() {
         draft.version = version.to_owned();
         assert!(
             matches!(
-                draft.publish(&scratch.0),
+                draft.publish(scratch.path()),
                 Err(WorkshopError::Invalid { detail, .. })
                 if detail.contains("three dot-separated numeric components")
             ),
@@ -353,8 +339,9 @@ fn reject_invalid_scene_and_version_components() {
 
 #[test]
 fn refuses_reopening_hand_edited_script() {
-    let scratch = new_scratch();
-    let published = Draft::default().publish(&scratch.0).expect("publish");
+    let scratch = Staging::create(&std::env::temp_dir(), "historia-workshop")
+        .expect("create workshop test directory");
+    let published = Draft::default().publish(scratch.path()).expect("publish");
     fs::write(
         story_path(&published, "main.luau"),
         "return function() return {} end\n",
@@ -366,7 +353,8 @@ fn refuses_reopening_hand_edited_script() {
 
 #[test]
 fn package_mode_preserves_anchor_source_in_preview_and_publish() {
-    let scratch = new_scratch();
+    let scratch = Staging::create(&std::env::temp_dir(), "historia-workshop")
+        .expect("create workshop test directory");
     let fixture = Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../tests/luau/fixtures/positive/packages/anchor-window"
@@ -379,7 +367,9 @@ fn package_mode_preserves_anchor_source_in_preview_and_publish() {
     draft.version = "0.2.0".to_owned();
 
     let preview = draft.prepare_preview().expect("prepare anchor preview");
-    let published = draft.publish(&scratch.0).expect("publish anchor package");
+    let published = draft
+        .publish(scratch.path())
+        .expect("publish anchor package");
     let loaded = load(&published).expect("load published anchor package");
     assert_eq!(preview.api_version, 3);
     assert_eq!(preview.text("en", &preview.title_key), Some("渡口试玩"));
@@ -396,7 +386,7 @@ fn package_mode_preserves_anchor_source_in_preview_and_publish() {
         "publishing must preserve the original anchor bytes"
     );
 
-    let staging = staging_directory(&scratch.0).expect("find staging directory");
+    let staging = staging_directory(scratch.path()).expect("find staging directory");
     let unmarked = staging.join("123-7");
     fs::create_dir(&unmarked).expect("create unmarked package directory");
     write_package(&draft, &unmarked).expect("write unmarked API v3 package");
@@ -405,16 +395,19 @@ fn package_mode_preserves_anchor_source_in_preview_and_publish() {
     fs::File::create(owned.join(STAGE_MARKER)).expect("mark stage as owned");
     write_package(&draft, &owned.join("package")).expect("write API v3 package in owned stage");
     draft.version = "0.3.0".to_owned();
-    draft.publish(&scratch.0).expect("publish another version");
+    draft
+        .publish(scratch.path())
+        .expect("publish another version");
     assert!(unmarked.join("scenes/main").join(ANCHORS_FILE).is_file());
     assert!(!owned.exists());
 }
 
 #[test]
 fn package_mode_edits_title_and_scene_without_changing_lua_or_world() {
-    let scratch = new_scratch();
+    let scratch = Staging::create(&std::env::temp_dir(), "historia-workshop")
+        .expect("create workshop test directory");
     let official = Draft::default()
-        .publish(&scratch.0.join("official"))
+        .publish(&scratch.path().join("official"))
         .expect("publish official");
     let script = "-- authored Luau remains untouched\nreturn function(_event: HistoriaEvent, _context: HistoriaContext): { HistoriaCommand }\n\treturn {}\nend\n";
     fs::create_dir_all(story_path(&official, "script files")).expect("create entry directory");
@@ -445,7 +438,7 @@ fn package_mode_edits_title_and_scene_without_changing_lua_or_world() {
     draft.scene = village_scene();
     draft.version = "0.2.0".to_owned();
     let fork = draft
-        .publish(&scratch.0.join("mods"))
+        .publish(&scratch.path().join("mods"))
         .expect("publish fork");
     let loaded = load(&fork).expect("load fork");
     assert_eq!(loaded.source, script);
@@ -464,8 +457,8 @@ fn package_mode_edits_title_and_scene_without_changing_lua_or_world() {
     same_version.version = "0.1.0".to_owned();
     assert!(matches!(
         same_version.publish_with_official(
-            &scratch.0.join("official-conflict"),
-            Some(&scratch.0.join("official"))
+            &scratch.path().join("official-conflict"),
+            Some(&scratch.path().join("official"))
         ),
         Err(WorkshopError::Exists(_))
     ));
@@ -473,9 +466,10 @@ fn package_mode_edits_title_and_scene_without_changing_lua_or_world() {
 
 #[test]
 fn package_mode_preserves_locale_filename_aliases_when_republishing() {
-    let scratch = new_scratch();
+    let scratch = Staging::create(&std::env::temp_dir(), "historia-workshop")
+        .expect("create workshop test directory");
     let published = Draft::default()
-        .publish(&scratch.0.join("official"))
+        .publish(&scratch.path().join("official"))
         .expect("publish package");
     let source = fs::read_to_string(story_path(&published, "main.luau")).expect("read source");
     fs::write(
@@ -498,7 +492,7 @@ fn package_mode_preserves_locale_filename_aliases_when_republishing() {
     let mut draft = Draft::open(&published, None).expect("open package mode");
     draft.version = "0.2.0".to_owned();
     let fork = draft
-        .publish(&scratch.0.join("mods"))
+        .publish(&scratch.path().join("mods"))
         .expect("publish package mode fork");
     assert!(story_path(&fork, "locales/en_US.toml").is_file());
     assert!(!story_path(&fork, "locales/en-US.toml").exists());
@@ -515,10 +509,11 @@ fn package_mode_preserves_locale_filename_aliases_when_republishing() {
 #[cfg(unix)]
 #[test]
 fn package_scene_rejects_paths_outside_package() {
-    let scratch = new_scratch();
-    let published = Draft::default().publish(&scratch.0).expect("publish");
+    let scratch = Staging::create(&std::env::temp_dir(), "historia-workshop")
+        .expect("create workshop test directory");
+    let published = Draft::default().publish(scratch.path()).expect("publish");
     fs::remove_file(story_path(&published, "scene.toml")).expect("remove scene");
-    let outside = scratch.0.join("outside.toml");
+    let outside = scratch.path().join("outside.toml");
     fs::write(&outside, "objects = []\n").expect("outside file");
     std::os::unix::fs::symlink(outside, story_path(&published, "scene.toml"))
         .expect("scene symlink");

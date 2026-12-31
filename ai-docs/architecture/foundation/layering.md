@@ -10,7 +10,7 @@
 | `historia-bevy` | Bevy 应用与界面、会话宿主装配、本地目录适配、界面本地化及存档适配器 | 游戏桌面入口，按构建 feature 提供工坊和独立灰盒 |
 | `xtask` | 聚合质量检查、调用剧本校验 | 可独立运行的开发命令 |
 
-跨平台基础抽象（`aoidos-platform`）、世界空间数学（`aoidos-foundation`）与通用工程调度库（`aoidos-xtask`）已迁出至组织级基础库仓库 `Aoidos-Games/aoidos-kit`，由本工作区通过根 `[workspace.dependencies]` 锁定提交消费。
+根 [Cargo.toml](../../../Cargo.toml) 按提交锁定两组基础库。`Aoidos-Games/aoidos-kit` 提供跨平台适配 `aoidos-platform` 和世界空间数学 `aoidos-foundation`。`xtask` 使用 `Yuki-Nagori/yuki-kit` 的 `yuki-platform` 和 `yuki-xtask` 调度工程任务并供给工具。剧本、工坊和桌面层的测试从 `yuki-platform` 复用暂存目录，产品代码仍通过 `aoidos-platform` 访问平台能力。
 
 `historia-core` 定义规则求值接口，由 `historia-luau` 实现。Bevy 插件把输入转为领域意图，并把已提交的状态投影到界面。存档通过 Rust DTO 读写，SQLite 细节放在 `historia-bevy` 的 `storage` 模块内。
 

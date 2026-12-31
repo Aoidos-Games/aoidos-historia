@@ -17,11 +17,12 @@ use std::sync::Arc;
 use aoidos_platform::display_portable_path;
 
 use historia_core::{Command, Context, Event, Id, MAX_COMMANDS_PER_EVENT, RuleEvaluation, Rules};
-use mlua::chunk::{ChunkMode, Compiler};
+use mlua::chunk::ChunkMode;
 use mlua::{Error as LuaError, Function, Lua, MultiValue, Table, Value, VmState};
 
 use crate::Scenario;
 use crate::anchors::{AnchorProgram, Evaluation};
+use crate::bytecode::Compilation;
 
 const MEMORY_LIMIT: usize = 8 * 1024 * 1024;
 const INTERRUPT_BUDGET: u32 = 100_000;
@@ -141,7 +142,7 @@ fn parse_line_number(location: &str) -> Option<u32> {
 pub struct Script {
     lua: Lua,
     environment_parent: Table,
-    bytecode: Vec<u8>,
+    bytecode: Arc<Vec<u8>>,
     package: Id,
     entry_path: PathBuf,
     remaining: Rc<Cell<Option<u32>>>,
@@ -152,19 +153,12 @@ pub struct Script {
 }
 
 impl Script {
-    /// 编译剧本并校验入口返回的规则函数。
+    /// 装配独立的 VM 并校验入口。相同场景的源码未变时复用已编译的字节码。
     ///
     /// # Errors
     /// 入口无法编译、初始化失败、未返回规则函数或超过资源预算时返回诊断。
     pub fn new(scenario: &Scenario) -> Result<Self, ScriptError> {
-        Self::build(
-            &scenario.id,
-            &scenario.entry_path,
-            &scenario.source,
-            scenario.api_version,
-            Arc::clone(&scenario.anchors),
-            false,
-        )
+        Self::from_scenario(scenario, Compilation::Standard(&scenario.entry_cache))
     }
 
     /// 打开解释执行的行覆盖率记录并校验入口。
@@ -172,13 +166,20 @@ impl Script {
     /// # Errors
     /// 错误与 [`Script::new`] 相同。
     pub fn with_coverage(scenario: &Scenario) -> Result<Self, ScriptError> {
+        Self::from_scenario(scenario, Compilation::Coverage)
+    }
+
+    fn from_scenario(
+        scenario: &Scenario,
+        compilation: Compilation<'_>,
+    ) -> Result<Self, ScriptError> {
         Self::build(
             &scenario.id,
             &scenario.entry_path,
             &scenario.source,
             scenario.api_version,
             Arc::clone(&scenario.anchors),
-            true,
+            compilation,
         )
     }
 
@@ -193,16 +194,10 @@ impl Script {
         source: &str,
         api_version: u32,
         anchors: Arc<AnchorProgram>,
-        collect_coverage: bool,
+        compilation: Compilation<'_>,
     ) -> Result<Self, ScriptError> {
-        let compiler = if collect_coverage {
-            Compiler::new()
-                .set_optimization_level(0)
-                .set_coverage_level(1)
-        } else {
-            Compiler::new()
-        };
-        let bytecode = compiler.compile(source).map_err(|error| {
+        let collect_coverage = matches!(compilation, Compilation::Coverage);
+        let bytecode = compilation.compile(source).map_err(|error| {
             ScriptError::new(ScriptPhase::Compile, package, entry_path, None, error)
         })?;
 

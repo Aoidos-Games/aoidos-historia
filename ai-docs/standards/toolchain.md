@@ -23,12 +23,12 @@
 | `cargo quality` | 运行只读格式、lint、内置和正向夹具的包校验，以及默认 workspace 和全部桌面 feature 下的 Rust 测试。 |
 | `cargo test-plan [--ci \| --base <ref>]` | 打印按改动文件和反向依赖计算的检查计划；`--ci` 从标准输入读取路径并输出 CI 变量。 |
 | `cargo test-scope [l1\|l2\|all] [--base <ref>]` | 执行直接受影响（`l1`）、反向消费者（`l2`）或合并范围（`all`）的测试与受影响剧本验证。 |
-| `cargo verify-changed [--base <ref>]` | 对当前工作树变更依次执行增量格式、增量静态检查、受影响测试及钩子构建验证。 |
-| `cargo ub-check` | 使用固定 nightly 的 Miri 检查 `historia-core` 与 `xtask` 的纯 Rust 单元测试。需要宿主进程或文件锁的测试仍由原生入口运行。 |
-| `cargo sanitize` | 使用固定 nightly 的 AddressSanitizer 运行 `historia-core`、`historia-luau`、`historia-workshop` 和 `xtask` 的测试，包含实际 Luau 回调。Nightly 在 Linux x64 执行。 |
+| `cargo verify-changed [--base <ref>]` | 对当前工作树变更依次执行增量格式、增量静态检查、受影响测试及钩子构建验证。Miri 与 AddressSanitizer 使用下方独立入口。 |
+| `cargo ub-check [--isolated] [--quick] [--packages=<包名列表>]` | 默认用固定 nightly 的 Miri 检查 `historia-core` 库和 `xtask` 二进制的纯 Rust 单测。`--isolated` 使用项目隔离工具链。`--quick` 设置 `YUKI_MIRI_SMALL=1`，当前用例未读取该标志。需要宿主进程或文件锁的用例仍由原生入口运行。 |
+| `cargo sanitize [--packages=<包名列表>]` | 使用固定 nightly 的 AddressSanitizer 运行 `historia-core`、`historia-luau`、`historia-workshop` 和 `xtask` 的测试，包含实际 Luau 回调。按变更触发的 CI 和每周诊断在 Linux x64 执行。 |
 | `cargo coverage` | 使用锁定的 `cargo-llvm-cov` 生成 Rust 覆盖率基线，覆盖启用工坊的桌面，报告写入 `target/rust-coverage/`。 |
 | `cargo luau-coverage` | 执行工具链正向夹具和嵌入 VM 的内置剧本用例。报告写入 `target/luau-coverage/`，有效可执行行覆盖率低于 85% 时失败。 |
-| `cargo performance [--samples <次数>]` | 用锁定的 release 构建分段测量验证剧本场景 `letter` 的包校验、Luau 装配和规则执行。报告含样本数、最小值、中位数和 P95。 |
+| `cargo performance [--samples <次数>]` | 用锁定的 release 构建分段测量 `verification` 全部场景与 `letter` 单场景校验，再测首次编译装配、同源字节码复用及两条路线的规则执行。报告含样本数、最小值、中位数和 P95。 |
 | `cargo dependency-audit` | 按需安装锁定的 cargo-deny，对全 feature 下的锁定依赖执行 RustSec 公告、许可证、依赖约束和来源检查。 |
 | `cargo hooks install` | 编译并启用[本地 Git hooks](commits.md#本地-git-hooks)。 |
 
@@ -41,5 +41,7 @@ Luau 检查（StyLua 与 Luau LSP）同时读取 `scenarios/`、`tests/luau/fixt
 | 入口 | 语义 |
 | --- | --- |
 | `cargo historia-package` | 单独进入桌面打包。按[持续集成](ci.md)成熟度接入。 |
+
+诊断命令省略 `--packages` 时运行全部登记目标。用逗号选择子集，例如 `cargo ub-check --isolated --packages=historia-core` 或 `cargo sanitize --packages=historia-luau,historia-workshop`。空项、重复项、未登记的包和重复选项在启动诊断工具前报错。[持续集成](ci.md)说明 PR 怎样从变更计划选包。
 
 增量计划默认以 `origin/main` 为基线，考虑提交差异、暂存、工作树与未跟踪文件。改 crate 时沿 Cargo 反向依赖扩展，改 Luau、词表和剧本时覆盖相应工具与集成用例，改根工具链与配置或无法判定范围时回退全量。`--ci` 模式下只有明确识别的纯文档变更可以返回空测试计划；本地工作树相对基线无改动时同样返回空计划。保留 `cargo fmt`、`cargo clippy`、`cargo miri` 等原生入口的含义；新增别名时检查是否覆盖外部 Cargo 子命令。

@@ -11,8 +11,6 @@ mod scene_view;
 mod session_clock;
 mod session_host;
 mod storage;
-#[cfg(test)]
-mod test_support;
 mod theme;
 mod ui;
 #[cfg(feature = "workshop")]

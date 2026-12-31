@@ -2,21 +2,23 @@
 
 ## 版本基线与引入顺序
 
-下表记录已锁定的工具和 2026-12-03 核对的后续候选。日常工具链固定为 Rust `1.100.1`。产品 crate 的 MSRV 随锁文件和编译结果确定。[Rust 发布公告](https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/)
+[日常工具链](../../rust-toolchain.toml)固定为 Rust `1.101.0`，包含 rustfmt 和 Clippy。产品 crate 的 MSRV 随锁文件和编译结果确定。
 
 | 阶段 | 直接依赖 | 约束与用途 |
 | --- | --- | --- |
 | 桌面骨架 | Bevy `0.20.1` | 仅 `historia-bevy`，关闭默认 feature。使用 `std`、`bevy_winit`、`bevy_log`、`ui_bevy_render`、`bevy_ui_widgets`、`ui_picking`、`multi_threaded`。字体启用 `default_font`、`system_font_discovery` 和 `complex_script_segmentation`，Linux 额外开启 `x11`。该版本声明 MSRV 为 `1.97.1`。[Bevy 发布说明](https://bevy.org/news/bevy-0-20/)、[v0.20.1 Cargo 清单](https://github.com/bevyengine/bevy/blob/v0.20.1/Cargo.toml) |
 | 独立 3D 灰盒 | Bevy `0.20.1`、`glam 0.33.12` | `graybox` 启用 `bevy_camera`、`bevy_light`、`bevy_mesh`、`bevy_pbr`、`tonemapping_luts`、`png` 及查找表所需的纯 Rust `zstd_rust`。UI 已提供资产、渲染与核心管线。灰盒通过 `aoidos-foundation` 使用与 Bevy 对齐的 glam 版本。glam 采用 MIT 或 Apache-2.0，沿用同一锁定实例及默认断言策略。[glam](https://docs.rs/crate/glam/0.33.12) · [坐标系与单位](../architecture/foundation/coordinates.md) |
-| 桌面配置与日志 | `toml 1.2.3+spec-1.1.0`、`tracing 0.1.44` | 桌面设置复用剧本已有的 TOML `parse`、`serde` 和 `std` feature。Bevy 负责安装 subscriber，桌面模块通过 tracing 的 `std` 门面发出日志。[TOML](https://docs.rs/crate/toml/1.2.3) · [tracing](https://docs.rs/crate/tracing/0.1.44) |
-| 领域模拟 | 标准库、可选 `serde 1.0.229` | 整数时钟、`BinaryHeap`、领域 ID 和版本化随机序列使用标准库。存档宿主启用 `checkpoint-serde`，只对可恢复 DTO 开放编解码。 |
-| 剧本接入 | `mlua 0.12.3`、`serde 1.0.229`、`toml 1.2.3+spec-1.1.0` | `mlua` 首版只开 `luau`，单一执行上下文持有 VM。清单、世界和词表复用 TOML，脚本命令显式解码。[mlua](https://docs.rs/crate/mlua/0.12.3)、[Serde](https://docs.rs/crate/serde/1.0.229)、[TOML](https://docs.rs/crate/toml/1.2.3+spec-1.1.0) |
-| 存档与工具供给 | `serde_json 1.0.157`、`sha2 0.11.3`、`rusqlite 0.43.0` | 存档用 JSON 编解码版本化 DTO，SQLite 由 `historia-bevy` 以 `bundled` feature 统一构建。`historia-luau` 用 SHA-256 计算已加载包的内容摘要。`xtask` 复用 JSON 与 SHA-256 处理元数据和工具下载。[rusqlite](https://docs.rs/crate/rusqlite/0.43.0) · [serde_json](https://github.com/serde-rs/json/releases/tag/v1.0.157) · [sha2](https://docs.rs/crate/sha2/0.11.3) |
+| 桌面配置与日志 | `toml 1.2.3+spec-1.1.0`、`tracing 0.1.45` | 桌面设置复用剧本已有的 TOML `parse`、`serde` 和 `std` feature。Bevy 负责安装 subscriber，桌面模块通过 tracing 的 `std` 门面发出日志。[TOML](https://docs.rs/crate/toml/1.2.3) · [tracing](https://docs.rs/crate/tracing/0.1.45) |
+| 领域模拟 | 标准库、可选 `serde 1.0.230` | 整数时钟、`BinaryHeap`、领域 ID 和版本化随机序列使用标准库。存档宿主启用 `checkpoint-serde`，只对可恢复 DTO 开放编解码。 |
+| 剧本接入 | `mlua 0.12.3`、`serde 1.0.230`、`toml 1.2.3+spec-1.1.0` | `mlua` 首版只开 `luau`，单一执行上下文持有 VM。清单、世界和词表复用 TOML，脚本命令显式解码。[mlua](https://docs.rs/crate/mlua/0.12.3)、[Serde](https://docs.rs/crate/serde/1.0.230)、[TOML](https://docs.rs/crate/toml/1.2.3+spec-1.1.0) |
+| 存档与工具供给 | `serde_json 1.0.157`、`sha2 0.11.3`、`rusqlite 0.44.0` | 存档用 JSON 编解码版本化 DTO，SQLite 由 `historia-bevy` 以 `bundled` feature 统一构建。`historia-luau` 用 SHA-256 计算已加载包的内容摘要。`xtask` 复用 JSON 与 SHA-256 处理元数据和工具下载。[rusqlite](https://docs.rs/crate/rusqlite/0.44.0) · [serde_json](https://github.com/serde-rs/json/releases/tag/v1.0.157) · [sha2](https://docs.rs/crate/sha2/0.11.3) |
 | 开发工具 | rustfmt、Clippy、StyLua `2.6.0`、Luau LSP CLI `1.70.1`、`cargo-llvm-cov 0.9.1`、`nightly-2026-11-19` | 前两项随日常 Rust。StyLua 启用 `luau` feature。Luau LSP 使用发布 ZIP。覆盖率使用稳定版 LLVM 工具，Miri 和 AddressSanitizer 使用固定 nightly。[StyLua](https://github.com/JohnnyMorganz/StyLua/releases/tag/v2.6.0)、[Luau LSP](https://github.com/JohnnyMorganz/luau-lsp/releases/tag/1.70.1)、[cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) |
 | Luau 夹具运行覆盖率 | Luau CLI `0.740` | `cargo luau-coverage` 按需获取相应平台的官方 ZIP，以 `--coverage` 收集解释执行的行覆盖率。[Luau 0.740](https://github.com/luau-lang/luau/releases/tag/0.740) |
 | Rust 依赖审计 | cargo-deny `0.22.3` | `cargo dependency-audit` 按需使用锁文件安装。此独立工具可按 MIT 或 Apache-2.0 使用，要求 Rust 1.95.0。仓库的 `deny.toml` 覆盖三平台依赖的公告、许可证和来源。[cargo-deny](https://github.com/EmbarkStudios/cargo-deny/tree/0.22.3) |
 
-`xtask` 当前使用 `serde_json` 读取 Cargo 和 LLVM 元数据，只用默认的 `std` 支持；SHA-256 下载与二进制摘要校验经由 `aoidos-xtask` 的 `download` feature（底层 `sha2` 关闭默认 feature）复用。两项依赖均可按 MIT 或 Apache-2.0 使用。
+[工作区清单](../../Cargo.toml)统一锁定两个仓库各自的完整提交和包版本。`aoidos-foundation` 与 `aoidos-platform` 同源，后者使用的 `yuki-platform` 与工作区直接引用的 `yuki-platform`、`yuki-xtask` 同源。升级时先合入上游，再更新这里的提交、[共享 Actions](ci.md) 与锁文件，运行 [分层检查](layering.md#新增依赖与持续检查) 核对直接和传递来源。L2 到 L4 只在开发依赖中直接使用 `yuki-platform` 的暂存能力，不开启额外 feature。
+
+`xtask` 使用 `serde_json` 的默认 `std` 支持读取 Cargo 和 LLVM 元数据。工程调度与暂存目录复用 Apache-2.0 的 `yuki-xtask`、`yuki-platform`。仅额外开启 `yuki-xtask/download`，用关闭默认 feature 的 `sha2` 校验下载和工具二进制。CI 的 [sccache](ci.md#rust-编译缓存)由共享 Action 供给，不要求开发者安装。
 
 `historia-luau` 使用 `serde` 的 `derive` 与 TOML 的 `parse`、`serde`、`std` 读取清单、世界和词表。`mlua` 的 `luau` feature 编译内置 Luau C++ 源码，宿主需提供 C++ 编译器。Bevy、Serde 和 TOML 可用 MIT 或 Apache-2.0，mlua 与 Luau 使用 MIT，`rusqlite` 使用 MIT，SQLite 随 `bundled` 编译。
 

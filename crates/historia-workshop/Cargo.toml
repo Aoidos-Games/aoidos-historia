@@ -14,5 +14,8 @@ aoidos-platform.workspace = true
 historia-core = { path = "../historia-core" }
 historia-luau = { path = "../historia-luau" }
 
+[dev-dependencies]
+yuki-platform.workspace = true
+
 [lints]
 workspace = true

@@ -1,17 +1,17 @@
 //! 通过真实会话和剧本验证土伦的到场、分支、缺席及恢复。
 
 use std::error::Error;
-use std::path::{Path, PathBuf};
-use std::{env, fs, io};
+use std::path::Path;
 
 use historia_core::{Fact, Id, Intent, Minute, Phase, SessionCheckpoint, TraceStep};
 use historia_luau::{RunStop, Scenario, Script, drive_scenario, load, run_scenario};
 
-#[path = "fixtures/text_edit.rs"]
-mod text_edit;
+#[path = "fixtures/scenario_package.rs"]
+mod scenario_package;
 #[path = "fixtures/toulon_routes.rs"]
 mod toulon_routes;
 
+use scenario_package::ScenarioPackage;
 use toulon_routes::{ROUTES, SEED, ToulonRoute};
 
 const CHAPTER_END: Minute = Minute(137_880);
@@ -272,10 +272,18 @@ fn toulon_only_offers_anchor_choices_after_the_player_arrives() -> Result<(), Bo
 
 #[test]
 fn toulon_attendance_follows_the_authored_anchor_prerequisites() -> Result<(), Box<dyn Error>> {
-    let scratch = ScratchToulon::new()?;
-    scratch.allow_attendance("window = { opens = 99360, closes = 102240, nominal = 101700 }")?;
-    scratch.allow_attendance("window = { opens = 131520, closes = 132480, nominal = 131760 }")?;
-    let scenario = load(&scratch.0)?;
+    let scratch = ScenarioPackage::copy(toulon_path(), "historia toulon fixture", "toulon")?;
+    scratch.replace(
+        "anchors.toml",
+        "window = { opens = 99360, closes = 102240, nominal = 101700 }\nrequires = [{ kind = \"fact_is\", fact = \"artillery_command\", value = \"napoleon\" }]",
+        "window = { opens = 99360, closes = 102240, nominal = 101700 }",
+    )?;
+    scratch.replace(
+        "anchors.toml",
+        "window = { opens = 131520, closes = 132480, nominal = 131760 }\nrequires = [{ kind = \"fact_is\", fact = \"artillery_command\", value = \"napoleon\" }]",
+        "window = { opens = 131520, closes = 132480, nominal = 131760 }",
+    )?;
+    let scenario = load(scratch.path())?;
     let report = run_scenario(
         &scenario,
         SEED,
@@ -315,9 +323,13 @@ fn toulon_attendance_follows_the_authored_anchor_prerequisites() -> Result<(), B
 
 #[test]
 fn toulon_recaps_an_adjournment_with_a_delegated_recommendation() -> Result<(), Box<dyn Error>> {
-    let scratch = ScratchToulon::new()?;
-    scratch.allow_attendance("window = { opens = 99360, closes = 102240, nominal = 101700 }")?;
-    let scenario = load(&scratch.0)?;
+    let scratch = ScenarioPackage::copy(toulon_path(), "historia toulon fixture", "toulon")?;
+    scratch.replace(
+        "anchors.toml",
+        "window = { opens = 99360, closes = 102240, nominal = 101700 }\nrequires = [{ kind = \"fact_is\", fact = \"artillery_command\", value = \"napoleon\" }]",
+        "window = { opens = 99360, closes = 102240, nominal = 101700 }",
+    )?;
+    let scenario = load(scratch.path())?;
     let report = run_scenario(
         &scenario,
         SEED,
@@ -379,13 +391,13 @@ fn toulon_does_not_prompt_for_attendance_at_the_closing_minute() -> Result<(), B
             &baseline[..4],
         ),
     ] {
-        let scratch = ScratchToulon::new()?;
+        let scratch = ScenarioPackage::copy(toulon_path(), "historia toulon fixture", "toulon")?;
         scratch.replace(
             "world.toml",
             &format!("event = {desk:?}\nminute = {nominal}"),
             &format!("event = {desk:?}\nminute = {closes}"),
         )?;
-        let scenario = load(&scratch.0)?;
+        let scenario = load(scratch.path())?;
         let report = run_scenario(&scenario, SEED, choices);
         assert!(
             matches!(report.stop, RunStop::Ended { .. }),
@@ -472,59 +484,4 @@ fn toulon_replays_deterministically_and_restores_an_open_window() -> Result<(), 
         assert_eq!(replay(&scenario, route, true)?, uninterrupted);
     }
     Ok(())
-}
-
-struct ScratchToulon(PathBuf);
-
-impl ScratchToulon {
-    fn new() -> io::Result<Self> {
-        let mut suffix = 0_u64;
-        let package = loop {
-            let path =
-                env::temp_dir().join(format!("historia toulon {} {suffix}", std::process::id()));
-            match fs::create_dir(&path) {
-                Ok(()) => break Self(path),
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => suffix += 1,
-                Err(error) => return Err(error),
-            }
-        };
-        copy_dir(toulon_path(), &package.0)?;
-        Ok(package)
-    }
-
-    fn allow_attendance(&self, window: &str) -> io::Result<()> {
-        self.replace(
-            "anchors.toml",
-            &format!("{window}\nrequires = [{{ kind = \"fact_is\", fact = \"artillery_command\", value = \"napoleon\" }}]"),
-            window,
-        )
-    }
-
-    fn replace(&self, file: &str, original: &str, replacement: &str) -> io::Result<()> {
-        text_edit::replace_once(
-            &self.0.join("scenes/toulon").join(file),
-            original,
-            replacement,
-        )
-    }
-}
-
-fn copy_dir(source: &Path, destination: &Path) -> io::Result<()> {
-    fs::create_dir_all(destination)?;
-    for entry in fs::read_dir(source)? {
-        let entry = entry?;
-        let target = destination.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            copy_dir(&entry.path(), &target)?;
-        } else {
-            fs::copy(entry.path(), target)?;
-        }
-    }
-    Ok(())
-}
-
-impl Drop for ScratchToulon {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
 }

@@ -43,5 +43,8 @@ tracing = { version = "=0.1.45", default-features = false, features = ["std"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 bevy = { version = "=0.20.1", default-features = false, features = ["x11"] }
 
+[dev-dependencies]
+yuki-platform.workspace = true
+
 [lints]
 workspace = true

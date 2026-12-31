@@ -5,7 +5,7 @@ use historia_core::Phase;
 use historia_luau::load;
 
 use crate::scenario_source::LocalScenarios;
-use crate::test_support::Scratch;
+use yuki_platform::staging::Staging;
 
 use super::*;
 
@@ -16,7 +16,7 @@ fn preview_keeps_the_host_transition_and_rolled_back_callback_separate()
         env!("CARGO_MANIFEST_DIR"),
         "/../../tests/luau/fixtures/positive/packages/anchor-window"
     ));
-    let scratch = Scratch::new("historia-preview-anchor")?;
+    let scratch = Staging::create(&std::env::temp_dir(), "historia-preview-anchor")?;
     let scene = scratch.path().join("scenes/main");
     fs::create_dir_all(scene.join("locales"))?;
     for file in [

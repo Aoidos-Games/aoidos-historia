@@ -64,9 +64,15 @@ outputs:
   miri:
     description: 是否需要触发 Miri 未定义行为检查
     value: ${{ steps.filter.outputs.miri }}
+  miri_packages:
+    description: PR 需要执行 Miri 的已登记包 JSON 数组
+    value: ${{ steps.filter.outputs.miri_packages }}
   sanitize_asan:
     description: 是否需要触发 AddressSanitizer 检查
     value: ${{ steps.filter.outputs.sanitize_asan }}
+  asan_packages:
+    description: PR 需要执行 AddressSanitizer 的已登记包 JSON 数组
+    value: ${{ steps.filter.outputs.asan_packages }}
   full_tests:
     description: 是否已覆盖全量 workspace 测试
     value: ${{ steps.filter.outputs.full_tests }}
