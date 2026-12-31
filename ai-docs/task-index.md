@@ -64,3 +64,4 @@
 | 040 | [意图原子提交与撤销日志](task/040-intent-undo-log.md) | `done` | 011、039 | 只记录本次修改，失败时恢复队列、状态、随机序列与选择来源 |
 | 041 | [Luau 只读上下文增量同步](task/041-luau-context-cache.md) | `done` | 040 | 同一 VM 复用有连续版本的普通表，验证回滚、跨会话与恢复 |
 | 042 | [单线程条件规则索引](task/042-conditional-trigger-index.md) | `done` | 041 | 按写入键和时间边界筛选，验证声明顺序、失败重试与恢复成本 |
+| 043 | [专用模拟线程](task/043-simulation-thread.md) | `done` | 038、042 | 独占会话与 VM，隔离会话代际，复验时钟、存读档及试玩 |

@@ -23,10 +23,18 @@ impl From<&ScriptError> for ScriptDiagnostic {
 }
 
 impl UiLocale {
-    pub(super) fn apply_error(self, error: &ApplyError<ScriptError>) -> String {
+    pub(super) fn simulation_stopped_error(self) -> String {
+        self.label(
+            "模拟线程意外退出，请返回列表或工坊后重新开始。",
+            "模擬執行緒意外結束，請返回清單或工坊後重新開始。",
+            "The simulation stopped unexpectedly. Return to the list or workshop and start again.",
+        )
+    }
+
+    pub(super) fn apply_error(self, error: &ApplyError<ScriptDiagnostic>) -> String {
         match error {
             ApplyError::Domain(error) => self.domain_error(error),
-            ApplyError::Rules { error, .. } => self.script_error(&ScriptDiagnostic::from(error)),
+            ApplyError::Rules { error, .. } => self.script_error(error),
             ApplyError::InvalidCallback { event, callback } => {
                 let label = self.label("无效事件回调", "無效的事件回呼", "Invalid event callback");
                 format!("{label} · {event} → {callback}")

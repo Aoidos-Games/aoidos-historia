@@ -179,17 +179,17 @@ fn returning_from_preview_rebuilds_workshop_in_the_new_language() -> Result<(), 
             .iter()
             .any(|text| text == "Mod Workshop")
     );
+    app.add_systems(Update, crate::desktop_host::poll);
     let scenario = Draft::default().prepare_preview()?;
     let page = app
         .world_mut()
         .non_send_mut::<Host>()
         .preview_prepared(scenario, false)?;
     app.world_mut().resource_mut::<NextState<Page>>().set(page);
-    app.update();
-    assert_eq!(
-        *app.world().resource::<State<Page>>().get(),
-        Page::InSession
-    );
+    assert_eq!(page, Page::Loading);
+    update_until(&mut app, |world| {
+        *world.resource::<State<Page>>().get() == Page::InSession
+    })?;
 
     let page = {
         let mut host = app.world_mut().non_send_mut::<Host>();

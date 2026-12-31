@@ -85,13 +85,21 @@ impl SessionClock {
         self.remainder = 0;
     }
 
-    pub fn accumulate(&mut self, elapsed: Duration) -> u32 {
+    /// 等待模拟结果时继续累计，线程空闲后再扣除到期分钟。
+    pub fn record(&mut self, elapsed: Duration) {
         if self.paused {
-            return 0;
+            return;
         }
         self.remainder = self
             .remainder
             .saturating_add(elapsed.as_nanos() * u128::from(self.rate));
+    }
+
+    pub fn accumulate(&mut self, elapsed: Duration) -> u32 {
+        self.record(elapsed);
+        if self.paused {
+            return 0;
+        }
         let due = (self.remainder / MINUTE_NANOS).min(u128::from(MAX_MINUTES_PER_FRAME)) as u32;
         self.remainder -= u128::from(due) * MINUTE_NANOS;
         due

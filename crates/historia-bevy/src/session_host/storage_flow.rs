@@ -1,13 +1,12 @@
 //! 后台读写槽位，只有精确匹配的剧本通过校验后才发布恢复后的会话。
 
-use super::{Action, Active, Host, Loaded, ScriptDiagnostic, UiLocale};
+use super::{Action, Host, Launch, Loaded, UiLocale};
 use crate::navigation::Page;
 use crate::scenario_source::LocalScenarios;
 use crate::storage::{
-    LoadedSave, RecoveryMode, SaveIdentity, SaveRequest, SaveSummary, SaveTarget, SessionId, Slot,
-    Storage,
+    RecoveryMode, SaveIdentity, SaveRequest, SaveSummary, SaveTarget, SessionId, Slot, Storage,
 };
-use historia_luau::{PackageError, Scenario, Script, load_scene};
+use historia_luau::{PackageError, Scenario, load_scene};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -74,7 +73,7 @@ impl Host {
                 (None, None, Some((ticket, mode)))
             }
         };
-        let checkpoint = active.session.checkpoint();
+        let source = active.simulation.checkpoint_source();
         let session_id = active.session_id.clone();
         let source_hint = active.source_hint.clone();
         let identity = SaveIdentity {
@@ -84,6 +83,11 @@ impl Host {
             digest: active.scenario.content_digest().to_owned(),
         };
         self.spawn(move || {
+            let checkpoint = source
+                .request()
+                .map_err(|_| locale.simulation_stopped_error())?
+                .recv()
+                .map_err(|_| locale.simulation_stopped_error())?;
             let session_id = session_id
                 .map_or_else(SessionId::new, Ok)
                 .map_err(|error| locale.storage_error(&error))?;
@@ -113,47 +117,19 @@ impl Host {
         let locale = self.ui_locale();
         let storage = self.storage()?;
         let source = self.source.clone();
-        self.start(move || {
+        self.start_session(move || {
             let saved = storage
                 .load(slot)
                 .map_err(|error| locale.storage_error(&error))?
                 .ok_or_else(|| locale.empty_save_slot_error(slot))?;
             let (scenario, source_hint) = load_saved_scenario(&source, &saved.summary, locale)?;
-            Ok(Loaded::Restored {
+            Ok(Launch::Restored {
                 scenario: Arc::new(scenario),
-                saved: Box::new(saved),
-                source_hint: Some(source_hint),
+                checkpoint: Box::new(saved.checkpoint),
+                session_id: saved.summary.session_id,
+                source_hint,
             })
         })
-    }
-
-    pub(super) fn publish_restore(
-        &mut self,
-        scenario: Arc<Scenario>,
-        saved: LoadedSave,
-        source_hint: Option<PathBuf>,
-    ) -> Result<Page, String> {
-        let locale = self.ui_locale();
-        let script = Script::new(&scenario).map_err(|error| {
-            tracing::warn!(%error, scenario = %scenario.id, "saved scenario script could not be initialized");
-            locale.script_error(&ScriptDiagnostic::from(&error))
-        })?;
-        let session = scenario
-            .restore_session(saved.checkpoint)
-            .map_err(|error| {
-                tracing::warn!(%error, scenario = %scenario.id, "session could not be restored");
-                locale.domain_error(&error)
-            })?;
-        self.active = Some(Active {
-            scenario,
-            script,
-            session,
-            session_id: Some(saved.summary.session_id),
-            source_hint,
-        });
-        self.started();
-        self.clock.stop_and_clear();
-        Ok(Page::InSession)
     }
 
     fn storage(&self) -> Result<Storage, String> {

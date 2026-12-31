@@ -209,6 +209,7 @@ fn configure_desktop(app: &mut App, host: Host, startup: desktop_host::StartupSc
                 // 确保下一帧 OnEnter(Page::Workshop) 读取到最新的工坊打开参数与已清理的诊断。
                 #[cfg(feature = "workshop")]
                 desktop_host::editor_updates,
+                // 先接收退出、取消和工坊请求，再发布当前代际的结果，供本帧界面和冒烟检查读取。
                 desktop_host::poll,
                 desktop_host::sync_window_title,
                 ui::render,

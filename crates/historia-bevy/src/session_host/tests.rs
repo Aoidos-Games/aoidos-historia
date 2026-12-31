@@ -4,6 +4,7 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
+use historia_core::Phase;
 use historia_luau::load;
 
 use yuki_platform::staging::Staging;
@@ -11,6 +12,7 @@ use yuki_platform::staging::Staging;
 use super::*;
 
 mod recovery;
+mod worker_flow;
 
 #[test]
 fn package_version_errors_localize_legacy_migration_guidance() {
@@ -99,9 +101,11 @@ fn workshop_preview_uses_the_runtime_and_returns_to_the_draft() -> Result<(), Bo
     let mut host = Host::new(LocalScenarios::new(None), "zh-Hans".to_owned(), false);
     assert_eq!(
         host.preview_prepared(Arc::new(load(&root)?), false)?,
-        Page::InSession
+        Page::Loading
     );
+    wait_for_host(&mut host, Page::InSession)?;
     host.handle(&Action::Advance(Minute(5)), Page::InSession);
+    host.wait_for_simulation()?;
     assert!(
         host.take_preview_trace_update()
             .unwrap_or_default()
@@ -404,14 +408,16 @@ fn advancing_to_a_story_point_processes_hidden_anchor_boundaries() -> Result<(),
                 })
         );
     }
-    let initial = host.active.as_ref().ok_or("没有会话")?.session.checkpoint();
+    let initial = host.test_checkpoint()?;
     host.handle(&Action::Advance(Minute(480)), Page::InSession);
+    host.wait_for_simulation()?;
     assert_eq!(
-        host.active.as_ref().ok_or("没有会话")?.session.checkpoint(),
+        host.test_checkpoint()?,
         initial,
         "桌面应忽略与当前排程不符的推进操作"
     );
     host.handle(&Action::Advance(Minute(0)), Page::InSession);
+    host.wait_for_simulation()?;
     assert_eq!(host.visible_minute(), Some(Minute(480)));
     let view = host.view(Page::InSession);
     let Some((_, choose)) = view.actions.iter().find(
@@ -420,6 +426,7 @@ fn advancing_to_a_story_point_processes_hidden_anchor_boundaries() -> Result<(),
         return Err("推进应在委任的到场选择处停止".into());
     };
     host.handle(choose, Page::InSession);
+    host.wait_for_simulation()?;
     assert!(
         host.view(Page::InSession)
             .actions
@@ -427,14 +434,18 @@ fn advancing_to_a_story_point_processes_hidden_anchor_boundaries() -> Result<(),
             .any(|(_, action)| matches!(action, Action::Advance(Minute(4320))))
     );
     host.handle(&Action::Advance(Minute(4320)), Page::InSession);
-    let snapshot = host.active.as_ref().ok_or("没有会话")?.session.snapshot();
+    host.wait_for_simulation()?;
+    let checkpoint = host.test_checkpoint()?;
+    let snapshot = &checkpoint.snapshot;
     assert_eq!(snapshot.minute, Minute(4320));
     assert!(snapshot.timeline.iter().any(|moment| {
         moment.key == "event.appointment_missed" && moment.minute == Minute(4320)
     }));
     assert_eq!(snapshot.phase, Phase::Running);
     host.handle(&Action::Advance(Minute(99360)), Page::InSession);
-    let snapshot = host.active.as_ref().ok_or("没有会话")?.session.snapshot();
+    host.wait_for_simulation()?;
+    let checkpoint = host.test_checkpoint()?;
+    let snapshot = &checkpoint.snapshot;
     assert_eq!(snapshot.minute, Minute(99360));
     assert!(
         snapshot.timeline.iter().any(|moment| {
@@ -457,40 +468,22 @@ fn clock_stops_on_choice_and_language_reprojects_the_same_snapshot() -> Result<(
     open_and_wait(&mut host, &catalog.join("verification"), "ferry")?;
     let revision = host.revision();
     host.advance_clock(Duration::from_secs(6));
+    host.wait_for_simulation()?;
     assert_eq!(host.revision(), revision);
-    assert_eq!(
-        host.active
-            .as_ref()
-            .ok_or("没有会话")?
-            .session
-            .snapshot()
-            .minute,
-        Minute(1)
-    );
+    assert_eq!(host.test_checkpoint()?.snapshot.minute, Minute(1));
     host.handle(&Action::TogglePause, Page::InSession);
     host.advance_clock(Duration::from_secs(60));
-    assert_eq!(
-        host.active
-            .as_ref()
-            .ok_or("没有会话")?
-            .session
-            .snapshot()
-            .minute,
-        Minute(1)
-    );
+    host.wait_for_simulation()?;
+    assert_eq!(host.test_checkpoint()?.snapshot.minute, Minute(1));
     host.handle(&Action::Rate(120), Page::InSession);
     host.handle(&Action::TogglePause, Page::InSession);
     host.advance_clock(Duration::from_secs(6));
-    let before = host
-        .active
-        .as_ref()
-        .ok_or("没有会话")?
-        .session
-        .snapshot()
-        .clone();
+    host.wait_for_simulation()?;
+    let before = host.test_checkpoint()?.snapshot;
     assert_eq!(before.minute, Minute(5));
     assert!(matches!(before.phase, Phase::AwaitingChoice { .. }));
     host.handle(&Action::Advance(Minute(5)), Page::InSession);
+    host.wait_for_simulation()?;
     assert!(host.error.is_none());
     host.handle(&Action::Language("en"), Page::InSession);
     let view = host.view(Page::InSession);
@@ -505,10 +498,7 @@ fn clock_stops_on_choice_and_language_reprojects_the_same_snapshot() -> Result<(
             .iter()
             .any(|(label, _)| label == "Wait at the tea stall")
     );
-    assert_eq!(
-        host.active.as_ref().ok_or("没有会话")?.session.snapshot(),
-        &before
-    );
+    assert_eq!(host.test_checkpoint()?.snapshot, before);
     Ok(())
 }
 
@@ -520,8 +510,13 @@ fn workshop_trace_reports_a_rolled_back_intent() -> Result<(), Box<dyn Error>> {
         "/../../tests/luau/fixtures/positive/packages/rollback"
     ));
     let mut host = Host::new(LocalScenarios::new(None), "en".to_owned(), false);
-    host.preview_prepared(Arc::new(load(&path)?), false)?;
+    assert_eq!(
+        host.preview_prepared(Arc::new(load(&path)?), false)?,
+        Page::Loading
+    );
+    wait_for_host(&mut host, Page::InSession)?;
     host.handle(&Action::AdvanceTo("4".to_owned()), Page::InSession);
+    host.wait_for_simulation()?;
     let trace = host.take_preview_trace_update().ok_or("缺少试玩轨迹")?;
     assert!(
         trace
@@ -540,7 +535,8 @@ fn workshop_trace_reports_a_rolled_back_intent() -> Result<(), Box<dyn Error>> {
     );
     assert!(trace.iter().any(|line| line.contains("arrive ← – · 回復")));
     assert!(trace.iter().any(|line| line.contains("undeclared")));
-    let snapshot = host.active.as_ref().ok_or("没有会话")?.session.snapshot();
+    let checkpoint = host.test_checkpoint()?;
+    let snapshot = &checkpoint.snapshot;
     assert_eq!(snapshot.minute, Minute(0));
     assert!(snapshot.timeline.is_empty());
     Ok(())
@@ -558,7 +554,8 @@ fn host_saves_and_restores_a_pending_choice_from_a_slot() -> Result<(), Box<dyn 
     host.save.storage = Some(storage.clone());
     open_and_wait(&mut host, &catalog.join("verification"), "letter")?;
     host.handle(&Action::Advance(Minute(480)), Page::InSession);
-    let before = host.active.as_ref().ok_or("没有会话")?.session.checkpoint();
+    host.wait_for_simulation()?;
+    let before = host.test_checkpoint()?;
     host.handle(&Action::InspectSave(Slot::Two), Page::InSession);
     wait_for_host(&mut host, Page::InSession)?;
     assert!(host.save.confirmation.is_some());
@@ -572,14 +569,13 @@ fn host_saves_and_restores_a_pending_choice_from_a_slot() -> Result<(), Box<dyn 
         Some(Page::Loading)
     );
     wait_for_host(&mut reopened, Page::InSession)?;
-    let session = &reopened.active.as_ref().ok_or("没有恢复的会话")?.session;
-    assert_eq!(session.checkpoint(), before);
+    assert_eq!(reopened.test_checkpoint()?, before);
     assert!(reopened.clock.paused());
     assert_eq!(reopened.view(Page::InSession).title, "小鎮來信");
     Ok(())
 }
 
-fn wait_for_host(host: &mut Host, expected: Page) -> Result<(), Box<dyn Error>> {
+pub(super) fn wait_for_host(host: &mut Host, expected: Page) -> Result<(), Box<dyn Error>> {
     let pending = host.pending.take().ok_or("未启动后台操作")?;
     assert_eq!(
         host.publish(pending.receiver.recv_timeout(Duration::from_secs(10))??)?,
@@ -646,7 +642,11 @@ fn workshop_preview_rejects_saving_to_slot() -> Result<(), Box<dyn Error>> {
     let sandbox = Staging::create(&std::env::temp_dir(), "historia-preview-no-save")?;
     let mut host = Host::new(LocalScenarios::new(None), "zh-Hans".to_owned(), false);
     host.save.storage = Some(Storage::new(sandbox.path().to_path_buf()));
-    host.preview_prepared(Arc::new(load(&root)?), false)?;
+    assert_eq!(
+        host.preview_prepared(Arc::new(load(&root)?), false)?,
+        Page::Loading
+    );
+    wait_for_host(&mut host, Page::InSession)?;
 
     host.handle(&Action::InspectSave(Slot::One), Page::InSession);
     assert!(host.pending.is_none());
@@ -811,9 +811,10 @@ fn intent_and_storage_errors_follow_session_language_changes() -> Result<(), Box
     host.set_save_directory(save_directory.path().to_path_buf());
     open_and_wait(&mut host, &catalog.join("verification"), "ferry")?;
     host.handle(&Action::Advance(Minute(5)), Page::InSession);
-    let active = host.active.as_ref().ok_or("没有会话")?;
+    host.wait_for_simulation()?;
+    let checkpoint = host.test_checkpoint()?;
     assert!(matches!(
-        active.session.snapshot().phase,
+        checkpoint.snapshot.phase,
         Phase::AwaitingChoice { .. }
     ));
     fs::write(
@@ -828,6 +829,7 @@ fn intent_and_storage_errors_follow_session_language_changes() -> Result<(), Box
     ] {
         host.handle(&Action::Language(language), Page::InSession);
         host.handle(&Action::AdvanceTo("6".to_owned()), Page::InSession);
+        host.wait_for_simulation()?;
         assert_eq!(
             host.view(Page::InSession).error.as_deref(),
             Some(domain_error)
