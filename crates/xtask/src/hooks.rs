@@ -1,4 +1,4 @@
-//! 复用 `aoidos-xtask::hooks` 为当前 Git 仓库安装本机 Rust hooks。
+//! 复用 `yuki-xtask::hooks` 为当前 Git 仓库安装本机 Rust hooks。
 
 use crate::Result;
 use crate::paths::Project;

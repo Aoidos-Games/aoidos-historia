@@ -6,6 +6,8 @@ use std::path::Path;
 use super::*;
 use crate::Result;
 
+mod workflows;
+
 /// 逐项校验布尔标志并在失败时输出上下文与具体字段名。
 #[track_caller]
 fn assert_flags(context: &str, checks: &[(&str, bool, bool)]) {
@@ -190,8 +192,8 @@ fn core_crate_change_triggers_full_downstream_and_diagnostics() {
             ("format", core.format, true),
             ("full_tests", core.full_tests, true),
             ("needs_desktop_prereqs", core.needs_desktop_prereqs, true),
-            ("miri", core.miri, true),
-            ("sanitize_asan", core.sanitize_asan, true),
+            ("miri", core.needs_miri(), true),
+            ("sanitize_asan", core.needs_asan(), true),
             ("luau_lint", core.luau_lint, false),
             ("luau_format", core.luau_format, false),
             ("scenarios", core.scenarios, false),
@@ -219,6 +221,74 @@ fn core_crate_change_triggers_full_downstream_and_diagnostics() {
         core.rust_format_packages,
         BTreeSet::from(["historia-core".to_owned()])
     );
+    assert_eq!(
+        core.miri_packages,
+        BTreeSet::from(["historia-core".to_owned()])
+    );
+    assert_eq!(
+        core.asan_packages,
+        BTreeSet::from([
+            "historia-core".to_owned(),
+            "historia-luau".to_owned(),
+            "historia-workshop".to_owned(),
+            "xtask".to_owned(),
+        ])
+    );
+}
+
+#[test]
+fn diagnostics_combine_changed_inputs_without_promoting_downstream_to_miri() {
+    let root = Path::new("/repo");
+    let packages = sample_packages(root);
+    let mut paths = [
+        "crates/historia-luau/src/lib.rs".to_owned(),
+        "crates/xtask/src/performance.rs".to_owned(),
+        "README.md".to_owned(),
+    ];
+    for _ in 0..2 {
+        let plan = make_plan_with_packages(&paths, root, &packages);
+        assert_eq!(plan.miri_packages, BTreeSet::from(["xtask".to_owned()]));
+        assert_eq!(
+            plan.asan_packages,
+            BTreeSet::from(["historia-luau", "historia-workshop", "xtask"].map(str::to_owned))
+        );
+        paths.reverse();
+    }
+}
+
+#[test]
+fn diagnostic_outputs_stay_disabled_when_no_registered_targets_exist() -> Result {
+    let root = Path::new("/repo");
+    let mut sample = sample_packages(root);
+    let bevy = sample
+        .remove("historia-bevy")
+        .ok_or("样板缺少 historia-bevy")?;
+    let packages = BTreeMap::from([("historia-bevy".to_owned(), bevy)]);
+    let plan = make_plan_with_packages(
+        &["crates/xtask/src/diagnostics.rs".to_owned()],
+        root,
+        &packages,
+    );
+    assert!(!plan.needs_miri(), "无已登记 Miri 目标时不得启动 Miri");
+    assert!(!plan.needs_asan(), "无已登记 ASan 目标时不得启动 ASan");
+    assert!(plan.miri_packages.is_empty());
+    assert!(plan.asan_packages.is_empty());
+
+    let mut outputs = Vec::new();
+    plan.write_github_outputs(&mut outputs)?;
+    let outputs = String::from_utf8(outputs)?;
+    for expected in [
+        "miri=false",
+        "miri_packages=[]",
+        "sanitize_asan=false",
+        "asan_packages=[]",
+    ] {
+        assert!(
+            outputs.lines().any(|line| line == expected),
+            "缺少空诊断目标对应的关闭门禁 {expected}\n{outputs}"
+        );
+    }
+    Ok(())
 }
 
 #[test]
@@ -237,8 +307,8 @@ fn luau_crate_change_propagates_to_workshop_bevy_and_xtask() {
             ("full", luau.full, false),
             ("full_tests", luau.full_tests, false),
             ("needs_desktop_prereqs", luau.needs_desktop_prereqs, true),
-            ("miri", luau.miri, false),
-            ("sanitize_asan", luau.sanitize_asan, true),
+            ("miri", luau.needs_miri(), false),
+            ("sanitize_asan", luau.needs_asan(), true),
         ],
     );
     assert_eq!(
@@ -249,6 +319,15 @@ fn luau_crate_change_propagates_to_workshop_bevy_and_xtask() {
         luau.packages_l2,
         BTreeSet::from([
             "historia-bevy".to_owned(),
+            "historia-workshop".to_owned(),
+            "xtask".to_owned(),
+        ])
+    );
+    assert!(luau.miri_packages.is_empty(), "Luau 改动不应启动 Miri");
+    assert_eq!(
+        luau.asan_packages,
+        BTreeSet::from([
+            "historia-luau".to_owned(),
             "historia-workshop".to_owned(),
             "xtask".to_owned(),
         ])
@@ -271,8 +350,8 @@ fn bevy_crate_change_stays_isolated_with_desktop_prereqs() {
             ("full", bevy.full, false),
             ("full_tests", bevy.full_tests, false),
             ("needs_desktop_prereqs", bevy.needs_desktop_prereqs, true),
-            ("miri", bevy.miri, false),
-            ("sanitize_asan", bevy.sanitize_asan, false),
+            ("miri", bevy.needs_miri(), false),
+            ("sanitize_asan", bevy.needs_asan(), false),
             ("runner_tests", bevy.runner_tests, false),
         ],
     );
@@ -280,6 +359,8 @@ fn bevy_crate_change_stays_isolated_with_desktop_prereqs() {
         bevy.packages_l1,
         BTreeSet::from(["historia-bevy".to_owned()])
     );
+    assert!(bevy.miri_packages.is_empty(), "桌面包改动不应启动 Miri");
+    assert!(bevy.asan_packages.is_empty(), "未登记 ASan 包不得启动 ASan");
     assert!(
         bevy.packages_l2.is_empty(),
         "historia-bevy 变更不应触发 L2 下游包，实际：{:?}",
@@ -307,11 +388,19 @@ fn xtask_main_change_enables_all_runner_checks_without_desktop_prereqs() {
             ("negative_luau", xtask.negative_luau, true),
             ("hooks", xtask.hooks, true),
             ("needs_desktop_prereqs", xtask.needs_desktop_prereqs, false),
-            ("miri", xtask.miri, true),
-            ("sanitize_asan", xtask.sanitize_asan, true),
+            ("miri", xtask.needs_miri(), true),
+            ("sanitize_asan", xtask.needs_asan(), true),
         ],
     );
     assert_eq!(xtask.packages_l1, BTreeSet::from(["xtask".to_owned()]));
+    assert_eq!(
+        xtask.miri_packages,
+        BTreeSet::from(MIRI_PACKAGES.map(str::to_owned))
+    );
+    assert_eq!(
+        xtask.asan_packages,
+        BTreeSet::from(ASAN_PACKAGES.map(str::to_owned))
+    );
     assert!(
         xtask.packages_l2.is_empty(),
         "xtask 变更不应触发 L2 下游包，实际：{:?}",
@@ -340,6 +429,14 @@ fn xtask_test_scope_change_only_enables_runner_tests() {
             ("scenarios", xtask_scope.scenarios, false),
             ("hooks", xtask_scope.hooks, false),
         ],
+    );
+    assert_eq!(
+        xtask_scope.miri_packages,
+        BTreeSet::from(["xtask".to_owned()])
+    );
+    assert_eq!(
+        xtask_scope.asan_packages,
+        BTreeSet::from(["xtask".to_owned()])
     );
 }
 
@@ -388,10 +485,23 @@ fn xtask_submodules_enable_their_owned_check_domains() {
         "crates/xtask/src/diagnostics.rs 变更",
         &[
             ("cargo_deps", diagnostics.cargo_deps, true),
-            ("miri", diagnostics.miri, true),
-            ("sanitize_asan", diagnostics.sanitize_asan, true),
+            ("miri", diagnostics.needs_miri(), true),
+            ("sanitize_asan", diagnostics.needs_asan(), true),
             ("full", diagnostics.full, false),
         ],
+    );
+    assert_eq!(
+        diagnostics.miri_packages,
+        BTreeSet::from(["historia-core".to_owned(), "xtask".to_owned()])
+    );
+    assert_eq!(
+        diagnostics.asan_packages,
+        BTreeSet::from([
+            "historia-core".to_owned(),
+            "historia-luau".to_owned(),
+            "historia-workshop".to_owned(),
+            "xtask".to_owned(),
+        ])
     );
 
     let tools = make_plan_with_packages(
@@ -430,8 +540,8 @@ fn xtask_submodules_enable_their_owned_check_domains() {
         "crates/xtask/src/metadata.rs 变更",
         &[
             ("layering", metadata.layering, true),
-            ("miri", metadata.miri, true),
-            ("sanitize_asan", metadata.sanitize_asan, true),
+            ("miri", metadata.needs_miri(), true),
+            ("sanitize_asan", metadata.needs_asan(), true),
             ("runner_tests", metadata.runner_tests, true),
             ("luau_lint", metadata.luau_lint, false),
             ("scenarios", metadata.scenarios, false),
@@ -439,6 +549,8 @@ fn xtask_submodules_enable_their_owned_check_domains() {
             ("full", metadata.full, false),
         ],
     );
+    assert_eq!(metadata.miri_packages, diagnostics.miri_packages);
+    assert_eq!(metadata.asan_packages, diagnostics.asan_packages);
 
     for standalone in [
         "crates/xtask/src/performance.rs",
@@ -516,8 +628,8 @@ fn scenario_luau_and_manifest_files_route_to_runtime_and_scenario_checks() {
             ("luau_lint", scenario_toml.luau_lint, false),
             ("luau_format", scenario_toml.luau_format, false),
             ("format", scenario_toml.format, false),
-            ("miri", scenario_toml.miri, false),
-            ("sanitize_asan", scenario_toml.sanitize_asan, true),
+            ("miri", scenario_toml.needs_miri(), false),
+            ("sanitize_asan", scenario_toml.needs_asan(), true),
         ],
     );
 }
@@ -568,7 +680,7 @@ fn luau_type_definitions_and_workshop_templates_route_without_rust_lint() {
                 template.needs_desktop_prereqs,
                 true,
             ),
-            ("sanitize_asan", template.sanitize_asan, true),
+            ("sanitize_asan", template.needs_asan(), true),
             ("full", template.full, false),
         ],
     );
@@ -788,7 +900,7 @@ fn dependency_policy_and_ci_workflow_files_route_without_rust_builds() {
 
     for path in [
         ".github/workflows/ci.yml",
-        ".github/workflows/nightly.yml",
+        ".github/workflows/weekly.yml",
         ".github/workflows/cold-start.yml",
         ".github/actions/changed-paths/action.yml",
     ] {
@@ -818,6 +930,7 @@ fn github_actions_for_desktop_and_toolchain_route_to_owned_packages() {
     assert_flags(
         "linux-desktop-prereqs action 变更",
         &[
+            ("runner_tests", desktop_action.runner_tests, true),
             (
                 "needs_desktop_prereqs",
                 desktop_action.needs_desktop_prereqs,
@@ -830,6 +943,21 @@ fn github_actions_for_desktop_and_toolchain_route_to_owned_packages() {
         desktop_action.packages_l1,
         BTreeSet::from(["historia-bevy".to_owned()])
     );
+
+    let tools = make_plan_with_packages(
+        &[".github/actions/luau-tool-cache/action.yml".to_owned()],
+        root,
+        &packages,
+    );
+    assert_flags(
+        "脚本工具缓存变更",
+        &[
+            ("runner_tests", tools.runner_tests, true),
+            ("negative_luau", tools.negative_luau, true),
+            ("full", tools.full, false),
+        ],
+    );
+    assert_eq!(tools.packages(), BTreeSet::new());
 }
 
 #[test]
@@ -858,7 +986,7 @@ fn hooks_assets_and_vscode_settings_route_to_their_target_checks() {
         &[
             ("rust", assets.rust, true),
             ("needs_desktop_prereqs", assets.needs_desktop_prereqs, true),
-            ("miri", assets.miri, false),
+            ("miri", assets.needs_miri(), false),
         ],
     );
     assert_eq!(
@@ -955,13 +1083,28 @@ fn root_configs_and_unregistered_paths_fall_back_to_full_scope() {
                 ("scenarios", plan.scenarios, true),
                 ("negative_luau", plan.negative_luau, true),
                 ("hooks", plan.hooks, true),
-                ("miri", plan.miri, true),
-                ("sanitize_asan", plan.sanitize_asan, true),
+                ("miri", plan.needs_miri(), true),
+                ("sanitize_asan", plan.needs_asan(), true),
                 ("needs_desktop_prereqs", plan.needs_desktop_prereqs, true),
             ],
         );
         assert_eq!(plan.packages().len(), packages.len(), "{fallback}");
         assert_eq!(plan.rust_lint_packages.len(), packages.len(), "{fallback}");
+        assert_eq!(
+            plan.miri_packages,
+            BTreeSet::from(["historia-core".to_owned(), "xtask".to_owned()]),
+            "{fallback}"
+        );
+        assert_eq!(
+            plan.asan_packages,
+            BTreeSet::from([
+                "historia-core".to_owned(),
+                "historia-luau".to_owned(),
+                "historia-workshop".to_owned(),
+                "xtask".to_owned(),
+            ]),
+            "{fallback}"
+        );
     }
 }
 
@@ -1001,7 +1144,9 @@ fn empty_ci_output_sets_full_scope_and_all_fields() -> Result {
         "runner_tests=true",
         "needs_desktop_prereqs=true",
         "miri=true",
+        "miri_packages=[\"historia-core\",\"xtask\"]",
         "sanitize_asan=true",
+        "asan_packages=[\"historia-core\",\"historia-luau\",\"historia-workshop\",\"xtask\"]",
         "changed_paths=[]",
     ] {
         assert!(
@@ -1023,6 +1168,12 @@ fn empty_ci_output_sets_full_scope_and_all_fields() -> Result {
         local_outputs.lines().any(|line| line == "format=false"),
         "本地输出缺少 format=false\n{local_outputs}"
     );
+    for expected in ["miri_packages=[]", "asan_packages=[]"] {
+        assert!(
+            local_outputs.lines().any(|line| line == expected),
+            "默认计划应输出空诊断目标 {expected}\n{local_outputs}"
+        );
+    }
     assert!(
         local_outputs.lines().any(|line| line == "changed_paths=[]"),
         "本地输出缺少 changed_paths=[]\n{local_outputs}"
@@ -1365,7 +1516,7 @@ fn changed_paths_action_and_ci_workflow_expose_all_selector_outputs() -> Result 
         .lines()
         .filter_map(|line| line.split_once('=').map(|(key, _)| key.to_owned()))
         .collect::<Vec<_>>();
-    assert_eq!(keys.len(), 24);
+    assert_eq!(keys.len(), 26);
 
     for key in &keys {
         let output_decl = format!("  {key}:");
@@ -1467,12 +1618,8 @@ fn changed_paths_action_script_handles_pr_push_zero_sha_and_diff_failures() -> R
         .join("\n");
 
     let run_case = |event: &str, before: &str, diff_mode: &str| -> Result<String> {
-        let timestamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
-        let output_path = std::env::temp_dir().join(format!(
-            "historia-changed-paths-{}-{}",
-            std::process::id(),
-            timestamp.as_nanos()
-        ));
+        let dir = crate::tools::Staging::create(&std::env::temp_dir(), "historia changed paths")?;
+        let output_path = dir.path().join("output");
         std::fs::File::create_new(&output_path)?;
         let harness = r#"
 set -euo pipefail
@@ -1510,7 +1657,7 @@ cargo() {
   fi
 }
 "#;
-        let result = std::process::Command::new("/bin/bash")
+        let output = std::process::Command::new("/bin/bash")
             .args(["-c", &format!("{harness}\n{script}")])
             .env_clear()
             .env("PATH", "/nonexistent")
@@ -1519,10 +1666,7 @@ cargo() {
             .env("BASE_REF", "main")
             .env("BEFORE", before)
             .env("DIFF_MODE", diff_mode)
-            .output();
-        let published = std::fs::read_to_string(&output_path);
-        let _ = std::fs::remove_file(&output_path);
-        let output = result?;
+            .output()?;
         if !output.status.success() {
             return Err(format!(
                 "changed-paths 脚本执行失败：{}",
@@ -1530,7 +1674,7 @@ cargo() {
             )
             .into());
         }
-        Ok(published?)
+        Ok(std::fs::read_to_string(output_path)?)
     };
 
     let pr_out = run_case("pull_request", "", "pr")?;
@@ -1566,30 +1710,12 @@ cargo() {
 #[cfg(not(miri))]
 #[test]
 fn local_changed_paths_collects_committed_staged_unstaged_and_unicode_untracked_files() -> Result {
-    use std::path::PathBuf;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    struct TempRepo(PathBuf);
-    impl Drop for TempRepo {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    let unique = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|err| format!("获取测试时间戳失败：{err}"))?
-        .as_nanos();
-    let repo_dir = std::env::temp_dir().join(format!(
-        "aoidos-historia-local-changed-{}-{unique}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&repo_dir)?;
-    let _guard = TempRepo(repo_dir.clone());
+    let repo = crate::tools::Staging::create(&std::env::temp_dir(), "historia local changes")?;
+    let repo_dir = repo.path();
 
     let run_git = |args: &[&str]| -> Result {
         let output = std::process::Command::new("git")
-            .current_dir(&repo_dir)
+            .current_dir(repo_dir)
             .env_remove("GIT_DIR")
             .env_remove("GIT_WORK_TREE")
             .env_remove("GIT_INDEX_FILE")
@@ -1646,7 +1772,7 @@ fn local_changed_paths_collects_committed_staged_unstaged_and_unicode_untracked_
     std::fs::create_dir_all(&unicode_dir)?;
     std::fs::write(unicode_dir.join("测试.md"), "untracked unicode\n")?;
 
-    let collected = local_changed_paths(&repo_dir, "main")?;
+    let collected = local_changed_paths(repo_dir, "main")?;
     assert_eq!(
         collected,
         vec![
@@ -1657,7 +1783,7 @@ fn local_changed_paths_collects_committed_staged_unstaged_and_unicode_untracked_
         ]
     );
     assert!(
-        local_changed_paths(&repo_dir, "missing-branch").is_err(),
+        local_changed_paths(repo_dir, "missing-branch").is_err(),
         "不存在的基线分支应报错"
     );
     Ok(())

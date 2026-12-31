@@ -3,17 +3,14 @@
 use std::ffi::OsString;
 
 use crate::parse_args;
-use crate::test_support::Scratch;
+use yuki_platform::staging::Staging;
 
 use super::*;
 
-fn scratch() -> Scratch {
-    Scratch::new("historia-config").expect("create config test directory")
-}
-
 #[test]
 fn finds_platform_configuration_paths() {
-    let scratch = scratch();
+    let scratch = Staging::create(&std::env::temp_dir(), "historia-config")
+        .expect("create config test directory");
     let home = scratch.path().join("home directory");
     let roaming = scratch.path().join("roaming data");
     let xdg = scratch.path().join("XDG configuration");
@@ -39,7 +36,8 @@ fn finds_platform_configuration_paths() {
 
 #[test]
 fn absent_configuration_keeps_built_in_defaults() {
-    let scratch = scratch();
+    let scratch = Staging::create(&std::env::temp_dir(), "historia-config")
+        .expect("create config test directory");
     let path = scratch.path().join("missing.toml");
     for path in [None, Some(path.as_path())] {
         let config = UserConfig::load(path).expect("use defaults for absent file");
@@ -53,7 +51,8 @@ fn absent_configuration_keeps_built_in_defaults() {
 
 #[test]
 fn configured_language_and_directories_override_defaults() {
-    let scratch = scratch();
+    let scratch = Staging::create(&std::env::temp_dir(), "historia-config")
+        .expect("create config test directory");
     let path = scratch.path().join("user settings.toml");
     fs::write(
         &path,
@@ -72,7 +71,8 @@ fn configured_language_and_directories_override_defaults() {
 
 #[test]
 fn cli_settings_take_precedence_without_rewriting_the_config_file() {
-    let scratch = scratch();
+    let scratch = Staging::create(&std::env::temp_dir(), "historia-config")
+        .expect("create config test directory");
     let path = scratch.path().join("explicit config.toml");
     let source =
         "# User settings\nschema_version = 1\nlanguage = 'en'\nsave_dir = 'configured saves'\n";
@@ -99,7 +99,8 @@ fn cli_settings_take_precedence_without_rewriting_the_config_file() {
 
 #[test]
 fn preserves_absolute_configuration_directories() {
-    let scratch = scratch();
+    let scratch = Staging::create(&std::env::temp_dir(), "historia-config")
+        .expect("create config test directory");
     let config_path = scratch.path().join("another").join("config.toml");
     let base = scratch.path().join("saves");
     let mut fields = Table::new();
@@ -115,7 +116,8 @@ fn preserves_absolute_configuration_directories() {
 
 #[test]
 fn exposes_unknown_setting_names_without_applying_them() {
-    let scratch = scratch();
+    let scratch = Staging::create(&std::env::temp_dir(), "historia-config")
+        .expect("create config test directory");
     let path = scratch.path().join("config.toml");
     fs::write(
         &path,
@@ -132,7 +134,8 @@ fn exposes_unknown_setting_names_without_applying_them() {
 
 #[test]
 fn invalid_setting_diagnostic_identifies_path_field_and_expected_type() {
-    let scratch = scratch();
+    let scratch = Staging::create(&std::env::temp_dir(), "historia-config")
+        .expect("create config test directory");
     let path = scratch.path().join("bad settings.toml");
     for (source, field, expected) in [
         ("", "schema_version", "an integer"),
@@ -174,7 +177,8 @@ fn invalid_setting_diagnostic_identifies_path_field_and_expected_type() {
 
 #[test]
 fn unsupported_version_takes_precedence_over_settings_and_leaves_file_intact() {
-    let scratch = scratch();
+    let scratch = Staging::create(&std::env::temp_dir(), "historia-config")
+        .expect("create config test directory");
     let path = scratch.path().join("unsupported.toml");
     for version in [0, 2] {
         let source = format!("schema_version = {version}\nlanguage = true\n");
@@ -196,7 +200,8 @@ fn unsupported_version_takes_precedence_over_settings_and_leaves_file_intact() {
 
 #[test]
 fn malformed_toml_includes_the_path_and_parser_diagnostic() {
-    let scratch = scratch();
+    let scratch = Staging::create(&std::env::temp_dir(), "historia-config")
+        .expect("create config test directory");
     let path = scratch.path().join("invalid.toml");
     fs::write(&path, "schema_version =").expect("write malformed TOML");
     let error = UserConfig::load(Some(&path)).expect_err("reject malformed TOML");
@@ -210,7 +215,8 @@ fn malformed_toml_includes_the_path_and_parser_diagnostic() {
 
 #[test]
 fn load_reports_existing_non_file_as_an_io_error() {
-    let scratch = scratch();
+    let scratch = Staging::create(&std::env::temp_dir(), "historia-config")
+        .expect("create config test directory");
     let error = UserConfig::load(Some(scratch.path())).expect_err("reject existing directory");
     assert!(matches!(error.kind, ConfigErrorKind::Read(_)));
     assert_eq!(error.path, scratch.path());

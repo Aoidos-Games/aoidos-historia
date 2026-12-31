@@ -1,15 +1,11 @@
 use super::*;
 use crate::scenario_source::LocalScenarios;
 use crate::session_host::Action as SessionAction;
-use crate::test_support::Scratch;
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-
-fn new_scratch() -> Result<Scratch, std::io::Error> {
-    Scratch::new("aoidos-workshop-test")
-}
+use yuki_platform::staging::Staging;
 
 fn story_file(package: &Path, name: &str) -> PathBuf {
     package.join("scenes/story").join(name)
@@ -146,7 +142,7 @@ fn workshop_uses_host_locale_for_controls_and_statuses() {
 
 #[test]
 fn existing_workshop_version_is_reported_in_the_current_language() -> Result<(), Box<dyn Error>> {
-    let scratch = new_scratch()?;
+    let scratch = Staging::create(&std::env::temp_dir(), "aoidos-workshop-test")?;
     let published = Draft::default().publish(scratch.path())?;
     for (language, expected) in [
         ("zh-Hans", "目标版本已存在"),
@@ -485,14 +481,14 @@ fn duplicate_save_reuses_the_published_path_without_starting_a_job() {
 
 #[test]
 fn save_uses_latest_source_and_refuses_to_publish_invalid_source() -> Result<(), Box<dyn Error>> {
-    let scratch = new_scratch()?;
-    let path = Draft::default().publish(&scratch.0)?;
+    let scratch = Staging::create(&std::env::temp_dir(), "aoidos-workshop-test")?;
+    let path = Draft::default().publish(scratch.path())?;
     let entry = story_file(&path, "main.luau");
     let script = fs::read_to_string(&entry)?;
     fs::write(&entry, format!("{script}\n-- 第一版手写规则\n"))?;
     let mut app = working_editor(WorkshopOpenRequest {
         open: Some(path.clone()),
-        catalog: Some(scratch.0.clone()),
+        catalog: Some(scratch.path().to_path_buf()),
         fresh: true,
         ..default()
     });
@@ -512,7 +508,7 @@ fn save_uses_latest_source_and_refuses_to_publish_invalid_source() -> Result<(),
     }
     app.world_mut().resource_mut::<EditorInput>().0 = Some(Action::Save);
     update_until(&mut app, |world| world.resource::<WorkshopCommand>().rescan)?;
-    let published = scratch.0.join("my-story-0.2.0");
+    let published = scratch.path().join("my-story-0.2.0");
     let scenario = historia_luau::load(&published)?;
     assert_eq!(scenario.source, updated);
     assert_eq!(
@@ -547,7 +543,7 @@ fn save_uses_latest_source_and_refuses_to_publish_invalid_source() -> Result<(),
         )
     }));
     assert!(!app.world().resource::<WorkshopCommand>().rescan);
-    assert!(!scratch.0.join("my-story-0.3.0").exists());
+    assert!(!scratch.path().join("my-story-0.3.0").exists());
     assert_eq!(request_preview(&mut app)?.source, updated);
     Ok(())
 }
@@ -569,8 +565,8 @@ fn request_preview(app: &mut App) -> Result<Arc<Scenario>, Box<dyn Error>> {
 
 #[test]
 fn preview_prepares_unsaved_draft_without_creating_a_mod() -> Result<(), Box<dyn Error>> {
-    let scratch = new_scratch()?;
-    let catalog = scratch.0.join("mods");
+    let scratch = Staging::create(&std::env::temp_dir(), "aoidos-workshop-test")?;
+    let catalog = scratch.path().join("mods");
     let mut app = working_editor(WorkshopOpenRequest {
         catalog: Some(catalog.clone()),
         ..default()
@@ -598,8 +594,8 @@ fn watched_source_changes_only_future_previews_and_preserves_draft_edits()
 -> Result<(), Box<dyn Error>> {
     use super::source::SourceStatus;
 
-    let scratch = new_scratch()?;
-    let source = Draft::default().publish(&scratch.0)?;
+    let scratch = Staging::create(&std::env::temp_dir(), "aoidos-workshop-test")?;
+    let source = Draft::default().publish(scratch.path())?;
     let entry = story_file(&source, "main.luau");
     let original_script = fs::read_to_string(&entry)?;
     let first = format!("{original_script}\n-- 初始来源\n");
@@ -658,7 +654,7 @@ fn watched_source_changes_only_future_previews_and_preserves_draft_edits()
             .is_some_and(|source| matches!(source.status, SourceStatus::Valid))
     })?;
     assert_eq!(request_preview(&mut app)?.source, repaired);
-    let entries: Vec<_> = fs::read_dir(&scratch.0)?
+    let entries: Vec<_> = fs::read_dir(scratch.path())?
         .map(|entry| entry.map(|item| item.file_name()))
         .collect::<Result<_, _>>()?;
     assert_eq!(
@@ -673,10 +669,10 @@ fn watched_source_changes_only_future_previews_and_preserves_draft_edits()
 fn switching_packages_replaces_an_in_progress_source_check() -> Result<(), Box<dyn Error>> {
     use super::source::SourceStatus;
 
-    let scratch = new_scratch()?;
-    let incoming = Draft::default().publish(&scratch.0)?;
+    let scratch = Staging::create(&std::env::temp_dir(), "aoidos-workshop-test")?;
+    let incoming = Draft::default().publish(scratch.path())?;
     let mut app = working_editor(WorkshopOpenRequest {
-        open: Some(scratch.0.join("removed-package")),
+        open: Some(scratch.path().join("removed-package")),
         fresh: true,
         ..default()
     });
@@ -698,8 +694,8 @@ fn switching_packages_replaces_an_in_progress_source_check() -> Result<(), Box<d
 fn source_watcher_keeps_validating_during_workshop_preview() -> Result<(), Box<dyn Error>> {
     use super::source::SourceStatus;
 
-    let scratch = new_scratch()?;
-    let path = Draft::default().publish(&scratch.0)?;
+    let scratch = Staging::create(&std::env::temp_dir(), "aoidos-workshop-test")?;
+    let path = Draft::default().publish(scratch.path())?;
     let entry = story_file(&path, "main.luau");
     let script = fs::read_to_string(&entry)?;
     fs::write(&entry, format!("{script}\n-- 手写来源\n"))?;
@@ -739,8 +735,8 @@ fn source_watcher_keeps_validating_during_workshop_preview() -> Result<(), Box<d
 fn manual_validation_keeps_the_title_input_and_draft_changes() -> Result<(), Box<dyn Error>> {
     use super::source::SourceStatus;
 
-    let scratch = new_scratch()?;
-    let source = Draft::default().publish(&scratch.0)?;
+    let scratch = Staging::create(&std::env::temp_dir(), "aoidos-workshop-test")?;
+    let source = Draft::default().publish(scratch.path())?;
     let mut app = app_with_host("zh-Hans");
     app.add_plugins(bevy::state::app::StatesPlugin)
         .insert_state(Page::Workshop)
@@ -819,15 +815,15 @@ fn preview_result_with_changed_draft_revision_does_not_clear_existing_trace()
 #[test]
 fn source_changed_during_preview_and_publish_revalidates_and_retries() -> Result<(), Box<dyn Error>>
 {
-    let scratch = new_scratch()?;
-    let source_dir = Draft::default().publish(&scratch.0)?;
+    let scratch = Staging::create(&std::env::temp_dir(), "aoidos-workshop-test")?;
+    let source_dir = Draft::default().publish(scratch.path())?;
     let entry = story_file(&source_dir, "main.luau");
     let script = fs::read_to_string(&entry)?;
     let updated_script = format!("{script}\n-- 重试后的最新来源\n");
 
     let mut app = working_editor(WorkshopOpenRequest {
         open: Some(source_dir.clone()),
-        catalog: Some(scratch.0.clone()),
+        catalog: Some(scratch.path().to_path_buf()),
         fresh: true,
         ..default()
     });

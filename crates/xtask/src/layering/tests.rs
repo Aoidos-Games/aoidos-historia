@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 use yuki_xtask::layering::{LayerSpec, LayeringPolicy, validate_metadata};
 
-use super::{POLICY, validate_historia_rules};
+use super::{POLICY, validate_default_tree, validate_historia_rules, validate_kit_sources};
 use crate::metadata::parse_workspace_metadata;
 
 fn member(name: &str, dependencies: &[Value]) -> Value {
@@ -33,6 +33,100 @@ fn metadata(packages: &[Value]) -> Value {
     })
 }
 
+fn resolved_package(name: &str, source: &str) -> Value {
+    json!({"name": name, "source": source})
+}
+
+fn kit_graph(aoidos_rev: &str, yuki_rev: &str) -> Value {
+    json!({"packages": [
+        resolved_package("aoidos-platform", &format!("git+https://github.com/Aoidos-Games/aoidos-kit.git?rev={aoidos_rev}#{aoidos_rev}")),
+        resolved_package("aoidos-foundation", &format!("git+https://github.com/Aoidos-Games/aoidos-kit.git?rev={aoidos_rev}#{aoidos_rev}")),
+        resolved_package("yuki-platform", &format!("git+https://github.com/Yuki-Nagori/yuki-kit?rev={yuki_rev}#{yuki_rev}")),
+        resolved_package("yuki-xtask", &format!("git+https://github.com/Yuki-Nagori/yuki-kit?rev={yuki_rev}#{yuki_rev}")),
+    ]})
+}
+
+#[test]
+fn accepts_matching_kit_sources_and_ignores_unrelated_packages() {
+    let mut graph = kit_graph("full-aoidos-commit", "full-yuki-commit");
+    graph["packages"]
+        .as_array_mut()
+        .expect("packages array")
+        .push(resolved_package(
+            "unrelated",
+            "git+https://example.invalid/other?rev=old#old",
+        ));
+
+    assert_eq!(validate_kit_sources(&graph), Ok(()));
+}
+
+#[test]
+fn rejects_an_extra_registry_fork_or_local_copy_even_with_the_expected_git_source() {
+    for (source, detail) in [
+        (
+            json!("registry+https://github.com/rust-lang/crates.io-index"),
+            "registry+",
+        ),
+        (
+            json!("git+https://example.invalid/fork?rev=yuki#yuki"),
+            "example.invalid",
+        ),
+        (Value::Null, "本地路径"),
+    ] {
+        let mut graph = kit_graph("aoidos", "yuki");
+        graph["packages"]
+            .as_array_mut()
+            .expect("packages array")
+            .push(json!({"name": "yuki-platform", "source": source}));
+        let error = validate_kit_sources(&graph).expect_err("存在正确来源时也应拒绝额外来源");
+        assert!(error.contains("yuki-platform"), "{error}");
+        assert!(error.contains(detail), "{error}");
+    }
+}
+
+#[test]
+fn rejects_kit_packages_replaced_by_another_repository() {
+    let mut graph = kit_graph("aoidos", "yuki");
+    graph["packages"][2]["source"] = json!("git+https://example.invalid/other?rev=yuki#yuki");
+    let error = validate_kit_sources(&graph).expect_err("应要求来源与工作区锁定的上游一致");
+    assert!(error.contains("yuki-platform"), "{error}");
+    assert!(error.contains("Yuki-Nagori/yuki-kit"), "{error}");
+}
+
+#[test]
+fn rejects_duplicate_transitive_yuki_platform_git_sources_with_actionable_detail() {
+    let mut graph = kit_graph("full-aoidos-commit", "full-yuki-commit");
+    graph["packages"]
+        .as_array_mut()
+        .expect("packages array")
+        .push(resolved_package(
+            "yuki-platform",
+            "git+https://github.com/Yuki-Nagori/yuki-kit?rev=older#different-full-commit",
+        ));
+
+    let error = validate_kit_sources(&graph).expect_err("应拒绝同包的两个 yuki-kit git source");
+    assert!(error.contains("yuki-platform"), "实际错误：{error}");
+    assert!(error.contains("different-full-commit"), "实际错误：{error}");
+    assert!(error.contains("直接依赖和传递依赖"), "实际错误：{error}");
+}
+
+#[test]
+fn rejects_mismatched_sources_between_the_two_packages_in_each_kit_pair() {
+    let graph = json!({"packages": [
+        resolved_package("aoidos-platform", "git+https://github.com/Aoidos-Games/aoidos-kit?rev=a#full-a"),
+        resolved_package("aoidos-foundation", "git+https://github.com/Aoidos-Games/aoidos-kit?rev=b#full-b"),
+        resolved_package("yuki-platform", "git+https://github.com/Yuki-Nagori/yuki-kit?rev=y#full-y"),
+        resolved_package("yuki-xtask", "git+https://github.com/Yuki-Nagori/yuki-kit?rev=y#full-y"),
+    ]});
+
+    let error = validate_kit_sources(&graph).expect_err("应拒绝同一 kit 的不同完整 source");
+    assert!(
+        error.contains("aoidos-platform/aoidos-foundation"),
+        "实际错误：{error}"
+    );
+    assert!(error.contains("完整 rev/commit"), "实际错误：{error}");
+}
+
 fn validate_cargo_metadata(graph: &Value, policy: &LayeringPolicy) -> Result<(), String> {
     let parsed = parse_workspace_metadata(graph)?;
     let mut violations = Vec::new();
@@ -47,6 +141,68 @@ fn validate_cargo_metadata(graph: &Value, policy: &LayeringPolicy) -> Result<(),
     } else {
         Err(violations.join("\n"))
     }
+}
+
+#[test]
+fn keeps_yuki_tooling_out_of_product_dependencies() {
+    let graph = metadata(&[
+        member(
+            "historia-luau",
+            &[json!({"name": "yuki-platform", "kind": "dev"})],
+        ),
+        member(
+            "historia-workshop",
+            &[json!({"name": "yuki-platform", "kind": "dev"})],
+        ),
+        member(
+            "historia-bevy",
+            &[json!({"name": "yuki-platform", "kind": "dev"})],
+        ),
+        member(
+            "xtask",
+            &[
+                json!({"name": "yuki-xtask"}),
+                json!({"name": "yuki-platform"}),
+            ],
+        ),
+    ]);
+    let parsed = parse_workspace_metadata(&graph).expect("解析允许的工具依赖");
+    assert_eq!(validate_historia_rules(&parsed), Ok(()));
+
+    let graph = metadata(&[
+        member(
+            "historia-core",
+            &[json!({"name": "yuki-platform", "kind": "dev"})],
+        ),
+        member("historia-luau", &[json!({"name": "yuki-platform"})]),
+        member(
+            "historia-workshop",
+            &[json!({"name": "yuki-platform", "kind": "build", "rename": "platform"})],
+        ),
+        member(
+            "historia-bevy",
+            &[json!({"name": "yuki-xtask", "optional": true})],
+        ),
+    ]);
+    let parsed = parse_workspace_metadata(&graph).expect("解析越界的工具依赖");
+    let error = validate_historia_rules(&parsed).expect_err("应拒绝产品层越界依赖");
+    for edge in [
+        "historia-core -> yuki-platform（dev）",
+        "historia-luau -> yuki-platform（normal）",
+        "historia-workshop -> yuki-platform（build, rename = platform）",
+        "historia-bevy -> yuki-xtask（normal, optional）",
+    ] {
+        assert!(error.contains(edge), "缺少 {edge}，实际为 {error}");
+    }
+}
+
+#[test]
+fn default_desktop_allows_transitive_platform_but_rejects_tooling() {
+    let tree = "aoidos-platform v0.1.0\nyuki-platform v0.1.0\n";
+    validate_default_tree(tree).expect("默认图允许间接引入平台库");
+    let error = validate_default_tree(&format!("{tree}yuki-xtask v0.1.0 (*)"))
+        .expect_err("默认图不得间接引入工具库");
+    assert!(error.to_string().contains("yuki-xtask"), "{error}");
 }
 
 #[test]

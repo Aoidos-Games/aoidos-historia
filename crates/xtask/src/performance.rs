@@ -4,7 +4,9 @@ use std::env::consts::{ARCH, OS};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use historia_luau::{RunStop, Scenario, Script, drive_scenario, load_scene_named, run_scenario};
+use historia_luau::{
+    RunStop, Scenario, Script, drive_scenario, load_all, load_scene_named, run_scenario,
+};
 
 use crate::{Result, paths::Project};
 
@@ -51,8 +53,10 @@ const ROUTES: &[Route] = &[
 ];
 
 struct Samples {
+    batch_validation: Vec<Duration>,
     validation: Vec<Duration>,
     assembly: Vec<Duration>,
+    cached_assembly: Vec<Duration>,
     execution: Vec<Vec<Duration>>,
 }
 
@@ -96,10 +100,25 @@ fn collect_samples(
     digest: &str,
     count: usize,
 ) -> Result<Samples> {
+    let reference = load_all(path)?;
+    let mut batch_validation = Vec::with_capacity(count);
     let mut validation = Vec::with_capacity(count);
     let mut assembly = Vec::with_capacity(count);
+    let mut cached_assembly = Vec::with_capacity(count);
     let mut execution: Vec<_> = ROUTES.iter().map(|_| Vec::with_capacity(count)).collect();
     for _ in 0..count {
+        let start = Instant::now();
+        let batch = load_all(path)?;
+        batch_validation.push(start.elapsed());
+        if batch.len() != reference.len()
+            || batch.iter().zip(&reference).any(|(current, baseline)| {
+                current.scene_id != baseline.scene_id
+                    || current.content_digest() != baseline.content_digest()
+            })
+        {
+            return Err(format!("测量期间场景顺序或内容已变更 {FIXTURE}").into());
+        }
+
         let start = Instant::now();
         let loaded = load_scene_named(path, Some(FIXTURE_SCENE))?;
         validation.push(start.elapsed());
@@ -107,10 +126,13 @@ fn collect_samples(
             return Err(format!("测量期间剧本内容已变更 {FIXTURE}").into());
         }
 
-        let start = Instant::now();
-        let script = Script::new(scenario)?;
-        assembly.push(start.elapsed());
-        drop(script);
+        // 同一轮使用刚加载的场景创建两台独立 VM，分开记录首次编译和复用。
+        for times in [&mut assembly, &mut cached_assembly] {
+            let start = Instant::now();
+            let script = Script::new(&loaded)?;
+            times.push(start.elapsed());
+            drop(script);
+        }
 
         for (route, times) in ROUTES.iter().zip(&mut execution) {
             let mut session = scenario.new_session(route.seed)?;
@@ -122,8 +144,10 @@ fn collect_samples(
         }
     }
     Ok(Samples {
+        batch_validation,
         validation,
         assembly,
+        cached_assembly,
         execution,
     })
 }
@@ -138,8 +162,13 @@ fn print_report(scenario: &Scenario, digest: &str, samples: &mut Samples) {
         "路径={FIXTURE} 剧本={} 场景={FIXTURE_SCENE} 版本={} 内容摘要={digest}",
         scenario.id, scenario.version
     );
-    print_stats("包读取与数据校验", &mut samples.validation);
-    print_stats("Luau VM 装配", &mut samples.assembly);
+    print_stats("整包全部场景读取与校验", &mut samples.batch_validation);
+    print_stats("指定场景读取与校验", &mut samples.validation);
+    print_stats("Luau VM 首次装配（含编译）", &mut samples.assembly);
+    print_stats(
+        "Luau VM 再次装配（复用字节码）",
+        &mut samples.cached_assembly,
+    );
     for (route, times) in ROUTES.iter().zip(&mut samples.execution) {
         println!(
             "种子={} 选择={:?} 回调次数={} 结局={}",

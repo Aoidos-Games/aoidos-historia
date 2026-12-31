@@ -1,5 +1,6 @@
 mod anchors;
 mod catalogs;
+mod files;
 mod world;
 
 #[cfg(test)]
@@ -9,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
 use std::fs;
-use std::io::{self, Read};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -19,11 +20,13 @@ use aoidos_platform::{
 };
 
 use crate::anchors::AnchorProgram;
+use crate::bytecode::EntryCache;
 use crate::locale::lookup;
 use crate::scene::Scene;
 use historia_core::{DomainError, Id, Session, SessionCheckpoint, TriggerRules, World};
-use serde::{Deserialize, de::DeserializeOwned};
-use sha2::{Digest, Sha256};
+use serde::Deserialize;
+
+use files::{PackageFiles, parse_toml, read_text, read_toml};
 
 /// 工作坊临时暂存子目录名，包发现阶段会忽略该目录。
 pub const STAGING_DIR: &str = ".workshop";
@@ -64,6 +67,7 @@ pub struct Scenario {
     pub source: String,
     pub scene: Scene,
     pub(crate) anchors: Arc<AnchorProgram>,
+    pub(crate) entry_cache: EntryCache,
     digest: String,
 }
 
@@ -283,8 +287,7 @@ pub fn load(path: &Path) -> Result<Scenario, PackageError> {
 /// # Errors
 /// 与 [`load`] 相同。请求的场景未声明时返回 [`PackageError::Invalid`]。
 pub fn load_scene(path: &Path, scene: Option<&Id>) -> Result<Scenario, PackageError> {
-    let (scenario, _) = read_package(path, scene)?;
-    Ok(scenario)
+    with_scene(path, scene, read_scenario).map(|(scenario, _)| scenario)
 }
 
 /// 按场景 ID 文本读取叙事场景。`scene` 为空时与 [`load`] 相同。
@@ -305,19 +308,15 @@ pub fn load_scene_named(path: &Path, scene: Option<&str>) -> Result<Scenario, Pa
 pub fn load_all(path: &Path) -> Result<Vec<Scenario>, PackageError> {
     let root = canonical_directory(path)?;
     let mut files = PackageFiles::new(&root);
-    let manifest = Manifest::parse(
-        root.join(MANIFEST_FILE),
-        files.text(Path::new(MANIFEST_FILE))?,
-    )?;
-    let scenes = manifest
+    let manifest = Manifest::read(&mut files)?;
+    manifest
         .scenes
         .iter()
-        .map(|scene| scene.id.clone())
-        .collect::<Vec<_>>();
-    drop(files);
-    scenes
-        .iter()
-        .map(|scene| load_scene(&root, Some(scene)))
+        .map(|scene| {
+            files.retain_manifest();
+            let layout = collect_layout(&root, &manifest, scene)?;
+            read_scenario(&mut files, layout).map(|(scenario, _)| scenario)
+        })
         .collect()
 }
 
@@ -331,15 +330,19 @@ pub fn load_with_sources(
     path: &Path,
     scene: Option<&Id>,
 ) -> Result<(Scenario, PackageSources), PackageError> {
-    let root = canonical_directory(path)?;
-    let mut files = PackageFiles::new(&root);
-    let layout = collect_layout(&mut files, scene)?;
+    with_scene(path, scene, read_with_sources)
+}
+
+fn read_with_sources(
+    files: &mut PackageFiles<'_>,
+    layout: PackageLayout<'_>,
+) -> Result<(Scenario, PackageSources), PackageError> {
     let paths = layout.managed_paths();
     let editor_schema = layout.manifest.editor_schema;
     let has_anchors = layout.has_anchors;
     let world_file = layout.world_file.clone();
     let anchors_file = layout.anchors_file.clone();
-    let (scenario, catalog_paths) = read_scenario(&mut files, layout)?;
+    let (scenario, catalog_paths) = read_scenario(files, layout)?;
     let world = files.take_text(&world_file)?;
     let anchors = has_anchors
         .then(|| files.take_text(&anchors_file))
@@ -361,27 +364,40 @@ pub fn load_with_sources(
     Ok((scenario, sources))
 }
 
-fn read_package(
+fn with_scene<T>(
     path: &Path,
-    scene: Option<&Id>,
-) -> Result<(Scenario, BTreeMap<String, PathBuf>), PackageError> {
+    requested: Option<&Id>,
+    read: impl FnOnce(&mut PackageFiles<'_>, PackageLayout<'_>) -> Result<T, PackageError>,
+) -> Result<T, PackageError> {
     let root = canonical_directory(path)?;
     let mut files = PackageFiles::new(&root);
-    let layout = collect_layout(&mut files, scene)?;
-    read_scenario(&mut files, layout)
+    let manifest = Manifest::read(&mut files)?;
+    let id = requested.unwrap_or(&manifest.default_scene);
+    let scene = manifest
+        .scenes
+        .iter()
+        .find(|scene| &scene.id == id)
+        .ok_or_else(|| {
+            invalid(
+                &root.join(MANIFEST_FILE),
+                format_args!("unknown scene {id}"),
+            )
+        })?;
+    let layout = collect_layout(&root, &manifest, scene)?;
+    read(&mut files, layout)
 }
 
 fn read_scenario(
     files: &mut PackageFiles<'_>,
-    layout: PackageLayout,
+    layout: PackageLayout<'_>,
 ) -> Result<(Scenario, BTreeMap<String, PathBuf>), PackageError> {
     let root = files.root;
-    let title_key = layout.title_key.clone();
+    let title_key = &layout.scene.title_key;
     let loaded_catalogs = catalogs::load(
         files,
         layout.locale_files,
         &layout.manifest.default_locale,
-        &title_key,
+        title_key,
     )?;
     let catalogs = loaded_catalogs.messages;
     let catalog_paths = loaded_catalogs.paths;
@@ -414,27 +430,29 @@ fn read_scenario(
     } else {
         AnchorProgram::default()
     };
-    let source = files.text(&layout.entry_path)?.to_owned();
+    files.text(&layout.scene.entry_path)?;
     let scene = if layout.has_layout {
         load_layout(files, &layout.layout_file)?
     } else {
         Scene::default()
     };
     let digest = files.digest();
+    let source = files.take_text(&layout.scene.entry_path)?;
     let scenario = Scenario {
-        id: layout.manifest.id,
-        scene_id: layout.scene_id,
-        version: layout.manifest.version,
+        id: layout.manifest.id.clone(),
+        scene_id: layout.scene.id.clone(),
+        version: layout.manifest.version.clone(),
         api_version: layout.manifest.api_version,
-        title_key,
-        default_locale: layout.manifest.default_locale,
+        title_key: title_key.clone(),
+        default_locale: layout.manifest.default_locale.clone(),
         world,
         triggers,
         catalogs,
-        entry_path: layout.entry_path,
+        entry_path: layout.scene.entry_path.clone(),
         source,
         scene,
         anchors: Arc::new(anchors),
+        entry_cache: EntryCache::default(),
         digest,
     };
     Ok((scenario, catalog_paths))
@@ -582,7 +600,6 @@ fn directory_paths(directory: &Path) -> Result<(Vec<PathBuf>, Vec<PackageError>)
     Ok((paths, errors))
 }
 
-#[derive(Clone)]
 struct SceneDecl {
     id: Id,
     title_key: String,
@@ -630,9 +647,20 @@ impl Manifest {
         Self::parse(path, &text)
     }
 
+    fn read(files: &mut PackageFiles<'_>) -> Result<Self, PackageError> {
+        Self::parse(
+            files.root.join(MANIFEST_FILE),
+            files.text(Path::new(MANIFEST_FILE))?,
+        )
+    }
+
     fn parse(path: PathBuf, text: &str) -> Result<Self, PackageError> {
+        let error = match parse_toml::<ManifestData>(path.clone(), text) {
+            Ok(data) => return Self::validate(path, data),
+            Err(error) => error,
+        };
+        // 旧平铺包缺少 default_scene/scenes 时仍优先报告版本迁移指引。
         let table: toml::Table = parse_toml(path.clone(), text)?;
-        // 先检查 schema_version，避免旧平铺包因缺少 default_scene/scenes 误报 TOML 字段缺失。
         if let Some(found) = table
             .get("schema_version")
             .and_then(toml::Value::as_integer)
@@ -646,8 +674,7 @@ impl Manifest {
                 supported: SCHEMA_VERSION,
             });
         }
-        let data: ManifestData = parse_toml(path.clone(), text)?;
-        Self::validate(path, data)
+        Err(error)
     }
 
     fn validate(path: PathBuf, data: ManifestData) -> Result<Self, PackageError> {
@@ -750,131 +777,22 @@ fn scene_declarations(
 }
 
 fn entry_path(manifest: &Path, value: &str) -> Result<PathBuf, PackageError> {
-    let parsed = PortablePath::parse(value).map_err(|_| {
-        invalid(
+    match PortablePath::parse(value) {
+        Ok(parsed) if parsed.extension() == Some("luau") => Ok(parsed.to_host_path()),
+        _ => Err(invalid(
             manifest,
             format_args!("entry must be a relative .luau path inside the package: {value:?}"),
-        )
-    })?;
-    if parsed.extension() != Some("luau") {
-        return Err(invalid(
-            manifest,
-            format_args!("entry must be a relative .luau path inside the package: {value:?}"),
-        ));
+        )),
     }
-    Ok(parsed.to_host_path())
-}
-
-pub(super) fn read_toml<T: DeserializeOwned>(
-    root: &Path,
-    relative: &Path,
-) -> Result<T, PackageError> {
-    let text = read_text(root, relative)?;
-    parse_toml(root.join(relative), &text)
-}
-
-fn parse_toml<T: DeserializeOwned>(path: PathBuf, text: &str) -> Result<T, PackageError> {
-    toml::from_str(text).map_err(|source| PackageError::Toml {
-        path,
-        source: TomlError(Box::new(source)),
-    })
-}
-
-// 同一次读取既用于解析也用于计算摘要，避免对正在保存的文件再次读取。
-pub(super) struct PackageFiles<'a> {
-    pub(super) root: &'a Path,
-    contents: BTreeMap<String, String>,
-}
-
-impl<'a> PackageFiles<'a> {
-    fn new(root: &'a Path) -> Self {
-        Self {
-            root,
-            contents: BTreeMap::new(),
-        }
-    }
-
-    fn normalized_path(&self, relative: &Path) -> Result<String, PackageError> {
-        PortablePath::from_relative_path(relative)
-            .map(|path| path.as_str().to_owned())
-            .map_err(|error| invalid(&self.root.join(relative), error))
-    }
-
-    pub(super) fn text(&mut self, relative: &Path) -> Result<&str, PackageError> {
-        let name = self.normalized_path(relative)?;
-        let text = match self.contents.entry(name) {
-            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(read_text(self.root, relative)?)
-            }
-        };
-        Ok(text)
-    }
-
-    pub(super) fn toml<T: DeserializeOwned>(&mut self, relative: &Path) -> Result<T, PackageError> {
-        let path = self.root.join(relative);
-        parse_toml(path, self.text(relative)?)
-    }
-
-    fn take_text(&mut self, relative: &Path) -> Result<String, PackageError> {
-        self.contents
-            .remove(&self.normalized_path(relative)?)
-            .ok_or_else(|| invalid(&self.root.join(relative), "package file was not loaded"))
-    }
-
-    fn digest(&self) -> String {
-        let mut hasher = Sha256::new();
-        hasher.update(b"aoidos-historia-scenario-v1\0");
-        for (path, content) in &self.contents {
-            hasher.update((path.len() as u64).to_le_bytes());
-            hasher.update(path.as_bytes());
-            hasher.update((content.len() as u64).to_le_bytes());
-            hasher.update(content.as_bytes());
-        }
-        hasher
-            .finalize()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect()
-    }
-}
-
-pub(super) fn read_text(root: &Path, relative: &Path) -> Result<String, PackageError> {
-    let path = root.join(relative);
-    let target = contained_path(root, &path)?;
-    let metadata = fs::metadata(&target).map_err(|source| io_error(&path, source))?;
-    if !metadata.is_file() {
-        return Err(invalid(&path, "expected a regular file"));
-    }
-    let file = fs::File::open(target).map_err(|source| io_error(&path, source))?;
-    let mut bytes = Vec::new();
-    // 多读一个字节区分恰好达到上限和超限，文件增长时仍受读取上限约束。
-    file.take(MAX_TEXT_BYTES as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|source| io_error(&path, source))?;
-    if bytes.len() > MAX_TEXT_BYTES {
-        return Err(invalid(
-            &path,
-            format_args!("file exceeds maximum size of {MAX_TEXT_BYTES} bytes"),
-        ));
-    }
-    String::from_utf8(bytes).map_err(|source| {
-        io_error(
-            &path,
-            io::Error::new(io::ErrorKind::InvalidData, source.utf8_error()),
-        )
-    })
 }
 
 fn canonical_directory(path: &Path) -> Result<PathBuf, PackageError> {
     platform_canonical_directory(path).map_err(|error| map_containment_error(path, error))
 }
 
-struct PackageLayout {
-    manifest: Manifest,
-    scene_id: Id,
-    title_key: String,
-    entry_path: PathBuf,
+struct PackageLayout<'a> {
+    manifest: &'a Manifest,
+    scene: &'a SceneDecl,
     world_file: PathBuf,
     layout_file: PathBuf,
     anchors_file: PathBuf,
@@ -883,13 +801,13 @@ struct PackageLayout {
     has_anchors: bool,
 }
 
-impl PackageLayout {
+impl PackageLayout<'_> {
     fn managed_paths(&self) -> Vec<PathBuf> {
         let mut paths = Vec::with_capacity(self.locale_files.len() + 5);
         paths.push(PathBuf::from(MANIFEST_FILE));
         paths.extend(self.locale_files.iter().map(|file| file.relative.clone()));
         paths.push(self.world_file.clone());
-        paths.push(self.entry_path.clone());
+        paths.push(self.scene.entry_path.clone());
         if self.has_layout {
             paths.push(self.layout_file.clone());
         }
@@ -900,16 +818,12 @@ impl PackageLayout {
     }
 }
 
-fn collect_layout(
-    files: &mut PackageFiles<'_>,
-    requested: Option<&Id>,
-) -> Result<PackageLayout, PackageError> {
-    let root = files.root;
-    let manifest = Manifest::parse(
-        root.join(MANIFEST_FILE),
-        files.text(Path::new(MANIFEST_FILE))?,
-    )?;
-    let (scene_id, title_key, directory, entry_path) = selected_scene(root, &manifest, requested)?;
+fn collect_layout<'a>(
+    root: &Path,
+    manifest: &'a Manifest,
+    scene: &'a SceneDecl,
+) -> Result<PackageLayout<'a>, PackageError> {
+    let directory = &scene.directory;
     let locale_dir = directory.join(LOCALE_DIR);
     let locales = catalogs::locale_files(root, &locale_dir)?;
     if let Some(error) = locales.diagnostics.into_iter().next() {
@@ -923,9 +837,7 @@ fn collect_layout(
         manifest.api_version >= ANCHORS_API_VERSION && optional_file(&root.join(&anchors_file))?;
     Ok(PackageLayout {
         manifest,
-        scene_id,
-        title_key,
-        entry_path,
+        scene,
         world_file,
         layout_file,
         anchors_file,
@@ -933,30 +845,6 @@ fn collect_layout(
         has_layout,
         has_anchors,
     })
-}
-
-fn selected_scene(
-    root: &Path,
-    manifest: &Manifest,
-    requested: Option<&Id>,
-) -> Result<(Id, String, PathBuf, PathBuf), PackageError> {
-    let manifest_path = root.join(MANIFEST_FILE);
-    let manifest_path = manifest_path.as_path();
-    let scene_id = match requested {
-        Some(scene) => scene.clone(),
-        None => manifest.default_scene.clone(),
-    };
-    let scene = manifest
-        .scenes
-        .iter()
-        .find(|scene| scene.id == scene_id)
-        .ok_or_else(|| invalid(manifest_path, format_args!("unknown scene {scene_id}")))?;
-    Ok((
-        scene.id.clone(),
-        scene.title_key.clone(),
-        scene.directory.clone(),
-        scene.entry_path.clone(),
-    ))
 }
 
 fn optional_file(path: &Path) -> Result<bool, PackageError> {
@@ -970,13 +858,12 @@ fn optional_file(path: &Path) -> Result<bool, PackageError> {
 /// # Errors
 /// 清单无效、受管布局非法或文件无法读取时返回带来源路径的诊断。
 pub fn source_digest(path: &Path, scene: Option<&Id>) -> Result<String, PackageError> {
-    let root = canonical_directory(path)?;
-    let mut files = PackageFiles::new(&root);
-    let layout = collect_layout(&mut files, scene)?;
-    for relative in layout.managed_paths() {
-        files.text(&relative)?;
-    }
-    Ok(files.digest())
+    with_scene(path, scene, |files, layout| {
+        for relative in layout.managed_paths() {
+            files.text(&relative)?;
+        }
+        Ok(files.digest())
+    })
 }
 
 pub(super) fn contained_path(root: &Path, path: &Path) -> Result<PathBuf, PackageError> {

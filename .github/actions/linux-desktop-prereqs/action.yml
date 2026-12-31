@@ -34,6 +34,6 @@ runs:
         printf 'packages=%s\n' "$packages" >> "$GITHUB_OUTPUT"
 
     - if: ${{ steps.check.outputs.packages != '' }}
-      uses: Aoidos-Games/aoidos-kit/.github/actions/linux-apt-install@c873ef88fa177018340c0022f6386b0d2dccd56d
+      uses: Yuki-Nagori/yuki-kit/.github/actions/linux-apt-install@062d71e5af5fd088141829ed5a54e9a0571c85ff
       with:
         packages: ${{ steps.check.outputs.packages }}

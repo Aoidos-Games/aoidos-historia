@@ -1,0 +1,47 @@
+name: Cache a locked Luau tool
+description: 缓存 Historia 按宿主或发布包摘要安装的脚本工具，交由 xtask 校验二进制
+inputs:
+  tool:
+    description: stylua、luau-lsp 或 luau
+    required: true
+  mode:
+    description: restore 或 save
+    default: restore
+  cache-hit:
+    description: 恢复步骤的精确命中状态
+    default: ""
+outputs:
+  cache-hit:
+    description: 是否精确命中
+    value: ${{ steps.cache.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - id: asset
+      shell: bash
+      env:
+        TOOL: ${{ inputs.tool }}
+        LOCK: ${{ hashFiles('crates/xtask/src/tools/lock.rs') }}
+      run: |
+        set -euo pipefail
+        case "$TOOL" in
+          stylua|luau-lsp|luau) ;;
+          *) echo "::error::Unknown Luau tool"; exit 1 ;;
+        esac
+        [[ -n "$LOCK" ]]
+        host="$RUNNER_OS-$RUNNER_ARCH"
+        if [[ "$RUNNER_OS" == Linux ]]; then
+          source /etc/os-release
+          host+="-$ID-$VERSION_ID"
+        fi
+        echo "key=historia-luau-v1-$host-$TOOL-$LOCK" >> "$GITHUB_OUTPUT"
+
+    # .complete 存放二进制摘要，安装目录由 xtask 按工具身份确定。
+    - id: cache
+      uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
+      with:
+        mode: ${{ inputs.mode }}
+        key: ${{ steps.asset.outputs.key }}
+        path: .toolchain/tools/${{ inputs.tool }}
+        cache-hit: ${{ inputs.cache-hit }}
+        ready: ${{ hashFiles(format('.toolchain/tools/{0}/*/.complete', inputs.tool)) != '' }}

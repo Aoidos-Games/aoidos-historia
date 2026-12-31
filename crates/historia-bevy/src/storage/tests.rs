@@ -9,19 +9,15 @@ use historia_core::{
     Rules, Schedule, Session, TriggerRules, World,
 };
 
-use crate::test_support::Scratch;
+use yuki_platform::staging::Staging;
 
 use super::*;
-
-fn new_scratch() -> Scratch {
-    Scratch::new("historia-saves").expect("create test directory")
-}
 
 trait StorageExt {
     fn storage(&self) -> Storage;
 }
 
-impl StorageExt for Scratch {
+impl StorageExt for Staging {
     fn storage(&self) -> Storage {
         Storage::new(self.path().join("我的存档"))
     }
@@ -156,7 +152,8 @@ fn edit_sql(storage: &Storage, sql: &str) {
 
 #[test]
 fn saves_pending_choice_and_resumes_the_same_path() {
-    let scratch = new_scratch();
+    let scratch =
+        Staging::create(&std::env::temp_dir(), "historia-saves").expect("create test directory");
     let storage = scratch.storage();
     for slot in Slot::ALL {
         assert_eq!(storage.summary(slot).expect("read empty slot"), None);
@@ -194,7 +191,8 @@ fn saves_pending_choice_and_resumes_the_same_path() {
 
 #[test]
 fn rolls_back_all_tables_after_timeline_write_failure_and_allows_retry() {
-    let scratch = new_scratch();
+    let scratch =
+        Staging::create(&std::env::temp_dir(), "historia-saves").expect("create test directory");
     let storage = scratch.storage();
     let mut session = awaiting_choice();
     let original_checkpoint = session.checkpoint();
@@ -234,7 +232,8 @@ fn rolls_back_all_tables_after_timeline_write_failure_and_allows_retry() {
 
 #[test]
 fn only_one_writer_can_commit_the_same_slot_revision() {
-    let scratch = new_scratch();
+    let scratch =
+        Staging::create(&std::env::temp_dir(), "historia-saves").expect("create test directory");
     let storage = scratch.storage();
     let checkpoint = awaiting_choice().checkpoint();
     let initial = storage
@@ -266,10 +265,11 @@ fn only_one_writer_can_commit_the_same_slot_revision() {
 
 #[test]
 fn round_trips_and_clears_package_source_hint() {
-    let scratch = new_scratch();
+    let scratch =
+        Staging::create(&std::env::temp_dir(), "historia-saves").expect("create test directory");
     let storage = scratch.storage();
     let checkpoint = awaiting_choice().checkpoint();
-    let source = scratch.0.join("外部剧本 package");
+    let source = scratch.path().join("外部剧本 package");
     let mut initial = request(checkpoint.clone());
     initial.source_hint = Some(source.clone());
     let saved = storage.save(initial).expect("save a package path hint");
@@ -289,10 +289,11 @@ fn omits_non_utf8_package_source_hint() {
     use std::ffi::OsString;
     use std::os::unix::ffi::OsStringExt;
 
-    let scratch = new_scratch();
+    let scratch =
+        Staging::create(&std::env::temp_dir(), "historia-saves").expect("create test directory");
     let storage = scratch.storage();
     let mut pending = request(awaiting_choice().checkpoint());
-    pending.source_hint = Some(scratch.0.join(OsString::from_vec(vec![0xff])));
+    pending.source_hint = Some(scratch.path().join(OsString::from_vec(vec![0xff])));
     let saved = storage
         .save(pending)
         .expect("save despite a non-UTF-8 path");
@@ -302,7 +303,8 @@ fn omits_non_utf8_package_source_hint() {
 
 #[test]
 fn round_trips_save_time_at_sqlite_integer_limit() {
-    let scratch = new_scratch();
+    let scratch =
+        Staging::create(&std::env::temp_dir(), "historia-saves").expect("create test directory");
     let storage = scratch.storage();
     fs::create_dir_all(&storage.directory).expect("create save directory");
     let path = storage.slot_path(Slot::One);
@@ -339,7 +341,8 @@ fn round_trips_save_time_at_sqlite_integer_limit() {
 
 #[test]
 fn retries_initial_save_after_database_initialization_rolls_back() {
-    let scratch = new_scratch();
+    let scratch =
+        Staging::create(&std::env::temp_dir(), "historia-saves").expect("create test directory");
     let storage = scratch.storage();
     let checkpoint = awaiting_choice().checkpoint();
     let mut invalid = request(checkpoint.clone());
@@ -357,7 +360,8 @@ fn retries_initial_save_after_database_initialization_rolls_back() {
 
 #[test]
 fn replaces_tail_when_overwriting_from_an_earlier_branch() {
-    let scratch = new_scratch();
+    let scratch =
+        Staging::create(&std::env::temp_dir(), "historia-saves").expect("create test directory");
     let storage = scratch.storage();
     let mut session = awaiting_choice();
     let mut branch = session.checkpoint();
@@ -383,7 +387,8 @@ fn replaces_tail_when_overwriting_from_an_earlier_branch() {
 
 #[test]
 fn accepts_checkpoint_payload_before_random_state_and_preserves_current_rng() {
-    let scratch = new_scratch();
+    let scratch =
+        Staging::create(&std::env::temp_dir(), "historia-saves").expect("create test directory");
     let storage = scratch.storage();
     let checkpoint = awaiting_choice().checkpoint();
     let mut with_rng = checkpoint.clone();
@@ -414,7 +419,8 @@ fn accepts_checkpoint_payload_before_random_state_and_preserves_current_rng() {
 
 #[test]
 fn rejects_bad_and_unsupported_slot_files_without_rewriting_them() {
-    let scratch = new_scratch();
+    let scratch =
+        Staging::create(&std::env::temp_dir(), "historia-saves").expect("create test directory");
     let storage = scratch.storage();
     fs::create_dir_all(&storage.directory).expect("create save directory");
     let path = storage.slot_path(Slot::One);
@@ -504,7 +510,8 @@ fn rejects_bad_and_unsupported_slot_files_without_rewriting_them() {
 
 #[test]
 fn rejects_v1_schema_without_scenario_scene_as_unsupported() {
-    let scratch = new_scratch();
+    let scratch =
+        Staging::create(&std::env::temp_dir(), "historia-saves").expect("create test directory");
     let storage = scratch.storage();
     fs::create_dir_all(&storage.directory).expect("create save directory");
     let path = storage.slot_path(Slot::One);

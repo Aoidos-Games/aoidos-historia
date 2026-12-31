@@ -1,6 +1,7 @@
 use super::*;
 use historia_core::{MAX_EVENTS_PER_INTENT, QueuedEventCheckpoint, SessionCheckpoint};
 use std::fmt::Write as _;
+use yuki_platform::staging::Staging;
 
 fn ferry_scenario() -> Scenario {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -175,8 +176,9 @@ fn same_minute_scenario(window: &str, command: &str) -> Scenario {
 }
 
 fn checkpoint_scenario(anchors: &str, world: &str, labels: &str, source: &str) -> Scenario {
-    let scratch = new_scratch();
-    let root = package(&scratch.0);
+    let scratch = Staging::create(&std::env::temp_dir(), "historia package test")
+        .expect("create test directory");
+    let root = package(scratch.path());
     set_api(&root, 3);
     fs::write(scene_root(&root).join(ANCHORS_FILE), anchors).expect("write anchors");
     fs::write(scene_root(&root).join(WORLD_FILE), world).expect("write world");

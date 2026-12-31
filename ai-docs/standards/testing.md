@@ -11,6 +11,7 @@ tests/
 
 - 单元测试优先放在独立的 `module/tests.rs`（crate 根放在 `tests.rs`）；小型二进制入口或单文件自包含模块可使用内联 `#[cfg(test)]`（当前如 `crates/historia-bevy/src/main.rs`、`crates/historia-luau/src/locale.rs`、`crates/xtask/src/main.rs`），但其行数会随源文件计入覆盖率统计。根 `tests/rust/` 的 `.rs` 文件由拥有该契约的 crate 在 `[[test]]` 显式注册。
 - 综合剧本测试从实际包加载器和真实 VM 执行 `tests/luau/` 中的包，测试路径以 Cargo 源码目录或运行器根目录解析。独立用例拥有自己的临时目录、种子和状态；涉及临时目录或子进程树的测试必须使用 RAII `Drop` 守卫与唯一计数命名，避免提前返回或 panic 残留脏目录。测试顺序、主机时间、语言和外部环境保持无关。[Rust 测试组织](https://doc.rust-lang.org/book/ch11-03-test-organization.html)
+- 剧本、工坊和桌面测试用 `yuki_platform::staging::Staging` 分配并清理临时目录。需要复制并修改场景原件时，使用 [ScenarioPackage](../../tests/rust/fixtures/scenario_package.rs) 在独立副本里按场景替换文本。
 - **Miri 隔离门控**：`historia-core` 与 `xtask` 纳入 `cargo ub-check`（Miri）检查。凡是触发宿主 syscall（`Path::canonicalize`、子进程、文件锁、环境变量写入、真实目录遍历等）的单测必须标注 `#[cfg(not(miri))]`，并同步门控仅由其使用的 `use` 导入，避免 Miri 编译期触发 `-D warnings`。
 
 ## 断言质量与行为覆盖

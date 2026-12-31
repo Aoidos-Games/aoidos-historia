@@ -40,11 +40,7 @@ const DEFAULT_CATALOG: &str = r#"
 "option.leave" = "离开"
 "#;
 
-use crate::test_support::Scratch;
-
-fn new_scratch() -> Scratch {
-    Scratch::new("historia-package-test").expect("create test directory")
-}
+use yuki_platform::staging::Staging;
 
 pub(super) const SCENE_ID: &str = "main";
 pub(super) const SCENE_ENTRY: &str = "scenes/main/script files/main.luau";
@@ -90,8 +86,9 @@ fn package(parent: &Path) -> PathBuf {
 
 #[test]
 fn loads_nested_entry_and_resolves_catalogs() {
-    let scratch = new_scratch();
-    let root = package(&scratch.0);
+    let scratch = Staging::create(&std::env::temp_dir(), "historia package test")
+        .expect("create test directory");
+    let root = package(scratch.path());
     let translation = r#"
 [messages]
 "scene.title" = "Scenario"
@@ -124,8 +121,9 @@ fn loads_nested_entry_and_resolves_catalogs() {
 
 #[test]
 fn all_package_readers_agree_on_the_scene_digest() {
-    let scratch = new_scratch();
-    let root = package(&scratch.0);
+    let scratch = Staging::create(&std::env::temp_dir(), "historia package test")
+        .expect("create test directory");
+    let root = package(scratch.path());
     let scenario = load(&root).expect("load runtime package");
     let (authoring, _) = load_with_sources(&root, None).expect("load authoring sources");
     let digest = source_digest(&root, None).expect("hash source files");
@@ -135,8 +133,9 @@ fn all_package_readers_agree_on_the_scene_digest() {
 
 #[test]
 fn normalizes_locale_aliases_for_manifest_catalogs_and_lookup() {
-    let scratch = new_scratch();
-    let root = package(&scratch.0);
+    let scratch = Staging::create(&std::env::temp_dir(), "historia package test")
+        .expect("create test directory");
+    let root = package(scratch.path());
     let manifest = fs::read_to_string(root.join(MANIFEST_FILE)).expect("read manifest");
     fs::write(
         root.join(MANIFEST_FILE),
@@ -177,8 +176,9 @@ fn normalizes_locale_aliases_for_manifest_catalogs_and_lookup() {
 
 #[test]
 fn locale_hierarchy_routes_chinese_regions_without_english_sibling_fallback() {
-    let scratch = new_scratch();
-    let root = package(&scratch.0);
+    let scratch = Staging::create(&std::env::temp_dir(), "historia package test")
+        .expect("create test directory");
+    let root = package(scratch.path());
     for (locale, title) in [
         ("zh.toml", "通用中文"),
         ("zh-Hans.toml", "简体中文"),
@@ -203,7 +203,7 @@ fn locale_hierarchy_routes_chinese_regions_without_english_sibling_fallback() {
     }
 
     let scenario = load(&root).expect("load package with locale hierarchy");
-    let discovered = discover(&scratch.0).expect("discover package");
+    let discovered = discover(scratch.path()).expect("discover package");
     let [Ok(summary)] = discovered.as_slice() else {
         panic!("unexpected discovery results: {discovered:?}");
     };
@@ -250,10 +250,11 @@ fn locale_hierarchy_routes_chinese_regions_without_english_sibling_fallback() {
 
 #[test]
 fn falls_back_to_declared_package_locale_when_shared_english_key_is_missing() {
-    let scratch = new_scratch();
-    let root = package(&scratch.0);
+    let scratch = Staging::create(&std::env::temp_dir(), "historia package test")
+        .expect("create test directory");
+    let root = package(scratch.path());
     let loaded = load(&root).expect("load package without English catalog");
-    let found = discover(&scratch.0).expect("discover package without English catalog");
+    let found = discover(scratch.path()).expect("discover package without English catalog");
     let [Ok(summary)] = found.as_slice() else {
         panic!("unexpected discovery results: {found:?}");
     };
@@ -264,8 +265,9 @@ fn falls_back_to_declared_package_locale_when_shared_english_key_is_missing() {
 
 #[test]
 fn rejects_locale_files_that_collide_after_normalization() {
-    let scratch = new_scratch();
-    let root = package(&scratch.0);
+    let scratch = Staging::create(&std::env::temp_dir(), "historia package test")
+        .expect("create test directory");
+    let root = package(scratch.path());
     fs::write(
         scene_root(&root).join("locales/en-US.toml"),
         "[messages]\n\"scene.title\" = \"Scenario\"\n",
@@ -281,8 +283,9 @@ fn rejects_locale_files_that_collide_after_normalization() {
 
 #[test]
 fn discovery_reports_locale_collisions_and_malformed_files_without_title_keys() {
-    let scratch = new_scratch();
-    let root = package(&scratch.0);
+    let scratch = Staging::create(&std::env::temp_dir(), "historia package test")
+        .expect("create test directory");
+    let root = package(scratch.path());
     fs::write(
         scene_root(&root).join("locales/EN_us.toml"),
         "[messages]\n\"another.key\" = \"English\"\n",
@@ -291,7 +294,7 @@ fn discovery_reports_locale_collisions_and_malformed_files_without_title_keys() 
     fs::write(scene_root(&root).join("locales/en-US.toml"), "[messages\n")
         .expect("write malformed colliding catalog");
 
-    let found = discover(&scratch.0).expect("discover package");
+    let found = discover(scratch.path()).expect("discover package");
     let [Ok(summary)] = found.as_slice() else {
         panic!("unexpected discovery results: {found:?}");
     };
@@ -312,14 +315,15 @@ fn discovery_reports_locale_collisions_and_malformed_files_without_title_keys() 
 
 #[test]
 fn discovers_manifests_without_reading_package_content_and_isolates_errors() {
-    let scratch = new_scratch();
+    let scratch = Staging::create(&std::env::temp_dir(), "historia package test")
+        .expect("create test directory");
     for (name, version) in [
         ("a-copy", "1.0.0"),
         ("b-version", "2.0.0"),
         ("c-copy", "1.0.0"),
         ("d-incompatible", "3.0.0"),
     ] {
-        let root = scratch.0.join(name);
+        let root = scratch.path().join(name);
         fs::create_dir(&root).expect("create package directory");
         let manifest = manifest(version, "scenes/main/main.luau");
         let manifest = if name == "d-incompatible" {
@@ -329,9 +333,9 @@ fn discovers_manifests_without_reading_package_content_and_isolates_errors() {
         };
         fs::write(root.join(MANIFEST_FILE), manifest).expect("write manifest");
     }
-    fs::write(scratch.0.join("README.md"), "ignored").expect("write unrelated file");
+    fs::write(scratch.path().join("README.md"), "ignored").expect("write unrelated file");
 
-    let found = discover(&scratch.0).expect("scan package root");
+    let found = discover(scratch.path()).expect("scan package root");
     let [Err(first), Ok(other), Err(last), Err(incompatible)] = found.as_slice() else {
         panic!("unexpected discovery results: {found:?}");
     };
@@ -357,8 +361,9 @@ fn discovers_manifests_without_reading_package_content_and_isolates_errors() {
 
 #[test]
 fn rejects_invalid_manifest_and_non_utf8_entry() {
-    let scratch = new_scratch();
-    let root = package(&scratch.0);
+    let scratch = Staging::create(&std::env::temp_dir(), "historia package test")
+        .expect("create test directory");
+    let root = package(scratch.path());
     let manifest_path = root.join(MANIFEST_FILE);
     for (manifest, detail) in [
         (manifest("1.0.0", "../escape.luau"), "relative .luau"),
@@ -398,8 +403,9 @@ fn rejects_invalid_manifest_and_non_utf8_entry() {
 
 #[test]
 fn limits_file_size_before_utf8_validation() {
-    let scratch = new_scratch();
-    let root = package(&scratch.0);
+    let scratch = Staging::create(&std::env::temp_dir(), "historia package test")
+        .expect("create test directory");
+    let root = package(scratch.path());
     let entry = scene_root(&root).join("script files/main.luau");
     let mut bytes = vec![b' '; MAX_TEXT_BYTES];
     fs::write(&entry, &bytes).expect("write source at size limit");
@@ -416,8 +422,9 @@ fn limits_file_size_before_utf8_validation() {
 
 #[test]
 fn validates_toml_ids_and_domain_references() {
-    let scratch = new_scratch();
-    let root = package(&scratch.0);
+    let scratch = Staging::create(&std::env::temp_dir(), "historia package test")
+        .expect("create test directory");
+    let root = package(scratch.path());
     let world = scene_root(&root).join("world.toml");
 
     fs::write(
@@ -448,8 +455,9 @@ fn validates_toml_ids_and_domain_references() {
 
 #[test]
 fn requires_default_messages_for_every_choice_and_option() {
-    let scratch = new_scratch();
-    let root = package(&scratch.0);
+    let scratch = Staging::create(&std::env::temp_dir(), "historia package test")
+        .expect("create test directory");
+    let root = package(scratch.path());
     let default = scene_root(&root).join("locales/zh-Hans.toml");
     for key in ["choice.reply", "option.leave"] {
         let assignment = format!("{key:?} =");
@@ -468,8 +476,9 @@ fn requires_default_messages_for_every_choice_and_option() {
 
 #[test]
 fn rejects_missing_and_invalid_translations() {
-    let scratch = new_scratch();
-    let root = package(&scratch.0);
+    let scratch = Staging::create(&std::env::temp_dir(), "historia package test")
+        .expect("create test directory");
+    let root = package(scratch.path());
     let default = scene_root(&root).join("locales/zh-Hans.toml");
     fs::remove_file(&default).expect("remove default catalog");
     assert!(
@@ -513,10 +522,12 @@ fn rejects_missing_and_invalid_translations() {
 fn rejects_symlinks_leaving_the_package_or_discovery_root() {
     use std::os::unix::fs::symlink;
 
-    let scratch = new_scratch();
-    let outside = new_scratch();
-    let root = package(&scratch.0);
-    let outside_package = package(&outside.0);
+    let scratch = Staging::create(&std::env::temp_dir(), "historia package test")
+        .expect("create test directory");
+    let outside = Staging::create(&std::env::temp_dir(), "historia package test")
+        .expect("create test directory");
+    let root = package(scratch.path());
+    let outside_package = package(outside.path());
     let entry = root
         .canonicalize()
         .expect("resolve package root")
@@ -528,9 +539,9 @@ fn rejects_symlinks_leaving_the_package_or_discovery_root() {
         if path == entry && detail.contains("outside"))
     );
 
-    let link = scratch.0.join("linked package");
+    let link = scratch.path().join("linked package");
     symlink(outside_package, &link).expect("create escaped discovery directory");
-    let found = discover(&scratch.0).expect("scan package root");
+    let found = discover(scratch.path()).expect("scan package root");
     assert!(
         matches!(found.as_slice(), [Err(PackageError::Invalid { path, detail }), Ok(_)]
         if path.ends_with("linked package") && detail.contains("outside"))
@@ -539,8 +550,9 @@ fn rejects_symlinks_leaving_the_package_or_discovery_root() {
 
 #[test]
 fn multi_scene_package_keeps_isolated_worlds_and_digests() {
-    let scratch = new_scratch();
-    let root = scratch.0.join("verification");
+    let scratch = Staging::create(&std::env::temp_dir(), "historia package test")
+        .expect("create test directory");
+    let root = scratch.path().join("verification");
     for (scene, protagonist, title) in [("ferry", "visitor", "渡口"), ("letter", "courier", "来信")]
     {
         let scene_dir = root.join("scenes").join(scene);
@@ -603,7 +615,7 @@ entry = "scenes/letter/main.luau"
         loaded.content_digest()
     );
 
-    let discovered = discover(&scratch.0).expect("discover scenes");
+    let discovered = discover(scratch.path()).expect("discover scenes");
     let mut ids = discovered
         .into_iter()
         .map(|result| result.expect("scene summary"))
@@ -611,13 +623,33 @@ entry = "scenes/letter/main.luau"
         .collect::<Vec<_>>();
     ids.sort();
     assert_eq!(ids, ["ferry".to_owned(), "letter".to_owned()]);
-    assert_eq!(load_all(&root).expect("load every scene").len(), 2);
+    let batch = load_all(&root).expect("load every scene");
+    assert_eq!(batch.len(), 2);
+    for (actual, expected) in batch.iter().zip([&loaded, &letter]) {
+        assert_eq!(actual.scene_id, expected.scene_id);
+        assert_eq!(actual.content_digest(), expected.content_digest());
+        assert_eq!(actual.source, expected.source);
+    }
+
+    let missing = Path::new("scenes/letter/main.luau");
+    fs::remove_file(root.join(missing)).expect("remove second entry");
+    let failure = load_all(&root).expect_err("missing second entry must reject the batch");
+    assert!(
+        matches!(&failure, PackageError::Io { path, source }
+            if path.ends_with(missing) && source.kind() == io::ErrorKind::NotFound),
+        "应报告第二个场景缺失的入口文件，实际为 {failure}"
+    );
+    assert_eq!(
+        load(&root).expect("first scene is intact").content_digest(),
+        loaded.content_digest()
+    );
 }
 
 #[test]
 fn rejects_legacy_flat_schema_1_with_migration_guidance() {
-    let scratch = new_scratch();
-    let root = scratch.0.join("legacy-flat");
+    let scratch = Staging::create(&std::env::temp_dir(), "historia package test")
+        .expect("create test directory");
+    let root = scratch.path().join("legacy-flat");
     fs::create_dir(&root).expect("create package directory");
     fs::write(
         root.join(MANIFEST_FILE),

@@ -1,4 +1,4 @@
-//! 复用 `aoidos-xtask::metadata` 调用并解析 `cargo metadata`。
+//! 复用 `yuki-xtask::metadata` 调用并解析 `cargo metadata`。
 
 use std::process::Command;
 

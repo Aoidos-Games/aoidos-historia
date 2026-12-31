@@ -5,6 +5,7 @@ use super::*;
 pub(super) use super::{managed_path, scene_root};
 use crate::{Script, ScriptPhase};
 use historia_core::{ApplyError, Intent, Phase};
+use yuki_platform::staging::Staging;
 
 const ANCHORS: &str = r#"
 [[anchor]]
@@ -58,8 +59,9 @@ fn assert_anchor_error(root: &Path, detail: &str) {
 
 #[test]
 fn only_v3_manages_anchor_source_and_hashes_its_original_bytes() {
-    let scratch = new_scratch();
-    let root = package(&scratch.0);
+    let scratch = Staging::create(&std::env::temp_dir(), "historia package test")
+        .expect("create test directory");
+    let root = package(scratch.path());
     fs::write(scene_root(&root).join(WORLD_FILE), world()).expect("write anchor world");
     let path = scene_root(&root).join(ANCHORS_FILE);
     for version in [1, 2] {
@@ -135,8 +137,9 @@ fn only_v3_manages_anchor_source_and_hashes_its_original_bytes() {
 
 #[test]
 fn story_advance_crosses_silent_boundaries_and_keeps_the_offer_eligible() {
-    let scratch = new_scratch();
-    let root = package(&scratch.0);
+    let scratch = Staging::create(&std::env::temp_dir(), "historia package test")
+        .expect("create test directory");
+    let root = package(scratch.path());
     set_api(&root, 3);
     fs::write(scene_root(&root).join(ANCHORS_FILE), ANCHORS).expect("write anchors");
     let mut scheduled = world()
@@ -204,8 +207,9 @@ fn story_advance_crosses_silent_boundaries_and_keeps_the_offer_eligible() {
 
 #[test]
 fn story_advance_stops_at_the_moment_from_an_expired_anchor() {
-    let scratch = new_scratch();
-    let root = package(&scratch.0);
+    let scratch = Staging::create(&std::env::temp_dir(), "historia package test")
+        .expect("create test directory");
+    let root = package(scratch.path());
     set_api(&root, 3);
     fs::write(scene_root(&root).join(ANCHORS_FILE), ANCHORS).expect("write anchors");
     fs::write(
@@ -243,8 +247,9 @@ fn story_advance_stops_at_the_moment_from_an_expired_anchor() {
 
 #[test]
 fn new_world_conditions_require_v3_in_conditional_and_random_rules() {
-    let scratch = new_scratch();
-    let root = package(&scratch.0);
+    let scratch = Staging::create(&std::env::temp_dir(), "historia package test")
+        .expect("create test directory");
+    let root = package(scratch.path());
     for rule in [
         "[[conditional]]\nid = \"ready\"\nevent = \"arrive\"",
         "[[random.next]]\nweight = 1\nevent = \"arrive\"",
@@ -274,8 +279,9 @@ fn new_world_conditions_require_v3_in_conditional_and_random_rules() {
 
 #[test]
 fn any_and_not_conditions_require_api_version_four_in_world_and_anchors() {
-    let scratch = new_scratch();
-    let root = package(&scratch.0);
+    let scratch = Staging::create(&std::env::temp_dir(), "historia package test")
+        .expect("create test directory");
+    let root = package(scratch.path());
     let any_cond = r#"{ kind = "any", conditions = [{ kind = "fact_is", fact = "ready", value = true }, { kind = "fact_at_least", fact = "visits", minimum = 2 }] }"#;
     let not_cond =
         r#"{ kind = "not", condition = { kind = "fact_is", fact = "ready", value = true } }"#;
@@ -377,8 +383,9 @@ fn any_and_not_conditions_require_api_version_four_in_world_and_anchors() {
 
 #[test]
 fn anchors_require_known_choices_outcomes_catalog_keys_and_valid_windows() {
-    let scratch = new_scratch();
-    let root = package(&scratch.0);
+    let scratch = Staging::create(&std::env::temp_dir(), "historia package test")
+        .expect("create test directory");
+    let root = package(scratch.path());
     set_api(&root, 3);
     fs::write(scene_root(&root).join(WORLD_FILE), world()).expect("write anchor world");
     let path = scene_root(&root).join(ANCHORS_FILE);
@@ -497,8 +504,9 @@ fn anchors_require_known_choices_outcomes_catalog_keys_and_valid_windows() {
 
 #[test]
 fn validates_evidence_and_accepts_explicit_drafts() {
-    let scratch = new_scratch();
-    let root = package(&scratch.0);
+    let scratch = Staging::create(&std::env::temp_dir(), "historia package test")
+        .expect("create test directory");
+    let root = package(scratch.path());
     set_api(&root, 3);
     fs::write(scene_root(&root).join(WORLD_FILE), world()).expect("write anchor world");
     let path = scene_root(&root).join(ANCHORS_FILE);
@@ -538,8 +546,9 @@ fn validates_evidence_and_accepts_explicit_drafts() {
 
 #[test]
 fn rejects_world_collisions_and_direct_dispatch_of_outcome_events() {
-    let scratch = new_scratch();
-    let root = package(&scratch.0);
+    let scratch = Staging::create(&std::env::temp_dir(), "historia package test")
+        .expect("create test directory");
+    let root = package(scratch.path());
     set_api(&root, 3);
     fs::write(scene_root(&root).join(ANCHORS_FILE), ANCHORS).expect("write anchors");
     for (world, expected) in [
@@ -577,8 +586,9 @@ fn rejects_world_collisions_and_direct_dispatch_of_outcome_events() {
 
 #[test]
 fn anchors_cannot_share_choice_offer_or_outcome_control() {
-    let scratch = new_scratch();
-    let root = package(&scratch.0);
+    let scratch = Staging::create(&std::env::temp_dir(), "historia package test")
+        .expect("create test directory");
+    let root = package(scratch.path());
     set_api(&root, 3);
     fs::write(
         scene_root(&root).join(WORLD_FILE),
@@ -612,8 +622,9 @@ fn anchors_cannot_share_choice_offer_or_outcome_control() {
 
 #[test]
 fn luau_cannot_write_or_dispatch_managed_anchor_state() {
-    let scratch = new_scratch();
-    let root = package(&scratch.0);
+    let scratch = Staging::create(&std::env::temp_dir(), "historia package test")
+        .expect("create test directory");
+    let root = package(scratch.path());
     set_api(&root, 4);
     fs::write(
         scene_root(&root).join(WORLD_FILE),

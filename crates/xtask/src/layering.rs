@@ -1,5 +1,8 @@
 //! 复用 `yuki-xtask::layering` 检查 workspace 分层，并补充本仓专属的桌面/工坊约束。
 
+use std::collections::BTreeMap;
+
+use serde_json::Value;
 use yuki_xtask::layering::{LayerSpec, LayeringPolicy};
 
 use crate::command;
@@ -55,6 +58,7 @@ pub(crate) fn check(project: &Project) -> crate::Result {
     let workspace = yuki_xtask::metadata::parse_workspace_metadata(&resolved)?;
     yuki_xtask::layering::validate_metadata_with_resolved(&workspace, &resolved, &POLICY)
         .map_err(|error| format!("Cargo 分层检查失败：\n{error}"))?;
+    validate_kit_sources(&resolved).map_err(|error| format!("Cargo 分层检查失败：\n{error}"))?;
     validate_historia_rules(&workspace)
         .map_err(|error| format!("Cargo 分层检查失败：\n{error}"))?;
     if workspace
@@ -67,10 +71,86 @@ pub(crate) fn check(project: &Project) -> crate::Result {
     Ok(())
 }
 
+// 直接依赖和传递依赖必须复用同一个 Cargo 来源，否则同名类型和缓存会分裂。
+fn validate_kit_sources(resolved: &Value) -> Result<(), String> {
+    let packages = resolved["packages"]
+        .as_array()
+        .ok_or_else(|| "Cargo 元数据缺少 packages 数组".to_owned())?;
+    for (repository, names) in [
+        (
+            "https://github.com/Aoidos-Games/aoidos-kit",
+            ["aoidos-platform", "aoidos-foundation"],
+        ),
+        (
+            "https://github.com/Yuki-Nagori/yuki-kit",
+            ["yuki-platform", "yuki-xtask"],
+        ),
+    ] {
+        let mut sources = BTreeMap::new();
+        for package in packages {
+            let Some(name) = package["name"].as_str().filter(|name| names.contains(name)) else {
+                continue;
+            };
+            let source = package["source"].as_str().unwrap_or("本地路径");
+            if git_repository(source) != Some(repository) {
+                return Err(format!(
+                    "{name} 的来源为 {source}，应统一从 {repository} 解析，请检查直接和传递依赖"
+                ));
+            }
+            if let Some(previous) = sources.insert(name, source)
+                && previous != source
+            {
+                return Err(format!(
+                    "{name} 的直接依赖和传递依赖来源不同（{previous}、{source}），请统一 rev 并更新锁文件"
+                ));
+            }
+        }
+
+        let [first, second] = names;
+        let source_for = |name: &str| {
+            sources
+                .get(name)
+                .ok_or_else(|| format!("{name} 未从 {repository} 解析，请检查依赖声明和锁文件"))
+        };
+        let (left, right) = (source_for(first)?, source_for(second)?);
+        if left != right {
+            return Err(format!(
+                "{first}/{second} 的来源不同（{left}、{right}），请统一完整 rev/commit 并更新锁文件"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn git_repository(source: &str) -> Option<&str> {
+    let repository = source.strip_prefix("git+")?.split(['?', '#']).next()?;
+    Some(repository.strip_suffix(".git").unwrap_or(repository))
+}
+
 fn validate_historia_rules(metadata: &WorkspaceMetadata) -> Result<(), String> {
     let mut violations = Vec::new();
     for package in &metadata.packages {
         for dependency in &package.dependencies {
+            if package.name.starts_with("historia-") {
+                let allowed = match dependency.name.as_str() {
+                    "yuki-xtask" => false,
+                    "yuki-platform" => {
+                        matches!(
+                            package.name.as_str(),
+                            "historia-luau" | "historia-workshop" | "historia-bevy"
+                        ) && dependency.kind.as_deref() == Some("dev")
+                    }
+                    _ => true,
+                };
+                if !allowed {
+                    violations.push(format!(
+                        "禁止的直接依赖：{} -> {}（{}）：产品层仅允许 L2 至 L4 在开发依赖中直接引用 yuki-platform",
+                        package.name,
+                        dependency.name,
+                        dependency_description(dependency)
+                    ));
+                }
+            }
             if package.name == "historia-bevy"
                 && dependency.name == "historia-workshop"
                 && (!dependency.optional || dependency.kind.is_some())
@@ -138,8 +218,16 @@ fn validate_default_desktop(project: &Project) -> crate::Result {
         "--target",
         "all",
     ]))?;
-    let excluded = ["historia-workshop", "aoidos-foundation", "bevy_pbr"];
-    let tree = String::from_utf8(output.stdout)?;
+    validate_default_tree(&String::from_utf8(output.stdout)?)
+}
+
+fn validate_default_tree(tree: &str) -> crate::Result {
+    let excluded = [
+        "historia-workshop",
+        "aoidos-foundation",
+        "bevy_pbr",
+        "yuki-xtask",
+    ];
     if let Some(package) = tree
         .lines()
         .filter_map(|line| line.split_whitespace().next())

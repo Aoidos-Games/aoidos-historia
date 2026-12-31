@@ -32,7 +32,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@91ad94673447dcf4463fb9b5e417443d4750df52
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
           components: "rustfmt,clippy"
           restore-downloads: "false"

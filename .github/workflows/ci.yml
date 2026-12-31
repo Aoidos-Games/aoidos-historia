@@ -1,6 +1,6 @@
 # 按变更路径拆分门禁与 L1/L2 分层测试闭包。
 # 通用构建与缓存步骤复用 Yuki-Nagori/yuki-kit/.github/actions/*（锁定提交）；
-# 本仓仅保留产品专属的 changed-paths（路径分类与闭包）与 linux-desktop-prereqs（桌面系统前置）。
+# 本仓维护路径选择、脚本工具目录和桌面系统前置。
 # 纯 Markdown 和根目录 LICENSE 变更在启动路径选择器之前跳过。
 name: CI
 
@@ -53,7 +53,9 @@ jobs:
       test_packages_l2: ${{ steps.filter.outputs.test_packages_l2 }}
       needs_desktop_prereqs: ${{ steps.filter.outputs.needs_desktop_prereqs }}
       miri: ${{ steps.filter.outputs.miri }}
+      miri_packages: ${{ steps.filter.outputs.miri_packages }}
       sanitize_asan: ${{ steps.filter.outputs.sanitize_asan }}
+      asan_packages: ${{ steps.filter.outputs.asan_packages }}
       full_tests: ${{ steps.filter.outputs.full_tests }}
       changed_paths: ${{ steps.filter.outputs.changed_paths }}
       full_scope: ${{ steps.filter.outputs.full_scope }}
@@ -64,7 +66,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@91ad94673447dcf4463fb9b5e417443d4750df52
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@062d71e5af5fd088141829ed5a54e9a0571c85ff
 
       - id: filter
         uses: ./.github/actions/changed-paths
@@ -80,23 +82,22 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@91ad94673447dcf4463fb9b5e417443d4750df52
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
           components: "rustfmt"
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
           profile: ci-check
 
       - id: stylua-cache
         if: needs.changes.outputs.luau_format == 'true' || needs.changes.outputs.luau_format_all == 'true' || needs.changes.outputs.full_scope == 'true'
-        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: ./.github/actions/luau-tool-cache
         with:
           tool: stylua
-          lock-file: crates/xtask/src/tools/lock.rs
-          version-constant: STYLUA
 
-      - name: Bootstrap StyLua
+      - id: bootstrap-stylua
+        name: Bootstrap StyLua
         if: needs.changes.outputs.luau_format == 'true' || needs.changes.outputs.luau_format_all == 'true' || needs.changes.outputs.full_scope == 'true'
         shell: bash
         run: cargo bootstrap stylua
@@ -108,12 +109,10 @@ jobs:
           HISTORIA_FORCE_FULL: ${{ needs.changes.outputs.full_scope }}
         run: cargo format --changed --check
 
-      - if: ${{ !cancelled() && (needs.changes.outputs.luau_format == 'true' || needs.changes.outputs.luau_format_all == 'true' || needs.changes.outputs.full_scope == 'true') }}
-        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+      - if: ${{ !cancelled() && steps.bootstrap-stylua.outcome == 'success' }}
+        uses: ./.github/actions/luau-tool-cache
         with:
           tool: stylua
-          lock-file: crates/xtask/src/tools/lock.rs
-          version-constant: STYLUA
           mode: save
           cache-hit: ${{ steps.stylua-cache.outputs.cache-hit }}
 
@@ -132,7 +131,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@91ad94673447dcf4463fb9b5e417443d4750df52
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
           components: "clippy"
 
@@ -140,7 +139,7 @@ jobs:
         uses: ./.github/actions/linux-desktop-prereqs
 
       - id: deps-cache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
           profile: ci-clippy
 
@@ -151,7 +150,7 @@ jobs:
         run: cargo lint clippy --package "$CLIPPY_PACKAGE" --check
 
       - if: success() && matrix.package == 'historia-bevy'
-        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
           profile: ci-clippy
           mode: save
@@ -172,27 +171,23 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@91ad94673447dcf4463fb9b5e417443d4750df52
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@062d71e5af5fd088141829ed5a54e9a0571c85ff
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
           profile: ci-check
 
       - id: luau-lsp-cache
         if: needs.changes.outputs.luau_lint == 'true' || needs.changes.outputs.negative_luau == 'true'
-        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: ./.github/actions/luau-tool-cache
         with:
           tool: luau-lsp
-          lock-file: crates/xtask/src/tools/lock.rs
-          version-constant: LUAU_LSP
 
       - id: stylua-cache
         if: needs.changes.outputs.negative_luau == 'true'
-        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: ./.github/actions/luau-tool-cache
         with:
           tool: stylua
-          lock-file: crates/xtask/src/tools/lock.rs
-          version-constant: STYLUA
 
       - id: bootstrap-luau-lsp
         name: Bootstrap Luau LSP
@@ -229,21 +224,17 @@ jobs:
         shell: bash
         run: cargo lint negative-luau --check
 
-      - if: ${{ !cancelled() && (needs.changes.outputs.luau_lint == 'true' || needs.changes.outputs.negative_luau == 'true') }}
-        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+      - if: ${{ !cancelled() && steps.bootstrap-luau-lsp.outcome == 'success' }}
+        uses: ./.github/actions/luau-tool-cache
         with:
           tool: luau-lsp
-          lock-file: crates/xtask/src/tools/lock.rs
-          version-constant: LUAU_LSP
           mode: save
           cache-hit: ${{ steps.luau-lsp-cache.outputs.cache-hit }}
 
-      - if: ${{ !cancelled() && needs.changes.outputs.negative_luau == 'true' }}
-        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+      - if: ${{ !cancelled() && steps.bootstrap-stylua.outcome == 'success' }}
+        uses: ./.github/actions/luau-tool-cache
         with:
           tool: stylua
-          lock-file: crates/xtask/src/tools/lock.rs
-          version-constant: STYLUA
           mode: save
           cache-hit: ${{ steps.stylua-cache.outputs.cache-hit }}
 
@@ -258,10 +249,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@91ad94673447dcf4463fb9b5e417443d4750df52
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@062d71e5af5fd088141829ed5a54e9a0571c85ff
 
       - id: deny-cache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
           tool: cargo-deny
 
@@ -270,7 +261,7 @@ jobs:
         run: cargo dependency-audit
 
       - if: ${{ !cancelled() }}
-        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
           tool: cargo-deny
           mode: save
@@ -287,15 +278,29 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@91ad94673447dcf4463fb9b5e417443d4750df52
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@062d71e5af5fd088141829ed5a54e9a0571c85ff
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
           profile: ci-check
+
+      - id: sccache
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-sccache@062d71e5af5fd088141829ed5a54e9a0571c85ff
+        with:
+          selection: xtask
+          pool: headless
+          size: 128M
 
       - name: Test xtask selector and routing
         shell: bash
         run: cargo test --locked --package xtask
+
+      - if: success()
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-sccache@062d71e5af5fd088141829ed5a54e9a0571c85ff
+        with:
+          mode: save
+          key: ${{ steps.sccache.outputs.key }}
+          cache-hit: ${{ steps.sccache.outputs.cache-hit }}
 
   test-l1:
     name: Rust test L1 (${{ matrix.package }}, ubuntu-24.04)
@@ -313,15 +318,22 @@ jobs:
           persist-credentials: false
 
       - id: toolchain
-        uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@062d71e5af5fd088141829ed5a54e9a0571c85ff
 
       - if: matrix.package == 'historia-bevy'
         uses: ./.github/actions/linux-desktop-prereqs
 
       - id: deps-cache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
           profile: ci-check
+
+      - id: sccache
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-sccache@062d71e5af5fd088141829ed5a54e9a0571c85ff
+        with:
+          selection: ${{ matrix.package }}
+          pool: ${{ matrix.package == 'historia-bevy' && 'desktop' || 'headless' }}
+          size: ${{ matrix.package == 'historia-bevy' && '256M' || '128M' }}
 
       - name: Test L1 Rust crate ${{ matrix.package }}
         shell: bash
@@ -329,8 +341,15 @@ jobs:
           TEST_PACKAGE: ${{ matrix.package }}
         run: cargo run --quiet --locked --package xtask -- test-rust "[\"$TEST_PACKAGE\"]"
 
+      - if: success()
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-sccache@062d71e5af5fd088141829ed5a54e9a0571c85ff
+        with:
+          mode: save
+          key: ${{ steps.sccache.outputs.key }}
+          cache-hit: ${{ steps.sccache.outputs.cache-hit }}
+
       - if: success() && needs.changes.outputs.full_tests == 'true' && matrix.package == 'historia-bevy'
-        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
           profile: ci-check
           mode: save
@@ -357,15 +376,22 @@ jobs:
           persist-credentials: false
 
       - id: toolchain
-        uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@062d71e5af5fd088141829ed5a54e9a0571c85ff
 
       - if: matrix.package == 'historia-bevy'
         uses: ./.github/actions/linux-desktop-prereqs
 
       - id: deps-cache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
           profile: ci-check
+
+      - id: sccache
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-sccache@062d71e5af5fd088141829ed5a54e9a0571c85ff
+        with:
+          selection: ${{ matrix.package }}
+          pool: ${{ matrix.package == 'historia-bevy' && 'desktop' || 'headless' }}
+          size: ${{ matrix.package == 'historia-bevy' && '256M' || '128M' }}
 
       - name: Test L2 Rust crate ${{ matrix.package }}
         shell: bash
@@ -373,8 +399,15 @@ jobs:
           TEST_PACKAGE: ${{ matrix.package }}
         run: cargo run --quiet --locked --package xtask -- test-rust "[\"$TEST_PACKAGE\"]"
 
+      - if: success()
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-sccache@062d71e5af5fd088141829ed5a54e9a0571c85ff
+        with:
+          mode: save
+          key: ${{ steps.sccache.outputs.key }}
+          cache-hit: ${{ steps.sccache.outputs.cache-hit }}
+
       - if: success() && needs.changes.outputs.full_tests == 'true' && matrix.package == 'historia-bevy'
-        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
           profile: ci-check
           mode: save
@@ -393,22 +426,21 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@91ad94673447dcf4463fb9b5e417443d4750df52
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
           components: "rustfmt"
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
           profile: ci-check
 
       - id: stylua-cache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: ./.github/actions/luau-tool-cache
         with:
           tool: stylua
-          lock-file: crates/xtask/src/tools/lock.rs
-          version-constant: STYLUA
 
-      - name: Bootstrap StyLua for Git hook check
+      - id: bootstrap-stylua
+        name: Bootstrap StyLua for Git hook check
         shell: bash
         run: cargo bootstrap stylua
 
@@ -428,12 +460,10 @@ jobs:
           fi
           git hook run pre-push
 
-      - if: ${{ !cancelled() }}
-        uses: Yuki-Nagori/yuki-kit/.github/actions/cargo-tool-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+      - if: ${{ !cancelled() && steps.bootstrap-stylua.outcome == 'success' }}
+        uses: ./.github/actions/luau-tool-cache
         with:
           tool: stylua
-          lock-file: crates/xtask/src/tools/lock.rs
-          version-constant: STYLUA
           mode: save
           cache-hit: ${{ steps.stylua-cache.outputs.cache-hit }}
 
@@ -471,31 +501,36 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@91ad94673447dcf4463fb9b5e417443d4750df52
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@062d71e5af5fd088141829ed5a54e9a0571c85ff
 
       - id: nightly
         run: cargo provision --miri --cache-info >> "$GITHUB_OUTPUT"
 
       - id: restore
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
           key: ${{ steps.nightly.outputs.key }}
           path: ${{ steps.nightly.outputs.path }}
 
       - run: cargo provision --miri
 
-      - if: >-
-          steps.restore.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' &&
-          contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name)
-        continue-on-error: true
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/path-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
           key: ${{ steps.nightly.outputs.key }}
           path: ${{ steps.nightly.outputs.path }}
+          mode: save
+          cache-hit: ${{ steps.restore.outputs.cache-hit }}
 
       - name: Run Miri UB checks
         shell: bash
-        run: cargo ub-check --isolated ${{ github.event_name == 'pull_request' && '--quick' || '' }}
+        env:
+          PACKAGES: ${{ join(fromJSON(needs.changes.outputs.miri_packages), ',') }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            cargo ub-check --isolated --quick --packages="$PACKAGES"
+          else
+            cargo ub-check --isolated
+          fi
 
   sanitize-asan:
     name: AddressSanitizer (ubuntu-24.04)
@@ -508,11 +543,18 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@91ad94673447dcf4463fb9b5e417443d4750df52
+      - uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@062d71e5af5fd088141829ed5a54e9a0571c85ff
 
       - name: Run AddressSanitizer test suite
         shell: bash
-        run: cargo sanitize
+        env:
+          PACKAGES: ${{ join(fromJSON(needs.changes.outputs.asan_packages), ',') }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            cargo sanitize --packages="$PACKAGES"
+          else
+            cargo sanitize
+          fi
 
   main-full-tests:
     name: Full workspace tests (main, ubuntu-24.04)
@@ -533,21 +575,35 @@ jobs:
           persist-credentials: false
 
       - id: toolchain
-        uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: Yuki-Nagori/yuki-kit/.github/actions/project-toolchain@062d71e5af5fd088141829ed5a54e9a0571c85ff
 
       - uses: ./.github/actions/linux-desktop-prereqs
 
       - id: deps-cache
-        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
           profile: ci-check
+
+      - id: sccache
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-sccache@062d71e5af5fd088141829ed5a54e9a0571c85ff
+        with:
+          selection: workspace
+          pool: desktop
+          size: 256M
 
       - name: Run full workspace Rust tests on main push
         shell: bash
         run: cargo run --quiet --locked --package xtask -- test-rust --workspace
 
       - if: success()
-        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@91ad94673447dcf4463fb9b5e417443d4750df52
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-sccache@062d71e5af5fd088141829ed5a54e9a0571c85ff
+        with:
+          mode: save
+          key: ${{ steps.sccache.outputs.key }}
+          cache-hit: ${{ steps.sccache.outputs.cache-hit }}
+
+      - if: success()
+        uses: Yuki-Nagori/yuki-kit/.github/actions/rust-deps-cache@062d71e5af5fd088141829ed5a54e9a0571c85ff
         with:
           profile: ci-check
           mode: save

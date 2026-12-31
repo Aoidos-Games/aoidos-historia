@@ -1,4 +1,4 @@
-//! 复用 `aoidos-xtask::diagnostics` 运行 Miri、AddressSanitizer、依赖审计与行覆盖率。
+//! 复用 `yuki-xtask::diagnostics` 运行 Miri、AddressSanitizer、依赖审计与行覆盖率。
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -7,7 +7,7 @@ use std::process::Command;
 use serde_json::Value;
 use yuki_xtask::diagnostics::{self as kit, MiriHome, MiriMode, MiriSpec};
 
-use crate::paths::{self, ASAN_PACKAGES, Project};
+use crate::paths::{self, ASAN_PACKAGES, MIRI_PACKAGES, Project};
 use crate::tools::install_lock;
 use crate::{Result, command};
 
@@ -23,13 +23,107 @@ pub(crate) fn dependency_audit(project: &Project) -> Result {
     kit::dependency_audit(project.kit(), "deny.toml")
 }
 
-pub(crate) fn miri(project: &Project, mode: MiriMode, home: MiriHome) -> Result {
-    // 执行领域和工具单测，嵌入 Luau VM 的测试由 AddressSanitizer 原生执行。
-    home.run(project.kit(), mode, &MIRI_SPEC)
+pub(crate) fn miri(project: &Project, arguments: &[&str]) -> Result {
+    let args = parse_diagnostic_args(arguments, Diagnostic::Miri)?;
+    // 只执行已选的纯 Rust 目标，嵌入 Luau VM 的测试由 AddressSanitizer 原生执行。
+    with_miri_targets(&args.packages, |spec| {
+        args.home.run(project.kit(), args.mode, spec)
+    })
 }
 
-pub(crate) fn sanitize(project: &Project) -> Result {
-    kit::sanitize(project.kit(), &ASAN_PACKAGES, true)
+fn with_miri_targets(packages: &[&str], run: impl FnOnce(&MiriSpec<'_>) -> Result) -> Result {
+    let libraries = MIRI_SPEC
+        .lib_packages
+        .iter()
+        .copied()
+        .filter(|name| packages.contains(name))
+        .collect::<Vec<_>>();
+    let binaries = MIRI_SPEC
+        .bin_targets
+        .iter()
+        .copied()
+        .filter(|(owner, _)| packages.contains(owner))
+        .collect::<Vec<_>>();
+    if libraries.is_empty() && binaries.is_empty() {
+        return Err("计划中没有 Miri 目标".into());
+    }
+    run(&MiriSpec {
+        lib_packages: &libraries,
+        bin_targets: &binaries,
+    })
+}
+
+pub(crate) fn sanitize(project: &Project, arguments: &[&str]) -> Result {
+    let args = parse_diagnostic_args(arguments, Diagnostic::Asan)?;
+    kit::sanitize(project.kit(), &args.packages, true)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Diagnostic {
+    Miri,
+    Asan,
+}
+
+#[derive(Debug)]
+struct DiagnosticArgs {
+    packages: Vec<&'static str>,
+    mode: MiriMode,
+    home: MiriHome,
+}
+
+fn parse_diagnostic_args(arguments: &[&str], kind: Diagnostic) -> Result<DiagnosticArgs> {
+    let registered: &[&'static str] = match kind {
+        Diagnostic::Miri => &MIRI_PACKAGES,
+        Diagnostic::Asan => &ASAN_PACKAGES,
+    };
+    let mut packages = None;
+    let mut mode = MiriMode::Full;
+    let mut home = MiriHome::Shared;
+    for &flag in arguments {
+        match flag {
+            "--quick" if kind == Diagnostic::Miri && mode == MiriMode::Full => {
+                mode = MiriMode::Quick
+            }
+            "--isolated" if kind == Diagnostic::Miri && home == MiriHome::Shared => {
+                home = MiriHome::Isolated
+            }
+            _ if let Some(list) = flag.strip_prefix("--packages=")
+                && packages.is_none() =>
+            {
+                let mut requested = Vec::new();
+                for name in list.split(',') {
+                    if name.is_empty() {
+                        return Err("--packages= 包含空包名".into());
+                    }
+                    if !registered.contains(&name) {
+                        return Err(format!(
+                            "未注册的诊断包 {name}，可用包为 {}",
+                            registered.join(", ")
+                        )
+                        .into());
+                    }
+                    if requested.contains(&name) {
+                        return Err(format!("重复包名 {name}").into());
+                    }
+                    requested.push(name);
+                }
+                // 命令行只决定范围，执行顺序由仓库的目标登记表决定。
+                packages = Some(
+                    registered
+                        .iter()
+                        .copied()
+                        .filter(|name| requested.contains(name))
+                        .collect(),
+                );
+            }
+            _ => return Err(format!("未知或重复诊断参数 {flag}").into()),
+        }
+    }
+    Ok(DiagnosticArgs {
+        packages: packages.unwrap_or_else(|| registered.to_vec()),
+        mode,
+        home,
+    })
 }
 
 pub(crate) fn coverage(project: &Project) -> Result {
@@ -121,9 +215,7 @@ fn cargo_on(project: &Project, toolchain: &str) -> Command {
 mod tests {
     use serde_json::json;
 
-    use super::{MIRI_SPEC, validate_coverage_report};
-    use crate::Result;
-    use crate::paths::MIRI_PACKAGES;
+    use super::*;
 
     #[test]
     fn miri_spec_matches_registered_miri_packages() {
@@ -134,6 +226,84 @@ mod tests {
             .chain(MIRI_SPEC.bin_targets.iter().map(|(package, _)| *package))
             .collect();
         assert_eq!(configured, MIRI_PACKAGES);
+    }
+
+    #[test]
+    fn miri_selection_maps_packages_to_real_library_and_binary_targets() -> Result {
+        let defaults = parse_diagnostic_args(&[], Diagnostic::Miri)?;
+        assert_eq!(defaults.packages, MIRI_PACKAGES);
+        assert_eq!(defaults.mode, MiriMode::Full);
+        assert_eq!(defaults.home, MiriHome::Shared);
+        let core = parse_diagnostic_args(&["--packages=historia-core"], Diagnostic::Miri)?;
+        with_miri_targets(&core.packages, |spec| {
+            assert_eq!(spec.lib_packages, ["historia-core"]);
+            assert!(spec.bin_targets.is_empty());
+            Ok(())
+        })?;
+        let tools = parse_diagnostic_args(
+            &["--quick", "--packages=xtask", "--isolated"],
+            Diagnostic::Miri,
+        )?;
+        assert_eq!(tools.mode, MiriMode::Quick);
+        assert_eq!(tools.home, MiriHome::Isolated);
+        with_miri_targets(&tools.packages, |spec| {
+            assert!(spec.lib_packages.is_empty());
+            assert_eq!(spec.bin_targets, [("xtask", "xtask")]);
+            Ok(())
+        })?;
+        let both = parse_diagnostic_args(&["--packages=xtask,historia-core"], Diagnostic::Miri)?;
+        assert_eq!(both.packages, MIRI_PACKAGES);
+        Ok(())
+    }
+
+    #[test]
+    fn sanitizer_uses_registered_package_order() -> Result {
+        let defaults = parse_diagnostic_args(&[], Diagnostic::Asan)?;
+        assert_eq!(defaults.packages, ASAN_PACKAGES);
+        let partial = parse_diagnostic_args(&["--packages=xtask,historia-luau"], Diagnostic::Asan)?;
+        assert_eq!(partial.packages, ["historia-luau", "xtask"]);
+        Ok(())
+    }
+
+    #[test]
+    #[allow(clippy::expect_used, reason = "逐项检查参数拒绝原因")]
+    fn diagnostics_reject_ineligible_or_duplicate_inputs_before_running_tools() {
+        for kind in [Diagnostic::Miri, Diagnostic::Asan] {
+            for (args, expected) in [
+                (&["--packages="][..], "空包名"),
+                (&["--packages=xtask,"], "空包名"),
+                (&["--packages=xtask,xtask"], "重复包名 xtask"),
+                (
+                    &["--packages=historia-bevy"],
+                    "未注册的诊断包 historia-bevy",
+                ),
+                (
+                    &["--packages=historia-core", "--packages=xtask"],
+                    "重复诊断参数",
+                ),
+                (&["--unknown"], "未知或重复"),
+            ] {
+                let error = parse_diagnostic_args(args, kind)
+                    .expect_err("应拒绝无效参数")
+                    .to_string();
+                assert!(error.contains(expected), "{kind:?} {args:?} 诊断为 {error}");
+            }
+        }
+        for flag in ["--quick", "--isolated"] {
+            for (kind, args) in [
+                (Diagnostic::Miri, &[flag, flag][..]),
+                (Diagnostic::Asan, &[flag][..]),
+            ] {
+                let error = parse_diagnostic_args(args, kind)
+                    .expect_err("选项仅可用于 Miri 一次")
+                    .to_string();
+                assert!(error.contains(flag), "{kind:?} {args:?} 诊断为 {error}");
+            }
+        }
+        let error = parse_diagnostic_args(&["--packages=historia-luau"], Diagnostic::Miri)
+            .expect_err("Miri 不接受依赖原生 VM 的包")
+            .to_string();
+        assert!(error.contains("historia-luau"), "{error}");
     }
 
     #[test]

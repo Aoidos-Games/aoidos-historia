@@ -27,6 +27,6 @@
 
 > 限制说明：本机沙箱未预置 `aoidos-historia/.toolchain/cargo` 下的最新 git checkout，远端 CI 的冷/热对比与 `cargo-deny`、`Miri --isolated --quick` 耗时待 PR #运行后补录。
 
-## 待跟进的已知问题（审计发现）
+## 后续处理
 
-- `crates/xtask/src/tools.rs` 使用 `<version>-<os>-<arch>` / `<version>-<sha256>` 目录并写入二进制 SHA-256 到 `.complete`，而 `yuki-kit` 的 `cargo-tool-cache` `layout=marked` 期望 `.toolchain/tools/$TOOL/$version` 且 `.complete` 等于 `$version`。后续需对齐目录与 `.complete` 约定以恢复 `stylua`/`luau-lsp`/`luau` 的 CI 缓存命中。
+本次审计发现的脚本工具目录与 `.complete` 格式不匹配已在[任务 026](../../task/026-yuki-kit-sccache.md)中处理。现行[缓存边界](../../standards/ci.md#缓存边界)保留工具的二进制摘要校验。

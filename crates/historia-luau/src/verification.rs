@@ -242,7 +242,7 @@ mod tests {
 
     use super::*;
     use crate::load;
-    use crate::test_support::Scratch;
+    use yuki_platform::staging::Staging;
 
     fn write_test_package(root: &Path, entry_source: &str) -> Scenario {
         let scene = root.join("scenes/main");
@@ -299,9 +299,10 @@ minute = 0
 
     #[test]
     fn run_scenario_stops_with_exhausted_when_schedule_finishes_without_ending() {
-        let scratch = Scratch::new("historia-verify").expect("create scratch");
+        let scratch =
+            Staging::create(&std::env::temp_dir(), "historia verify").expect("create scratch");
         let scenario = write_test_package(
-            &scratch.0,
+            scratch.path(),
             r#"
 return function()
     return { { kind = "RecordMoment", key = "event.opening" } }
@@ -321,9 +322,10 @@ end
 
     #[test]
     fn cyclic_schedule_triggers_max_steps_failure_in_run_and_drive() {
-        let scratch = Scratch::new("historia-verify").expect("create scratch");
+        let scratch =
+            Staging::create(&std::env::temp_dir(), "historia verify").expect("create scratch");
         let scenario = write_test_package(
-            &scratch.0,
+            scratch.path(),
             r#"
 return function(event)
     return { { kind = "ScheduleEvent", event = "loop", minute = event.minute + 1 } }
@@ -350,8 +352,9 @@ end
 
     #[test]
     fn run_scenario_reports_failed_when_script_initialization_fails() {
-        let scratch = Scratch::new("historia-verify").expect("create scratch");
-        let scenario = write_test_package(&scratch.0, "return false\n");
+        let scratch =
+            Staging::create(&std::env::temp_dir(), "historia verify").expect("create scratch");
+        let scenario = write_test_package(scratch.path(), "return false\n");
 
         let report = run_scenario(&scenario, 7, &[]);
         assert!(
@@ -367,9 +370,10 @@ end
 
     #[test]
     fn drive_scenario_reaches_ending_and_rejects_mismatched_choices() {
-        let scratch = Scratch::new("historia-verify").expect("create scratch");
+        let scratch =
+            Staging::create(&std::env::temp_dir(), "historia verify").expect("create scratch");
         let scenario = write_test_package(
-            &scratch.0,
+            scratch.path(),
             r#"
 return function(event)
     if event.kind == "ChoiceMade" then

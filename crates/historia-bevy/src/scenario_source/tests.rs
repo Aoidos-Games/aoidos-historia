@@ -2,13 +2,9 @@
 
 use std::fs;
 
-use crate::test_support::Scratch as SharedScratch;
+use yuki_platform::staging::Staging;
 
 use super::*;
-
-fn scratch() -> SharedScratch {
-    SharedScratch::new("historia-source").expect("create test directory")
-}
 
 fn manifest(path: &Path, version: &str) {
     fs::create_dir_all(path).expect("create package directory");
@@ -63,12 +59,13 @@ fn uses_platform_data_directories_with_absolute_environment_paths() {
 
 #[test]
 fn chooses_install_location_and_only_falls_back_inside_checkout() {
-    let scratch = scratch();
-    let checkout = scratch.0.join("checkout");
+    let scratch =
+        Staging::create(&std::env::temp_dir(), "historia-source").expect("create test directory");
+    let checkout = scratch.path().join("checkout");
     let development = checkout.join("scenarios");
-    let foreign = scratch.0.join("foreign working directory");
-    let executable = scratch.0.join("installation/aoidos-historia");
-    let installed = scratch.0.join("installation/scenarios");
+    let foreign = scratch.path().join("foreign working directory");
+    let executable = scratch.path().join("installation/aoidos-historia");
+    let installed = scratch.path().join("installation/scenarios");
     fs::create_dir_all(&development).expect("create checkout catalog");
     fs::create_dir_all(foreign.join("scenarios")).expect("create foreign catalog");
     assert_eq!(
@@ -90,8 +87,9 @@ fn chooses_install_location_and_only_falls_back_inside_checkout() {
 
 #[test]
 fn honors_explicit_catalog_override() {
-    let scratch = scratch();
-    let override_root = scratch.0.join("only my scenarios");
+    let scratch =
+        Staging::create(&std::env::temp_dir(), "historia-source").expect("create test directory");
+    let override_root = scratch.path().join("only my scenarios");
     let source = LocalScenarios::new(Some(override_root.clone()));
     assert_eq!(source.smoke_package(), override_root.join("verification"));
     assert!(source.player.is_none());
@@ -108,7 +106,8 @@ fn honors_explicit_catalog_override() {
 
 #[test]
 fn configured_player_catalog_preserves_official_root_until_cli_overrides_it() {
-    let scratch = scratch();
+    let scratch =
+        Staging::create(&std::env::temp_dir(), "historia-source").expect("create test directory");
     let configured = scratch.path().join("configured player catalog");
     let normal = LocalScenarios::new(None);
     let source = normal.clone().with_player_catalog(Some(configured.clone()));
@@ -124,9 +123,10 @@ fn configured_player_catalog_preserves_official_root_until_cli_overrides_it() {
 
 #[test]
 fn isolates_primary_failure_and_ignores_absent_optional_root() {
-    let scratch = scratch();
-    let missing = scratch.0.join("missing catalog");
-    let available = scratch.0.join("available catalog");
+    let scratch =
+        Staging::create(&std::env::temp_dir(), "historia-source").expect("create test directory");
+    let missing = scratch.path().join("missing catalog");
+    let available = scratch.path().join("available catalog");
     manifest(&available.join("one"), "1.0.0");
     let source = LocalScenarios {
         primary: missing.clone(),
@@ -148,9 +148,10 @@ fn isolates_primary_failure_and_ignores_absent_optional_root() {
 
 #[test]
 fn rejects_all_copies_of_a_version_across_sources() {
-    let scratch = scratch();
-    let primary = scratch.0.join("installation");
-    let player = scratch.0.join("player");
+    let scratch =
+        Staging::create(&std::env::temp_dir(), "historia-source").expect("create test directory");
+    let primary = scratch.path().join("installation");
+    let player = scratch.path().join("player");
     manifest(&primary.join("cross root"), "1.0.0");
     manifest(&primary.join("local first"), "2.0.0");
     manifest(&primary.join("local second"), "2.0.0");
@@ -191,8 +192,9 @@ fn rejects_all_copies_of_a_version_across_sources() {
 
 #[test]
 fn scans_canonical_aliases_of_a_source_once() {
-    let scratch = scratch();
-    let primary = scratch.0.join("shared");
+    let scratch =
+        Staging::create(&std::env::temp_dir(), "historia-source").expect("create test directory");
+    let primary = scratch.path().join("shared");
     manifest(&primary.join("one"), "1.0.0");
     let player = primary.join("..").join("shared");
     let source = LocalScenarios {

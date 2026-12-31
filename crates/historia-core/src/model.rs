@@ -11,7 +11,7 @@ use crate::DomainError;
     derive(serde::Serialize, serde::Deserialize)
 )]
 #[cfg_attr(feature = "checkpoint-serde", serde(try_from = "String"))]
-pub struct Id(String);
+pub struct Id(Box<str>);
 
 impl Id {
     /// 构造由 ASCII 字母、数字、下划线和连字符组成的非空标识。
@@ -28,7 +28,7 @@ impl Id {
         {
             return Err(DomainError::InvalidId(value));
         }
-        Ok(Self(value))
+        Ok(Self(value.into_boxed_str()))
     }
 
     /// 借用标识原文。
