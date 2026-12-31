@@ -30,7 +30,7 @@ graybox = [
 
 [dependencies]
 aoidos-foundation = { workspace = true, optional = true }
-aoidos-platform.workspace = true
+aoidos-platform = { workspace = true, features = ["crash-reporting"] }
 historia-core = { path = "../historia-core", features = ["checkpoint-serde"] }
 historia-luau = { path = "../historia-luau" }
 historia-workshop = { path = "../historia-workshop", optional = true }

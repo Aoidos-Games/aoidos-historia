@@ -44,7 +44,7 @@
 | 020 | [历史锚点运行时与土伦叙事首片](task/020-historical-anchor-runtime.md) | `implemented` | 011、013、019 | API v3 窗口与结局、逐节点推进、三语土伦首片 |
 | 021 | [L1 跨平台基础层 aoidos-platform](task/021-platform-abstraction-crate.md) | `done` | 016 | 纯标准库 L1 跨平台 crate，收口可移植路径、目录边界、换行规范化与系统标准目录 |
 | 022 | [接入组织基础库 aoidos-kit 并清理本地 L1 副本](task/022-adopt-aoidos-kit.md) | `done` | 016、018、021 | `aoidos-platform`、`aoidos-foundation` 与 `aoidos-xtask` 切换至 `Aoidos-Games/aoidos-kit` 锁定提交、清理本地副本并收薄 `xtask` 重复实现与单测 |
-| 023 | [桌面端进程崩溃日志接入](task/023-desktop-crash-reporting.md) | `planned` | 022 | 为 `historia-bevy` 启用 `aoidos-platform` 的 `crash-reporting` feature，在发版前补齐原生崩溃日志 |
+| 023 | [桌面端进程崩溃日志接入](task/023-desktop-crash-reporting.md) | `implemented` | 022 | 启动前安装原生崩溃日志，隔离验证日志路径及原始退出状态 |
 | 024 | [统一委派职责与独立评审条件](task/024-review-routing.md) | `done` | 无 | 区分验证与评审，明确子代理权限和豁免依据 |
 | 025 | [存档与剧本包 schema v2 升级及 API v4](task/025-api-v4-and-schema-v2.md) | `done` | 020 | SQLite v2、包 `schema_version = 2`、条件组合子 `any`/`not` 与 `AdjustFact`（合入 PR #51） |
 | 026 | [同步 yuki-kit 与 Rust 编译缓存](task/026-yuki-kit-sccache.md) | `implemented` | 009、022 | 工程依赖与 Actions 同步锁定，分层及三平台全量测试复用 sccache |
