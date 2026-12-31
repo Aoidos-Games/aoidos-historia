@@ -1,19 +1,20 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::model::DeclarationView;
-use crate::triggers::matches_conditions;
 use crate::{
-    ApplyError, ChoiceInstance, Command, Context, DomainError, Event, Fact, Id, Intent, Minute,
-    Moment, Phase, RuleEvaluation, Rules, Snapshot, TraceStep, TriggerRules, World,
+    ApplyError, ChoiceInstance, DomainError, Event, Fact, Id, Intent, Minute, Phase, Rules,
+    Snapshot, TraceStep, TriggerRules, World,
 };
 
 mod checkpoint;
 mod schedule;
+mod transaction;
 
 pub use checkpoint::{
     ChoiceOriginCheckpoint, QueuedEventCheckpoint, RngCheckpoint, SessionCheckpoint,
 };
 use schedule::EventQueue;
+use transaction::Transaction;
 
 /// 单条推进意图允许处理的事件数。
 pub const MAX_EVENTS_PER_INTENT: usize = 256;
@@ -50,7 +51,7 @@ pub(super) struct ChoiceOrigin {
     pub(super) source: Option<Id>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct State {
     snapshot: Snapshot,
     queue: EventQueue,
@@ -111,9 +112,9 @@ impl Session {
                 random: seed,
             },
         };
-        session
-            .state
-            .check_conditions(&session.declarations.triggers, None)?;
+        let mut initial = Transaction::begin(&mut session.state, &session.declarations);
+        initial.check_conditions(None)?;
+        initial.commit();
         Ok(session)
     }
 
@@ -127,7 +128,7 @@ impl Session {
         self.state.queue.next_minute()
     }
 
-    /// 在候选状态中执行意图，成功后一次提交。
+    /// 在事务内按顺序执行意图，成功后一次提交。
     /// 剧情推进到达事件处理上限时，提交已处理的事件并保留剩余排程。
     ///
     /// # Errors
@@ -161,41 +162,35 @@ impl Session {
         rules: &mut R,
         trace: &mut Option<&mut Vec<TraceStep>>,
     ) -> Result<(), ApplyError<R::Error>> {
-        let candidate = match intent {
-            Intent::AdvanceTo(target) => {
-                self.advance_candidate(Advance::Fixed(target), rules, trace)?
-            }
-            Intent::AdvanceToStoryPoint => {
-                self.advance_candidate(Advance::StoryPoint, rules, trace)?
-            }
+        match intent {
+            Intent::AdvanceTo(target) => self.advance(Advance::Fixed(target), rules, trace),
+            Intent::AdvanceToStoryPoint => self.advance(Advance::StoryPoint, rules, trace),
             Intent::Choose { instance, option } => {
                 let event = self.state.choice_event(instance, option)?;
-                let mut candidate = self.state.clone();
-                candidate.choice_origin = None;
-                candidate.snapshot.phase = Phase::Running;
-                candidate.evaluate(&event, rules, &self.declarations, trace)?;
-                candidate
+                let mut transaction = Transaction::begin(&mut self.state, &self.declarations);
+                transaction.evaluate(&event, rules, trace)?;
+                transaction.commit();
+                Ok(())
             }
-        };
-        self.state = candidate;
-        Ok(())
+        }
     }
 
-    fn advance_candidate<R: Rules>(
-        &self,
+    fn advance<R: Rules>(
+        &mut self,
         advance: Advance,
         rules: &mut R,
         trace: &mut Option<&mut Vec<TraceStep>>,
-    ) -> Result<State, ApplyError<R::Error>> {
+    ) -> Result<(), ApplyError<R::Error>> {
         if self.snapshot().phase != Phase::Running {
             return Err(DomainError::AdvanceUnavailable.into());
         }
         if let Advance::Fixed(target) = advance {
             self.state.validate_minute(target)?;
         }
-        let mut candidate = self.state.clone();
-        candidate.advance(advance, rules, &self.declarations, trace)?;
-        Ok(candidate)
+        let mut transaction = Transaction::begin(&mut self.state, &self.declarations);
+        transaction.advance(advance, rules, trace)?;
+        transaction.commit();
+        Ok(())
     }
 }
 
@@ -242,261 +237,6 @@ impl State {
             choice: choice.clone(),
             option,
         })
-    }
-
-    fn advance<R: Rules>(
-        &mut self,
-        advance: Advance,
-        rules: &mut R,
-        declarations: &Declarations,
-        trace: &mut Option<&mut Vec<TraceStep>>,
-    ) -> Result<(), ApplyError<R::Error>> {
-        let mut stop_at = match advance {
-            Advance::Fixed(target) => Some(target),
-            Advance::StoryPoint => None,
-        };
-        for _ in 0..MAX_EVENTS_PER_INTENT {
-            let next = match stop_at {
-                Some(target) => self.queue.pop_due(target),
-                None => self.queue.pop_next(),
-            };
-            let Some(queued) = next else {
-                if let Some(target) = stop_at {
-                    self.snapshot.minute = target;
-                }
-                return Ok(());
-            };
-            self.snapshot.minute = queued.minute;
-            let moment_count = self.snapshot.timeline.len();
-            let event = Event::ScheduledEvent {
-                event: queued.event,
-                minute: queued.minute,
-                source: queued.source,
-            };
-            self.evaluate(&event, rules, declarations, trace)?;
-            if self.snapshot.phase != Phase::Running {
-                return Ok(());
-            }
-            if stop_at.is_none()
-                && (self.snapshot.timeline.len() > moment_count || rules.is_story_event(&event))
-            {
-                stop_at = Some(queued.minute);
-            }
-        }
-        if let Advance::Fixed(target) = advance {
-            if self
-                .queue
-                .next_minute()
-                .is_some_and(|minute| minute <= target)
-            {
-                return Err(DomainError::EventLimitExceeded {
-                    limit: MAX_EVENTS_PER_INTENT,
-                }
-                .into());
-            }
-            self.snapshot.minute = target;
-        }
-        Ok(())
-    }
-
-    fn evaluate<R: Rules>(
-        &mut self,
-        event: &Event,
-        rules: &mut R,
-        declarations: &Declarations,
-        trace: &mut Option<&mut Vec<TraceStep>>,
-    ) -> Result<(), ApplyError<R::Error>> {
-        let context = Context {
-            protagonist: &declarations.protagonist,
-            facts: &self.snapshot.facts,
-            relationships: &self.snapshot.relationships,
-        };
-        let evaluated = rules.evaluate(event, context);
-        if let Some(trace) = trace {
-            evaluated.append_trace(event, trace);
-        }
-        let (delegation, commands) = match evaluated {
-            RuleEvaluation::Direct(commands) => (None, commands),
-            RuleEvaluation::Host(commands) => (None, Ok(commands)),
-            RuleEvaluation::Delegated {
-                transition,
-                callback,
-                commands,
-            } => (Some((callback, transition)), commands),
-        };
-        let (origin, transition) = match delegation {
-            Some((ref callback, transition)) => (callback, Some(transition)),
-            None => (event, None),
-        };
-        if transition.is_some() {
-            if !matches!(origin, Event::ScheduledEvent { minute, source: Some(source), .. }
-                if *minute == self.snapshot.minute && source == event.id())
-            {
-                return Err(ApplyError::InvalidCallback {
-                    event: event.id().clone(),
-                    callback: origin.id().clone(),
-                });
-            }
-            declarations
-                .view(&self.snapshot.facts)
-                .validate_event(origin.id())?;
-        }
-        let commands = commands.map_err(|error| ApplyError::Rules {
-            event: origin.id().clone(),
-            error,
-        })?;
-        let limit = MAX_COMMANDS_PER_EVENT - usize::from(transition.is_some());
-        if commands.len() > limit {
-            return Err(ApplyError::CommandLimitExceeded {
-                event: origin.id().clone(),
-                count: commands.len(),
-                limit,
-            });
-        }
-        if let Some(transition) = transition {
-            self.apply_command(transition, event, declarations)
-                .map_err(|error| ApplyError::InvalidCommand {
-                    event: event.id().clone(),
-                    position: 1,
-                    error,
-                })?;
-        }
-        for (index, command) in commands.into_iter().enumerate() {
-            self.apply_command(command, origin, declarations)
-                .map_err(|error| ApplyError::InvalidCommand {
-                    event: origin.id().clone(),
-                    position: index + 1,
-                    error,
-                })?;
-        }
-        self.check_conditions(&declarations.triggers, Some(origin.id()))?;
-        Ok(())
-    }
-
-    fn check_conditions(
-        &mut self,
-        rules: &TriggerRules,
-        source: Option<&Id>,
-    ) -> Result<(), DomainError> {
-        for trigger in &rules.conditional {
-            if !self.triggered.contains(&trigger.id)
-                && matches_conditions(&trigger.conditions, &self.snapshot)
-            {
-                self.queue
-                    .push(self.snapshot.minute, trigger.event.clone(), source.cloned())?;
-                self.triggered.insert(trigger.id.clone());
-            }
-        }
-        Ok(())
-    }
-
-    fn apply_command(
-        &mut self,
-        command: Command,
-        source: &Event,
-        declarations: &Declarations,
-    ) -> Result<(), DomainError> {
-        match command {
-            Command::SetFact { fact, value } => {
-                declarations
-                    .view(&self.snapshot.facts)
-                    .validate_fact_assignment(&fact, &value)?;
-                let Some(current) = self.snapshot.facts.get_mut(&fact) else {
-                    return Err(DomainError::UnknownFact(fact));
-                };
-                *current = value;
-            }
-            Command::AdjustFact { fact, delta } => {
-                let Some(current) = self.snapshot.facts.get_mut(&fact) else {
-                    return Err(DomainError::UnknownFact(fact));
-                };
-                let Fact::Integer(value) = current else {
-                    return Err(DomainError::FactTypeMismatch(fact));
-                };
-                *value = value
-                    .checked_add(delta)
-                    .ok_or(DomainError::FactOverflow(fact))?;
-            }
-            Command::AdjustRelationship { person, delta } => {
-                declarations
-                    .view(&self.snapshot.facts)
-                    .validate_person(&person)?;
-                let current = self
-                    .snapshot
-                    .relationships
-                    .entry(person.clone())
-                    .or_default();
-                *current = current
-                    .checked_add(delta)
-                    .ok_or(DomainError::RelationshipOverflow(person))?;
-            }
-            Command::ScheduleEvent { event, minute } => {
-                declarations
-                    .view(&self.snapshot.facts)
-                    .validate_event(&event)?;
-                self.validate_minute(minute)?;
-                self.queue.push(minute, event, Some(source.id().clone()))?;
-            }
-            Command::DrawEvent { pool } => {
-                if let Some(event) =
-                    declarations
-                        .triggers
-                        .draw(&pool, &self.snapshot, &mut self.random)?
-                {
-                    self.queue.push(
-                        self.snapshot.minute,
-                        event.clone(),
-                        Some(source.id().clone()),
-                    )?;
-                }
-            }
-            Command::OfferChoice { choice } => {
-                self.validate_transition()?;
-                let Some(options) = declarations.choices.get(&choice) else {
-                    return Err(DomainError::UnknownChoice(choice));
-                };
-                let instance = self.next_choice;
-                self.next_choice = ChoiceInstance(
-                    instance
-                        .0
-                        .checked_add(1)
-                        .ok_or(DomainError::ChoiceInstanceOverflow)?,
-                );
-                self.choice_origin = Some(ChoiceOrigin {
-                    event: source.id().clone(),
-                    source: source.source().cloned(),
-                });
-                self.snapshot.phase = Phase::AwaitingChoice {
-                    instance,
-                    choice,
-                    options: options.iter().cloned().collect(),
-                };
-            }
-            Command::RecordMoment { key } => {
-                declarations
-                    .view(&self.snapshot.facts)
-                    .validate_message(&key)?;
-                self.snapshot.timeline.push(Moment {
-                    minute: self.snapshot.minute,
-                    key,
-                });
-            }
-            Command::EndSession { key } => {
-                self.validate_transition()?;
-                declarations
-                    .view(&self.snapshot.facts)
-                    .validate_message(&key)?;
-                self.snapshot.phase = Phase::Ended { key };
-            }
-        }
-        Ok(())
-    }
-
-    fn validate_transition(&self) -> Result<(), DomainError> {
-        if self.snapshot.phase != Phase::Running {
-            return Err(DomainError::TransitionUnavailable);
-        }
-        Ok(())
     }
 }
 

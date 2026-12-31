@@ -26,7 +26,7 @@ impl PartialOrd for QueuedEvent {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub(super) struct EventQueue {
     pending: BinaryHeap<Reverse<QueuedEvent>>,
     sequence: u64,
@@ -66,19 +66,59 @@ impl EventQueue {
         Ok(())
     }
 
+    pub(super) fn begin_undo(&self) -> QueueUndo {
+        QueueUndo {
+            start_sequence: self.sequence,
+            popped: Vec::new(),
+        }
+    }
+
     pub(super) fn next_minute(&self) -> Option<Minute> {
         self.pending.peek().map(|entry| entry.0.minute)
     }
 
-    pub(super) fn pop_next(&mut self) -> Option<QueuedEvent> {
+    fn pop_next(&mut self) -> Option<QueuedEvent> {
         self.pending.pop().map(|entry| entry.0)
     }
 
-    pub(super) fn pop_due(&mut self, target: Minute) -> Option<QueuedEvent> {
+    fn pop_due(&mut self, target: Minute) -> Option<QueuedEvent> {
         if self.next_minute()? <= target {
             return self.pop_next();
         }
         None
+    }
+}
+
+/// 仅记录事务中出队的旧事件。新排程通过 sequence 范围识别并在回滚时清除。
+pub(super) struct QueueUndo {
+    start_sequence: u64,
+    popped: Vec<QueuedEvent>,
+}
+
+impl QueueUndo {
+    pub(super) fn pop(
+        &mut self,
+        queue: &mut EventQueue,
+        through: Option<Minute>,
+    ) -> Option<QueuedEvent> {
+        let event = match through {
+            Some(limit) => queue.pop_due(limit)?,
+            None => queue.pop_next()?,
+        };
+        if event.sequence < self.start_sequence {
+            self.popped.push(event.clone());
+        }
+        Some(event)
+    }
+
+    pub(super) fn rollback(&mut self, queue: &mut EventQueue) {
+        if queue.sequence > self.start_sequence {
+            queue
+                .pending
+                .retain(|entry| entry.0.sequence < self.start_sequence);
+        }
+        queue.pending.extend(self.popped.drain(..).map(Reverse));
+        queue.sequence = self.start_sequence;
     }
 }
 
