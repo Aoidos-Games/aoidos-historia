@@ -30,6 +30,7 @@
 | `cargo luau-coverage` | 执行工具链正向夹具和嵌入 VM 的内置剧本用例。报告写入 `target/luau-coverage/`，有效可执行行覆盖率低于 85% 时失败。 |
 | `cargo performance [--samples <次数>] [--scale <档位>]` | 本地按需运行锁定的 release 基准。保留 `verification` 包与 `letter` 场景的校验、首次装配、字节码复用和两条走法。默认另测小、中两档，用 `--scale none` 仅跑原路线。`--help` 列出逐项覆盖参数。计时与[规模夹具](../benchmark/scenario/simulation-scale.md)不进入 CI。 |
 | `cargo historia-package [build] [--source <完整提交>] [--out <新目录>]` | 生成[本机桌面便携包](desktop-packaging.md)和独立清单。默认仅供本地演练，指定主分支提交时检查候选来源。 |
+| `cargo historia-package verify`、`collect`、`verify-set` | [离线复核](desktop-packaging.md#离线复核)下载的原始交付与解包树，生成或复验三平台汇总清单。用 `cargo historia-package --help` 查看完整参数。 |
 | `cargo dependency-audit` | 按需安装锁定的 cargo-deny，对全 feature 下的锁定依赖执行 RustSec 公告、许可证、依赖约束和来源检查。 |
 | `cargo hooks install` | 编译并启用[本地 Git hooks](commits.md#本地-git-hooks)。 |
 

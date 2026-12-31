@@ -66,3 +66,4 @@
 | 042 | [单线程条件规则索引](task/042-conditional-trigger-index.md) | `done` | 041 | 按写入键和时间边界筛选，验证声明顺序、失败重试与恢复成本 |
 | 043 | [专用模拟线程](task/043-simulation-thread.md) | `done` | 038、042 | 独占会话与 VM，隔离会话代际，复验时钟、存读档及试玩 |
 | 044 | [桌面便携包与交付清单](task/044-desktop-package.md) | `done` | 006、043 | 本机 release 构建、许可归集、官方剧本校验和归档回读 |
+| 045 | [桌面候选离线复验](task/045-desktop-candidate-verification.md) | `done` | 044 | 校验单平台归档与解包树，汇总并复核同源三平台交付清单 |

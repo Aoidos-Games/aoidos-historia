@@ -6,7 +6,7 @@ use std::process::Stdio;
 
 use serde_json::Value;
 
-use super::{APP, plain_metadata};
+use super::{APP, Target, plain_metadata};
 use crate::{Result, command, paths::Project};
 
 pub(super) struct Build {
@@ -15,7 +15,7 @@ pub(super) struct Build {
     pub dependencies: Vec<Value>,
 }
 
-pub(super) fn game(project: &Project, target: &str) -> Result<Build> {
+pub(super) fn game(project: &Project, target: Target) -> Result<Build> {
     let messages = command::output(
         project
             .cargo()
@@ -28,7 +28,7 @@ pub(super) fn game(project: &Project, target: &str) -> Result<Build> {
                 "--bin",
                 APP,
                 "--target",
-                target,
+                target.triple,
                 "--message-format=json-render-diagnostics",
             ])
             .stderr(Stdio::inherit()),
@@ -39,15 +39,11 @@ pub(super) fn game(project: &Project, target: &str) -> Result<Build> {
         "--format-version",
         "1",
         "--filter-platform",
-        target,
+        target.triple,
     ]))?;
     let build = resolve(&messages.stdout, serde_json::from_slice(&metadata.stdout)?)?;
     if !build.executable.is_absolute()
-        || build.executable.file_name()
-            != Some(std::ffi::OsStr::new(&format!(
-                "{APP}{}",
-                std::env::consts::EXE_SUFFIX
-            )))
+        || build.executable.file_name() != Some(std::ffi::OsStr::new(target.executable))
         || !plain_metadata(&build.executable)?.is_file()
     {
         return Err(format!("Cargo 未生成预期的 {APP} 可执行文件").into());

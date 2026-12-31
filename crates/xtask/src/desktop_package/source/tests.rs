@@ -25,7 +25,13 @@ fn full_sha_accepts_only_lowercase_hex_with_supported_lengths() {
 
 #[test]
 fn scenario_paths_accept_unicode_and_reject_unsafe_components() {
-    assert!(safe_relative_path("scenarios/中文/故事/main.luau").is_ok());
+    assert!(
+        safe_relative_path(
+            &mut super::FilePaths::default(),
+            "scenarios/中文/故事/main.luau"
+        )
+        .is_ok()
+    );
     for rejected in [
         "",
         "scenario/main.luau",
@@ -39,10 +45,41 @@ fn scenario_paths_accept_unicode_and_reject_unsafe_components() {
         "scenarios/a\u{1b}b.luau",
         "scenarios/name:stream",
         "scenarios/trailing.",
+        "scenarios/NUL.txt",
+        "scenarios/aux/a",
         "scenarios/trailing ",
     ] {
-        assert!(safe_relative_path(rejected).is_err(), "应拒绝 {rejected:?}");
+        assert!(
+            safe_relative_path(&mut super::FilePaths::default(), rejected).is_err(),
+            "应拒绝 {rejected:?}"
+        );
     }
+}
+
+#[test]
+fn staged_directories_cannot_change_case_between_files() -> crate::Result {
+    let records = concat!(
+        "100644 abc 0\tscenarios/a/Images/x\0",
+        "100644 abc 0\tscenarios/a/images/y\0"
+    );
+    let err = parse_scenario_records(records.as_bytes())
+        .err()
+        .ok_or("目录大小写不一致")?;
+    assert!(err.to_string().contains("大小写冲突"), "{err}");
+    Ok(())
+}
+
+#[test]
+fn staged_directories_cannot_use_equivalent_unicode_spellings() -> crate::Result {
+    let records = concat!(
+        "100644 abc 0\tscenarios/a/café/x\0",
+        "100644 abc 0\tscenarios/a/cafe\u{301}/y\0"
+    );
+    let err = parse_scenario_records(records.as_bytes())
+        .err()
+        .ok_or("索引接受了同一目录的两种 Unicode 拼写")?;
+    assert!(err.to_string().contains("规范等价"), "{err}");
+    Ok(())
 }
 
 #[test]

@@ -17,7 +17,10 @@ yuki-platform = { workspace = true, features = ["file-publication"] }
 yuki-xtask = { workspace = true, features = ["download"] }
 historia-core = { path = "../historia-core", features = ["checkpoint-serde"] }
 historia-luau = { path = "../historia-luau" }
+semver = "=1.0.28"
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
+unicode-normalization = { version = "=0.1.26", default-features = false }
 
 [lints]
 workspace = true
