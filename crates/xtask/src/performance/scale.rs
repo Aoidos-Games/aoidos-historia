@@ -7,7 +7,8 @@ use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
 
 use historia_core::{
-    Context, Event, Intent, Minute, RuleEvaluation, Rules, Session, SessionCheckpoint,
+    Context, ContextUpdate, Event, Intent, Minute, RuleEvaluation, Rules, Session,
+    SessionCheckpoint,
 };
 use historia_luau::{Scenario, Script, ScriptError};
 use yuki_perf::{Stats, Timer, bench};
@@ -71,9 +72,18 @@ impl Rules for TimedScript {
     type Error = ScriptError;
 
     fn evaluate(&mut self, event: &Event, context: Context<'_>) -> RuleEvaluation<Self::Error> {
-        // 规模夹具的事件都直接进入 Luau，计时包含上下文装配和命令解码。
         let _guard = self.callbacks.scope();
         self.script.evaluate(event, context)
+    }
+
+    fn evaluate_updated(
+        &mut self,
+        event: &Event,
+        update: ContextUpdate<'_>,
+    ) -> RuleEvaluation<Self::Error> {
+        // 规模夹具的事件都直接进入 Luau，计时包含上下文装配和命令解码。
+        let _guard = self.callbacks.scope();
+        self.script.evaluate_updated(event, update)
     }
 }
 

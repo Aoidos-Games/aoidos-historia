@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use historia_core::{Command, Context, Event, Fact, Id, Minute};
+use historia_core::{Command, Event, Fact, Id, Minute};
 use mlua::{Error, ErrorContext, Lua, MultiValue, Result, Table, Value};
 
 const OUTPUT_TEXT_BYTES: usize = 8 * 1024 * 1024;
@@ -34,37 +34,6 @@ pub(super) fn event_table(lua: &Lua, value: &Event) -> Result<Table> {
     fields.raw_set("event", event.as_str())?;
     fields.raw_set("minute", minute.0)?;
     fields.raw_set("source", source.as_ref().map(Id::as_str))?;
-    fields.set_readonly(true);
-    Ok(fields)
-}
-
-pub(super) fn context_table(lua: &Lua, context: Context<'_>) -> Result<Table> {
-    let facts = lua.create_table_with_capacity(0, context.facts.len())?;
-    for (id, fact) in context.facts {
-        match fact {
-            Fact::Bool(value) => facts.raw_set(id.as_str(), *value)?,
-            Fact::Integer(value) => facts.raw_set(id.as_str(), *value)?,
-            Fact::Id(value) => facts.raw_set(id.as_str(), value.as_str())?,
-        }
-    }
-    facts.set_readonly(true);
-
-    let relationships = lua.create_table_from(
-        context
-            .relationships
-            .iter()
-            .map(|(id, value)| (id.as_str(), *value)),
-    )?;
-    relationships.set_readonly(true);
-
-    let fields = lua.create_table_from([
-        (
-            "protagonist",
-            Value::String(lua.create_string(context.protagonist.as_str())?),
-        ),
-        ("facts", Value::Table(facts)),
-        ("relationships", Value::Table(relationships)),
-    ])?;
     fields.set_readonly(true);
     Ok(fields)
 }

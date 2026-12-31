@@ -304,6 +304,36 @@ fn a_lost_prerequisite_is_rechecked_at_the_offer_and_can_end_the_session()
 }
 
 #[test]
+fn delegated_callback_reads_open_state_then_the_next_event_sees_the_transition()
+-> Result<(), Box<dyn Error>> {
+    let scratch = ScenarioPackage::copy(fixture(), "historia anchor context", "main")?;
+    scratch.replace(
+        "main.luau",
+        r#"if event.event == "approve-permit" then"#,
+        r#"if event.event == "approve-permit" then
+            assert(_context.facts["anchor-ferry-permit-state"] == 1)"#,
+    )?;
+    scratch.replace(
+        "main.luau",
+        r#"elseif event.event == "post-notice" then"#,
+        r#"elseif event.event == "post-notice" then
+            assert(_context.facts["anchor-ferry-permit-state"] == 2)
+            assert(_context.facts.permits_left == 0)"#,
+    )?;
+    let scenario = load(scratch.path())?;
+    let mut session = scenario.new_session(SEED)?;
+    let mut script = Script::new(&scenario)?;
+    session.apply(Intent::AdvanceTo(Minute(6)), &mut script)?;
+    session.apply(stamp_or_redirect(&session, "stamp")?, &mut script)?;
+    session.apply(Intent::AdvanceTo(Minute(6)), &mut script)?;
+    assert_eq!(
+        timeline(&session),
+        [(6, "moment.approved"), (6, "moment.notice")]
+    );
+    Ok(())
+}
+
+#[test]
 fn an_invalid_outcome_command_rolls_back_choice_facts_timeline_randomness_and_queue()
 -> Result<(), Box<dyn Error>> {
     let scratch = ScenarioPackage::copy(fixture(), "historia anchor fixture", "main")?;

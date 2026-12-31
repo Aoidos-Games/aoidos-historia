@@ -1,5 +1,6 @@
 //! 单一 Luau VM、每次独立的求值环境与资源预算。
 
+mod context;
 mod protocol;
 
 #[cfg(test)]
@@ -16,10 +17,13 @@ use std::sync::Arc;
 
 use aoidos_platform::display_portable_path;
 
-use historia_core::{Command, Context, Event, Id, MAX_COMMANDS_PER_EVENT, RuleEvaluation, Rules};
+use historia_core::{
+    Command, Context, ContextUpdate, Event, Id, MAX_COMMANDS_PER_EVENT, RuleEvaluation, Rules,
+};
 use mlua::chunk::ChunkMode;
 use mlua::{Error as LuaError, Function, Lua, MultiValue, Table, Value, VmState};
 
+use self::context::{Cache, Input};
 use crate::Scenario;
 use crate::anchors::{AnchorProgram, Evaluation};
 use crate::bytecode::Compilation;
@@ -142,6 +146,7 @@ fn parse_line_number(location: &str) -> Option<u32> {
 pub struct Script {
     lua: Lua,
     environment_parent: Table,
+    context_cache: Option<Cache>,
     bytecode: Arc<Vec<u8>>,
     package: Id,
     entry_path: PathBuf,
@@ -223,6 +228,7 @@ impl Script {
         let mut script = Self {
             lua,
             environment_parent,
+            context_cache: None,
             bytecode,
             package: package.clone(),
             entry_path: entry_path.to_path_buf(),
@@ -305,37 +311,57 @@ impl Script {
     fn error(&self, phase: ScriptPhase, event: Option<&Id>, source: LuaError) -> ScriptError {
         ScriptError::new(phase, &self.package, &self.entry_path, event, source)
     }
+
+    fn initialize_rule(&self, input: &mut Input<'_>) -> mlua::Result<(Function, Function)> {
+        let initialize = || {
+            let entry = self.load_entry()?;
+            let rule = rule_function(&entry)?;
+            Ok((entry, rule))
+        };
+        if !input.has_cache() {
+            context::reclaim_before_rebuild(&self.lua)?;
+            return initialize();
+        }
+        match initialize() {
+            Err(error) if is_memory_error(&error) && self.remaining.get() != Some(0) => {
+                // 入口临时分配可能与旧表争用预算。只在回调前释放缓存并重建一次，
+                // 保留已消耗的中断次数，不重复执行事件或解码命令。
+                drop(error);
+                input.discard_cache();
+                self.lua.gc_collect()?;
+                initialize()
+            }
+            result => result,
+        }
+    }
+
     fn invoke_luau(
         &mut self,
         event: &Event,
-        context: Context<'_>,
+        mut input: Input<'_>,
         command_limit: usize,
     ) -> Result<Vec<Command>, ScriptError> {
         let id = event_id(event);
         self.remaining.set(Some(INTERRUPT_BUDGET));
-        let initialized = (|| {
-            let entry = self.load_entry()?;
-            let rule = rule_function(&entry)?;
-            Ok((entry, rule))
-        })();
-        let (entry, rule) = match initialized {
+        let (entry, rule) = match self.initialize_rule(&mut input) {
             Ok(pair) => pair,
             Err(error) => return self.finish(ScriptPhase::Entry, Some(id), Err(error)),
         };
 
         let returned = (|| {
             let event = protocol::event_table(&self.lua, event)?;
-            let context = protocol::context_table(&self.lua, context)?;
-            rule.call::<MultiValue>((event, context))
+            let (context, cache) = input.table(&self.lua)?;
+            let commands = rule.call::<MultiValue>((event, context))?;
+            Ok((commands, cache))
         })();
         if returned.is_ok() {
             self.record_coverage(&entry)
                 .map_err(|error| self.error(ScriptPhase::Evaluate, Some(id), error))?;
         }
         drop((entry, rule));
-        let returned = self.finish(ScriptPhase::Evaluate, Some(id), returned)?;
+        let (returned, cache) = self.finish(ScriptPhase::Evaluate, Some(id), returned)?;
 
-        self.finish(
+        let commands = self.finish(
             ScriptPhase::Decode,
             Some(id),
             protocol::commands(returned, self.api_version, command_limit).and_then(|commands| {
@@ -346,19 +372,13 @@ impl Script {
                 }
                 Ok(commands)
             }),
-        )
-    }
-}
-
-impl Rules for Script {
-    type Error = ScriptError;
-
-    fn is_story_event(&self, event: &Event) -> bool {
-        !self.anchors.is_boundary(event_id(event))
+        )?;
+        self.context_cache = cache;
+        Ok(commands)
     }
 
-    fn evaluate(&mut self, event: &Event, context: Context<'_>) -> RuleEvaluation<ScriptError> {
-        let evaluation = match self.anchors.evaluate(event, context) {
+    fn evaluate_input(&mut self, event: &Event, input: Input<'_>) -> RuleEvaluation<ScriptError> {
+        let evaluation = match self.anchors.evaluate(event, input.context()) {
             Ok(evaluation) => evaluation,
             Err(detail) => {
                 return Err(self.error(
@@ -371,7 +391,7 @@ impl Rules for Script {
         };
         match evaluation {
             Evaluation::Luau => self
-                .invoke_luau(event, context, MAX_COMMANDS_PER_EVENT)
+                .invoke_luau(event, input, MAX_COMMANDS_PER_EVENT)
                 .into(),
             Evaluation::Noop => RuleEvaluation::Host(Vec::new()),
             Evaluation::Command(command) => RuleEvaluation::Host(vec![command]),
@@ -383,7 +403,7 @@ impl Rules for Script {
                 callback,
             } => {
                 // 为同批提交的阶段转换留出一条命令。
-                let commands = self.invoke_luau(&callback, context, MAX_COMMANDS_PER_EVENT - 1);
+                let commands = self.invoke_luau(&callback, input, MAX_COMMANDS_PER_EVENT - 1);
                 RuleEvaluation::Delegated {
                     transition,
                     callback,
@@ -391,6 +411,29 @@ impl Rules for Script {
                 }
             }
         }
+    }
+}
+
+impl Rules for Script {
+    type Error = ScriptError;
+
+    fn is_story_event(&self, event: &Event) -> bool {
+        !self.anchors.is_boundary(event_id(event))
+    }
+
+    fn evaluate(&mut self, event: &Event, context: Context<'_>) -> RuleEvaluation<ScriptError> {
+        self.context_cache = None;
+        self.evaluate_input(event, Input::Direct(context))
+    }
+
+    fn evaluate_updated(
+        &mut self,
+        event: &Event,
+        update: ContextUpdate<'_>,
+    ) -> RuleEvaluation<ScriptError> {
+        // 锚点可能跳过脚本。只有实际完成的回调才会留下可继续使用的版本。
+        let input = Input::tracked(update, self.context_cache.take());
+        self.evaluate_input(event, input)
     }
 }
 

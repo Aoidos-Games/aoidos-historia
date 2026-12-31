@@ -39,6 +39,8 @@ impl Drop for Transaction<'_> {
             return;
         };
         let state = &mut *self.state;
+        // 回调可能已观察到本次意图的中间写入，回滚后的首次求值必须重建上下文。
+        state.context.invalidate();
         state.snapshot.minute = before.minute;
         state.snapshot.phase = before.phase;
         state.snapshot.timeline.truncate(before.timeline_len);
@@ -155,7 +157,7 @@ impl<'a> Transaction<'a> {
             facts: &self.state.snapshot.facts,
             relationships: &self.state.snapshot.relationships,
         };
-        let evaluated = rules.evaluate(event, context);
+        let evaluated = self.state.context.evaluate(rules, event, context);
         if let Some(trace) = trace {
             evaluated.append_trace(event, trace);
         }
@@ -243,6 +245,7 @@ impl<'a> Transaction<'a> {
                 let Some(current) = self.state.snapshot.facts.get_mut(&fact) else {
                     return Err(DomainError::UnknownFact(fact));
                 };
+                self.state.context.record_fact(&fact);
                 self.facts.push((fact, mem::replace(current, value)));
             }
             Command::AdjustFact { fact, delta } => {
@@ -255,6 +258,7 @@ impl<'a> Transaction<'a> {
                 let Some(next) = value.checked_add(delta) else {
                     return Err(DomainError::FactOverflow(fact));
                 };
+                self.state.context.record_fact(&fact);
                 self.facts.push((fact, Fact::Integer(*value)));
                 *value = next;
             }
@@ -262,6 +266,7 @@ impl<'a> Transaction<'a> {
                 self.declarations
                     .view(&self.state.snapshot.facts)
                     .validate_person(&person)?;
+                self.state.context.record_relationship(&person);
                 let relationships = &mut self.state.snapshot.relationships;
                 if let Some(current) = relationships.get_mut(&person) {
                     let Some(next) = current.checked_add(delta) else {

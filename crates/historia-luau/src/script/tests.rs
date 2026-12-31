@@ -2,6 +2,8 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+mod context_cache;
+
 use std::path::Path;
 
 use historia_core::{Fact, MAX_COMMANDS_PER_EVENT, Minute};

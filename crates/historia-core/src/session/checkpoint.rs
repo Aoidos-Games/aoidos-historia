@@ -141,6 +141,7 @@ impl Session {
         let mut session = Self::with_triggers(world, triggers, 0)?;
         checkpoint.validate(&session)?;
         session.state = State {
+            context: session.state.context,
             snapshot: checkpoint.snapshot,
             queue: EventQueue::restore(
                 checkpoint
