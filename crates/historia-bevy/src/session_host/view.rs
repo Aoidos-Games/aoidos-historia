@@ -5,9 +5,17 @@ use historia_luau::{choice_key, option_key};
 
 use crate::navigation::Page;
 use crate::session_clock::RATES;
-use crate::storage::Slot;
+use crate::storage::{RecoveryMode, SaveSummary, SaveTarget, Slot};
 
 use super::{Action, Active, HISTORY_PAGE_SIZE, Host, UiLocale, View};
+
+fn save_caption(summary: &SaveSummary) -> String {
+    let identity = &summary.identity;
+    format!(
+        "{} / {} · {}",
+        identity.id, identity.scene, identity.version
+    )
+}
 
 impl Host {
     pub fn view(&self, page: Page) -> View {
@@ -100,6 +108,27 @@ impl Host {
         ));
         if self.save.storage.is_some() {
             for slot in Slot::ALL {
+                let slot_label = format!(
+                    "{} {}",
+                    ui_locale.label("槽位", "欄位", "Slot"),
+                    slot.number()
+                );
+                let status = self
+                    .save
+                    .slots
+                    .iter()
+                    .find(|(scanned_slot, _)| *scanned_slot == slot)
+                    .map(|(_, result)| match result {
+                        Ok(None) => ui_locale.label("空", "空", "Empty"),
+                        Ok(Some(summary)) => format!(
+                            "{} · {}",
+                            ui_locale.label("可用", "可用", "Available"),
+                            save_caption(summary)
+                        ),
+                        Err(error) => ui_locale.storage_guidance(error),
+                    })
+                    .unwrap_or_else(|| ui_locale.label("尚未扫描", "尚未掃描", "Not scanned"));
+                view.lines.push(format!("{slot_label} · {status}"));
                 view.controls.push((
                     format!(
                         "{} {}",
@@ -125,6 +154,17 @@ impl Host {
             if let Some(slot) = self.save.notice {
                 let label = ui_locale.label("已保存到槽位", "已儲存至欄位", "Saved to slot");
                 view.lines.push(format!("{label} {}", slot.number()));
+            }
+            if let Some(path) = &self.save.archive {
+                view.lines.push(format!(
+                    "{} · {}",
+                    ui_locale.label(
+                        "原存档已归档至",
+                        "原存檔已封存至",
+                        "Previous save archived to"
+                    ),
+                    path.display()
+                ));
             }
             if self.apply_pending_or_confirmation(view, ui_locale) {
                 return;
@@ -250,29 +290,87 @@ impl Host {
                 "正在處理存檔…",
                 "Working with save slot…",
             ));
+            view.controls.clear();
             view.actions.clear();
             return true;
         }
         let Some(confirmation) = &self.save.confirmation else {
             return false;
         };
-        let label = if let Some(previous) = &confirmation.previous {
-            format!(
-                "{} {} · {} {}",
-                ui_locale.label("确认覆盖槽位", "確認覆寫欄位", "Overwrite slot"),
-                confirmation.slot.number(),
-                previous.identity.id,
-                previous.identity.version
-            )
-        } else {
-            format!(
-                "{} {}",
-                ui_locale.label("确认保存到槽位", "確認儲存至欄位", "Confirm save to slot"),
-                confirmation.slot.number()
-            )
-        };
+        view.controls.clear();
         view.actions.clear();
-        view.actions.push((label, Action::ConfirmSave));
+        match &confirmation.target {
+            SaveTarget::Recovery(recovery) => {
+                view.lines.push(ui_locale.storage_message(&recovery.reason));
+                match confirmation.mode {
+                    None => {
+                        view.lines.push(ui_locale.label(
+                            "请选择如何处理原存档。",
+                            "請選擇如何處理原存檔。",
+                            "Choose how to handle the existing save.",
+                        ));
+                        view.actions.push((
+                            ui_locale.label("归档并新建", "封存並新建", "Archive and create"),
+                            Action::SelectRecovery(RecoveryMode::Archive),
+                        ));
+                        view.actions.push((
+                            ui_locale.label("直接覆盖", "直接覆寫", "Overwrite directly"),
+                            Action::SelectRecovery(RecoveryMode::Replace),
+                        ));
+                    }
+                    Some(RecoveryMode::Archive) => {
+                        view.lines.push(ui_locale.label(
+                            "确认先归档原存档，再在此槽位创建新存档？",
+                            "確認先封存原存檔，再於此欄位建立新存檔？",
+                            "Archive the existing save and create a new one in this slot?",
+                        ));
+                        view.actions.push((
+                            ui_locale.label(
+                                "确认归档并新建",
+                                "確認封存並新建",
+                                "Confirm archive and create",
+                            ),
+                            Action::ConfirmSave,
+                        ));
+                    }
+                    Some(RecoveryMode::Replace) => {
+                        view.lines.push(ui_locale.label(
+                        "确认直接覆盖原存档？原文件将无法保留。",
+                        "確認直接覆寫原存檔？原檔案將無法保留。",
+                        "Overwrite the existing save directly? The original file cannot be preserved.",
+                    ));
+                        view.actions.push((
+                            ui_locale.label(
+                                "确认直接覆盖",
+                                "確認直接覆寫",
+                                "Confirm direct overwrite",
+                            ),
+                            Action::ConfirmSave,
+                        ));
+                    }
+                }
+            }
+            SaveTarget::Ordinary {
+                previous: Some(previous),
+                ..
+            } => view.actions.push((
+                format!(
+                    "{} {} · {}",
+                    ui_locale.label("确认覆盖槽位", "確認覆寫欄位", "Overwrite slot"),
+                    confirmation.slot.number(),
+                    save_caption(previous)
+                ),
+                Action::ConfirmSave,
+            )),
+            SaveTarget::Ordinary { previous: None, .. } => view.actions.push((
+                format!(
+                    "{} {}",
+                    ui_locale.label("确认保存到槽位", "確認儲存至欄位", "Confirm save to slot"),
+                    confirmation.slot.number()
+                ),
+                Action::ConfirmSave,
+            )),
+        }
         view.actions.push((
             ui_locale.label("取消", "取消", "Cancel"),
             Action::CancelSave,

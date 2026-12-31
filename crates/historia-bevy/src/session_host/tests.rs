@@ -10,6 +10,8 @@ use yuki_platform::staging::Staging;
 
 use super::*;
 
+mod recovery;
+
 #[test]
 fn cancellation_keeps_the_worker_slot_and_discards_its_result() -> Result<(), Box<dyn Error>> {
     let mut host = Host::new(LocalScenarios::new(None), "en".to_owned(), false);
@@ -136,7 +138,10 @@ fn hong_kong_chinese_uses_traditional_ui_and_scenario_text() -> Result<(), Box<d
     let catalog = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenarios"));
     let source = LocalScenarios::new(Some(catalog.clone()));
     let mut host = Host::new(source.clone(), "zh-hongkong".to_owned(), false);
-    assert_eq!(host.publish(scan_catalog(&source, false, &[]))?, Page::Menu);
+    assert_eq!(
+        host.publish(scan_catalog(&source, false, &[], None))?,
+        Page::Menu
+    );
 
     let menu = host.view(Page::Menu);
     assert_eq!(menu.title, "往事錄");
@@ -176,7 +181,10 @@ fn regional_english_preferences_share_the_english_ui() -> Result<(), Box<dyn Err
     for language in ["en-US", "en-GB", "fr-CA"] {
         let source = LocalScenarios::new(Some(catalog.clone()));
         let mut host = Host::new(source.clone(), language.to_owned(), false);
-        assert_eq!(host.publish(scan_catalog(&source, false, &[]))?, Page::Menu);
+        assert_eq!(
+            host.publish(scan_catalog(&source, false, &[], None))?,
+            Page::Menu
+        );
         let menu = host.view(Page::Menu);
         assert_eq!(menu.title, "Aoidos Historia");
         assert!(
@@ -218,7 +226,7 @@ fn reopening_reads_updates_and_retains_last_usable_scenario_on_error() -> Result
         false,
     );
     assert_eq!(
-        host.publish(scan_catalog(&host.source, false, &[]))?,
+        host.publish(scan_catalog(&host.source, false, &[], None))?,
         Page::Menu
     );
     open_and_wait(&mut host, &root, "ferry")?;
@@ -292,6 +300,7 @@ fn refresh_retains_only_previous_packages_still_available_without_a_conflict()
         }];
         let loaded = Loaded::Catalog {
             entries: vec![],
+            slots: vec![],
             diagnostics: vec![CatalogDiagnostic::Package(Box::new(
                 PackageError::Invalid {
                     path: root.clone(),
@@ -611,6 +620,7 @@ fn restore_slot_rejects_missing_scenario_and_filters_relative_source_hint()
     storage.save(SaveRequest {
         slot: Slot::One,
         expected_revision: None,
+        expected_file: None,
         session_id: SessionId::new()?,
         identity: SaveIdentity {
             id: scenario.id.clone(),
@@ -770,24 +780,16 @@ fn intent_and_storage_errors_follow_session_language_changes() -> Result<(), Box
         );
 
         host.handle(&Action::InspectSave(Slot::One), Page::InSession);
-        let pending = host.pending.take().ok_or("未启动槽位检查")?;
-        let result = pending.receiver.recv_timeout(Duration::from_secs(10))?;
-        let (sender, receiver) = mpsc::sync_channel(1);
-        assert!(sender.send(result).is_ok(), "待发布的槽位检查结果应可用");
-        host.pending = Some(Pending {
-            receiver,
-            canceled: false,
-        });
-        assert_eq!(host.finish_pending(), Some(Page::InSession));
-        let error = host.view(Page::InSession).error.ok_or("损坏档应产生错误")?;
+        wait_for_host(&mut host, Page::InSession)?;
+        let view = host.view(Page::InSession);
         assert!(
-            error.starts_with(storage_error),
-            "{language} 存档错误为 {error:?}"
+            view.lines
+                .iter()
+                .any(|line| line.starts_with(storage_error) && line.ends_with("slot-1.sqlite3")),
+            "{language} 损坏原因和路径应出现在恢复选项上方，实际为 {:?}",
+            view.lines
         );
-        assert!(
-            error.ends_with("slot-1.sqlite3"),
-            "存档错误应保留路径，实际为 {error:?}"
-        );
+        host.handle(&Action::CancelSave, Page::InSession);
     }
     Ok(())
 }

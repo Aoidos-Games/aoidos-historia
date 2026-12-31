@@ -109,10 +109,17 @@ fn finish(session: &mut Session) {
         .expect("reach the ending");
 }
 
-fn request(checkpoint: SessionCheckpoint) -> SaveRequest {
+fn inspected_file(storage: &Storage) -> Option<recovery::Fingerprint> {
+    let path = storage.slot_path(Slot::One);
+    path.exists()
+        .then(|| recovery::fingerprint(&path).expect("fingerprint fixture"))
+}
+
+fn request(storage: &Storage, checkpoint: SessionCheckpoint) -> SaveRequest {
     SaveRequest {
         slot: Slot::One,
         expected_revision: None,
+        expected_file: inspected_file(storage),
         session_id: SessionId::new().expect("allocate session ID"),
         identity: SaveIdentity {
             id: id("test-scenario"),
@@ -125,10 +132,11 @@ fn request(checkpoint: SessionCheckpoint) -> SaveRequest {
     }
 }
 
-fn update(summary: &SaveSummary, checkpoint: SessionCheckpoint) -> SaveRequest {
+fn update(storage: &Storage, summary: &SaveSummary, checkpoint: SessionCheckpoint) -> SaveRequest {
     SaveRequest {
         slot: Slot::One,
         expected_revision: Some(summary.revision),
+        expected_file: inspected_file(storage),
         session_id: summary.session_id.clone(),
         identity: summary.identity.clone(),
         source_hint: summary.source_hint.clone(),
@@ -163,7 +171,7 @@ fn saves_pending_choice_and_resumes_the_same_path() {
     let mut original = awaiting_choice();
     let checkpoint = original.checkpoint();
     let summary = storage
-        .save(request(checkpoint.clone()))
+        .save(request(&storage, checkpoint.clone()))
         .expect("write pending choice");
     drop(storage);
 
@@ -197,7 +205,7 @@ fn rolls_back_all_tables_after_timeline_write_failure_and_allows_retry() {
     let mut session = awaiting_choice();
     let original_checkpoint = session.checkpoint();
     let first = storage
-        .save(request(original_checkpoint.clone()))
+        .save(request(&storage, original_checkpoint.clone()))
         .expect("save initial checkpoint");
     edit_sql(
         &storage,
@@ -209,7 +217,7 @@ fn rolls_back_all_tables_after_timeline_write_failure_and_allows_retry() {
     finish(&mut session);
     let ending = session.checkpoint();
     assert!(matches!(
-        storage.save(update(&first, ending.clone())),
+        storage.save(update(&storage, &first, ending.clone())),
         Err(StorageError::Sqlite { .. })
     ));
     let unchanged = loaded(&storage);
@@ -218,13 +226,13 @@ fn rolls_back_all_tables_after_timeline_write_failure_and_allows_retry() {
 
     edit_sql(&storage, "DROP TRIGGER fail_ending;");
     let retry = storage
-        .save(update(&first, ending.clone()))
+        .save(update(&storage, &first, ending.clone()))
         .expect("retry save");
     assert_ne!(retry.revision, first.revision);
     assert_eq!(loaded(&storage).checkpoint, ending);
 
     assert!(matches!(
-        storage.save(update(&first, ending.clone())),
+        storage.save(update(&storage, &first, ending.clone())),
         Err(StorageError::Stale { .. })
     ));
     assert_eq!(loaded(&storage).checkpoint, ending);
@@ -237,13 +245,14 @@ fn only_one_writer_can_commit_the_same_slot_revision() {
     let storage = scratch.storage();
     let checkpoint = awaiting_choice().checkpoint();
     let initial = storage
-        .save(request(checkpoint.clone()))
+        .save(request(&storage, checkpoint.clone()))
         .expect("save checkpoint");
     let start = Barrier::new(2);
     thread::scope(|scope| {
         let save = || {
+            let request = update(&storage, &initial, checkpoint.clone());
             start.wait();
-            storage.save(update(&initial, checkpoint.clone()))
+            storage.save(request)
         };
         let left = scope.spawn(save);
         let right = scope.spawn(save);
@@ -270,13 +279,13 @@ fn round_trips_and_clears_package_source_hint() {
     let storage = scratch.storage();
     let checkpoint = awaiting_choice().checkpoint();
     let source = scratch.path().join("外部剧本 package");
-    let mut initial = request(checkpoint.clone());
+    let mut initial = request(&storage, checkpoint.clone());
     initial.source_hint = Some(source.clone());
     let saved = storage.save(initial).expect("save a package path hint");
     assert_eq!(saved.source_hint, Some(source));
     assert_eq!(loaded(&storage).summary, saved);
 
-    let mut next = update(&saved, checkpoint);
+    let mut next = update(&storage, &saved, checkpoint);
     next.source_hint = None;
     let cleared = storage.save(next).expect("clear the package path hint");
     assert_eq!(cleared.source_hint, None);
@@ -292,7 +301,7 @@ fn omits_non_utf8_package_source_hint() {
     let scratch =
         Staging::create(&std::env::temp_dir(), "historia-saves").expect("create test directory");
     let storage = scratch.storage();
-    let mut pending = request(awaiting_choice().checkpoint());
+    let mut pending = request(&storage, awaiting_choice().checkpoint());
     pending.source_hint = Some(scratch.path().join(OsString::from_vec(vec![0xff])));
     let saved = storage
         .save(pending)
@@ -315,13 +324,21 @@ fn round_trips_save_time_at_sqlite_integer_limit() {
     let checkpoint = awaiting_choice().checkpoint();
     let limit = u64::try_from(i64::MAX).expect("positive signed integer");
     let saved = database
-        .save(&mut connection, request(checkpoint.clone()), limit)
+        .save(
+            &mut connection,
+            request(&storage, checkpoint.clone()),
+            limit,
+        )
         .expect("write the maximum SQLite INTEGER");
     assert_eq!(saved.saved_at, limit);
     assert_eq!(loaded(&storage).summary, saved);
 
     assert!(matches!(
-        database.save(&mut connection, update(&saved, checkpoint), limit + 1),
+        database.save(
+            &mut connection,
+            update(&storage, &saved, checkpoint),
+            limit + 1
+        ),
         Err(StorageError::Sqlite {
             source: rusqlite::Error::ToSqlConversionFailure(_),
             ..
@@ -345,7 +362,7 @@ fn retries_initial_save_after_database_initialization_rolls_back() {
         Staging::create(&std::env::temp_dir(), "historia-saves").expect("create test directory");
     let storage = scratch.storage();
     let checkpoint = awaiting_choice().checkpoint();
-    let mut invalid = request(checkpoint.clone());
+    let mut invalid = request(&storage, checkpoint.clone());
     invalid.identity.version.clear();
     assert!(matches!(
         storage.save(invalid),
@@ -353,7 +370,7 @@ fn retries_initial_save_after_database_initialization_rolls_back() {
     ));
     assert_eq!(storage.summary(Slot::One).expect("read empty slot"), None);
     storage
-        .save(request(checkpoint.clone()))
+        .save(request(&storage, checkpoint.clone()))
         .expect("retry initial save");
     assert_eq!(loaded(&storage).checkpoint, checkpoint);
 }
@@ -367,18 +384,18 @@ fn replaces_tail_when_overwriting_from_an_earlier_branch() {
     let mut branch = session.checkpoint();
     finish(&mut session);
     let original = storage
-        .save(request(session.checkpoint()))
+        .save(request(&storage, session.checkpoint()))
         .expect("save original branch");
     branch.snapshot.timeline.push(Moment {
         minute: Minute(15),
         key: "branch.message".into(),
     });
     let rewound = storage
-        .save(update(&original, branch.clone()))
+        .save(update(&storage, &original, branch.clone()))
         .expect("replace divergent timeline");
     assert_eq!(loaded(&storage).checkpoint, branch);
 
-    let mut new_game = request(awaiting_choice().checkpoint());
+    let mut new_game = request(&storage, awaiting_choice().checkpoint());
     new_game.expected_revision = Some(rewound.revision);
     let replaced = storage.save(new_game).expect("replace with new session");
     assert_ne!(replaced.session_id, rewound.session_id);
@@ -398,7 +415,7 @@ fn accepts_checkpoint_payload_before_random_state_and_preserves_current_rng() {
         state: u64::MAX,
     });
     storage
-        .save(request(with_rng.clone()))
+        .save(request(&storage, with_rng.clone()))
         .expect("save random state");
     assert_eq!(loaded(&storage).checkpoint, with_rng);
 
@@ -430,7 +447,7 @@ fn rejects_bad_and_unsupported_slot_files_without_rewriting_them() {
         Err(StorageError::Corrupt { .. })
     ));
     assert!(matches!(
-        storage.save(request(awaiting_choice().checkpoint())),
+        storage.save(request(&storage, awaiting_choice().checkpoint())),
         Err(StorageError::Corrupt { .. })
     ));
     assert_eq!(
@@ -441,23 +458,23 @@ fn rejects_bad_and_unsupported_slot_files_without_rewriting_them() {
     fs::remove_file(&path).expect("remove test fixture");
     let checkpoint = awaiting_choice().checkpoint();
     let initial = storage
-        .save(request(checkpoint.clone()))
+        .save(request(&storage, checkpoint.clone()))
         .expect("write save");
     for (component, expected_version, set, reset) in [
         (
-            "SQLite schema",
+            SaveComponent::Schema,
             3,
             "PRAGMA user_version = 3;",
             "PRAGMA user_version = 2;",
         ),
         (
-            "save format",
+            SaveComponent::Format,
             2,
             "UPDATE save_meta SET format_version = 2;",
             "UPDATE save_meta SET format_version = 1;",
         ),
         (
-            "rules",
+            SaveComponent::Rules,
             2,
             "UPDATE save_meta SET rules_version = 2;",
             "UPDATE save_meta SET rules_version = 1;",
@@ -468,7 +485,7 @@ fn rejects_bad_and_unsupported_slot_files_without_rewriting_them() {
         for result in [
             storage.load(Slot::One).map(|_| ()),
             storage
-                .save(update(&initial, checkpoint.clone()))
+                .save(update(&storage, &initial, checkpoint.clone()))
                 .map(|_| ()),
         ] {
             assert!(matches!(
@@ -498,11 +515,19 @@ fn rejects_bad_and_unsupported_slot_files_without_rewriting_them() {
     );
     let before = fs::read(&path).expect("read bad checkpoint fixture");
     assert!(matches!(
+        storage.summary(Slot::One),
+        Err(StorageError::Corrupt { .. })
+    ));
+    assert!(matches!(
+        storage.inspect(Slot::One),
+        Ok(SaveTarget::Recovery(_))
+    ));
+    assert!(matches!(
         storage.load(Slot::One),
         Err(StorageError::Corrupt { .. })
     ));
     assert!(matches!(
-        storage.save(update(&initial, checkpoint)),
+        storage.save(update(&storage, &initial, checkpoint)),
         Err(StorageError::Corrupt { .. })
     ));
     assert_eq!(fs::read(&path).expect("read untouched checkpoint"), before);
@@ -589,10 +614,14 @@ fn rejects_v1_schema_without_scenario_scene_as_unsupported() {
     drop(connection);
 
     let before = fs::read(&path).expect("read v1 fixture");
+    let recovery = match storage.inspect(Slot::One).expect("inspect v1 save") {
+        SaveTarget::Recovery(recovery) => recovery,
+        SaveTarget::Ordinary { .. } => panic!("v1 save must offer recovery"),
+    };
     assert!(matches!(
         storage.summary(Slot::One),
         Err(StorageError::Unsupported {
-            component: "SQLite schema",
+            component: SaveComponent::Schema,
             version: 1,
             ..
         })
@@ -600,18 +629,281 @@ fn rejects_v1_schema_without_scenario_scene_as_unsupported() {
     assert!(matches!(
         storage.load(Slot::One),
         Err(StorageError::Unsupported {
-            component: "SQLite schema",
+            component: SaveComponent::Schema,
             version: 1,
             ..
         })
     ));
     assert!(matches!(
-        storage.save(request(awaiting_choice().checkpoint())),
+        storage.save(request(&storage, awaiting_choice().checkpoint())),
         Err(StorageError::Unsupported {
-            component: "SQLite schema",
+            component: SaveComponent::Schema,
             version: 1,
             ..
         })
     ));
     assert_eq!(fs::read(&path).expect("read untouched v1 fixture"), before);
+    let (_, backup) = storage
+        .recover(
+            request(&storage, awaiting_choice().checkpoint()),
+            *recovery,
+            RecoveryMode::Archive,
+        )
+        .expect("archive and replace v1 save");
+    assert_eq!(
+        fs::read(backup.expect("v1 archive")).expect("read v1 archive"),
+        before
+    );
+    assert!(matches!(storage.summary(Slot::One), Ok(Some(_))));
+}
+
+#[test]
+fn archives_corrupt_slot_without_changing_original_bytes_and_writes_replacement() {
+    let scratch =
+        Staging::create(&std::env::temp_dir(), "historia-recovery").expect("create test directory");
+    let storage = scratch.storage();
+    fs::create_dir_all(&storage.directory).expect("create save directory");
+    let path = storage.slot_path(Slot::One);
+    let original = b"not a SQLite save";
+    fs::write(&path, original).expect("write corrupt fixture");
+    let recovery = match storage.inspect(Slot::One).expect("inspect corrupt slot") {
+        SaveTarget::Recovery(recovery) => recovery,
+        SaveTarget::Ordinary { .. } => panic!("corrupt slot must offer recovery"),
+    };
+    let (saved, backup) = storage
+        .recover(
+            request(&storage, awaiting_choice().checkpoint()),
+            *recovery,
+            RecoveryMode::Archive,
+        )
+        .expect("archive and replace corrupt slot");
+    let backup = backup.expect("archive path");
+    assert_eq!(fs::read(&backup).expect("read archive"), original);
+    assert_eq!(
+        storage.summary(Slot::One).expect("read replacement"),
+        Some(saved)
+    );
+}
+
+#[test]
+fn recovery_rejects_stale_contents_and_can_replace_directly() {
+    let scratch =
+        Staging::create(&std::env::temp_dir(), "historia-recovery").expect("create test directory");
+    let storage = scratch.storage();
+    fs::create_dir_all(&storage.directory).expect("create save directory");
+    let path = storage.slot_path(Slot::One);
+    fs::write(&path, b"broken original").expect("write corrupt fixture");
+    let recovery = match storage.inspect(Slot::One).expect("inspect corrupt slot") {
+        SaveTarget::Recovery(recovery) => recovery,
+        SaveTarget::Ordinary { .. } => panic!("corrupt slot must offer recovery"),
+    };
+    fs::write(&path, b"broken changed!").expect("change fixture without changing length");
+    assert!(matches!(
+        storage.recover(
+            request(&storage, awaiting_choice().checkpoint()),
+            *recovery,
+            RecoveryMode::Replace
+        ),
+        Err(StorageError::Stale { .. })
+    ));
+
+    let recovery = match storage
+        .inspect(Slot::One)
+        .expect("inspect changed corrupt slot")
+    {
+        SaveTarget::Recovery(recovery) => recovery,
+        SaveTarget::Ordinary { .. } => panic!("corrupt slot must offer recovery"),
+    };
+    let (saved, backup) = storage
+        .recover(
+            request(&storage, awaiting_choice().checkpoint()),
+            *recovery,
+            RecoveryMode::Replace,
+        )
+        .expect("replace corrupt slot");
+    assert_eq!(backup, None);
+    assert_eq!(
+        storage.summary(Slot::One).expect("read replacement"),
+        Some(saved)
+    );
+}
+
+#[test]
+fn archive_collision_uses_a_new_name_without_replacing_existing_backup() {
+    let scratch =
+        Staging::create(&std::env::temp_dir(), "historia-recovery").expect("create test directory");
+    let storage = scratch.storage();
+    fs::create_dir_all(&storage.directory).expect("create save directory");
+    let path = storage.slot_path(Slot::One);
+    let original = b"broken collision fixture";
+    fs::write(&path, original).expect("write corrupt fixture");
+    let occupied = storage.directory.join("slot-1.17.bak");
+    fs::write(&occupied, b"keep me").expect("create colliding backup");
+    let backup = storage
+        .archive(Slot::One, 17)
+        .expect("archive despite collision");
+    assert_eq!(backup, storage.directory.join("slot-1.17.1.bak"));
+    assert_eq!(
+        fs::read(occupied).expect("read existing backup"),
+        b"keep me"
+    );
+    assert_eq!(fs::read(backup).expect("read new backup"), original);
+}
+
+#[test]
+fn recovery_refuses_changed_or_missing_files_and_uncommitted_sqlite_sidecars() {
+    let scratch =
+        Staging::create(&std::env::temp_dir(), "historia-recovery").expect("create test directory");
+    let storage = scratch.storage();
+    fs::create_dir_all(&storage.directory).expect("create save directory");
+    let path = storage.slot_path(Slot::One);
+    let original = b"broken sqlite file";
+    fs::write(&path, original).expect("write corrupt fixture");
+    let ticket = || match storage.inspect(Slot::One).expect("inspect corrupt slot") {
+        SaveTarget::Recovery(ticket) => *ticket,
+        SaveTarget::Ordinary { .. } => panic!("corrupt slot must offer recovery"),
+    };
+    for suffix in ["wal", "shm", "journal"] {
+        let recovery = ticket();
+        let sidecar = storage.directory.join(format!("slot-1.sqlite3-{suffix}"));
+        fs::write(&sidecar, b"pending").expect("create sidecar");
+        assert!(
+            matches!(storage.recover(request(&storage, awaiting_choice().checkpoint()), recovery, RecoveryMode::Archive), Err(StorageError::Sidecar{path}) if path == sidecar)
+        );
+        assert_eq!(fs::read(&path).expect("read original"), original);
+        assert_eq!(fs::read(&sidecar).expect("read sidecar"), b"pending");
+        fs::remove_file(sidecar).expect("remove fixture sidecar");
+    }
+    let mut other = request(&storage, awaiting_choice().checkpoint());
+    other.slot = Slot::Two;
+    assert!(matches!(
+        storage.recover(other, ticket(), RecoveryMode::Replace),
+        Err(StorageError::Stale { .. })
+    ));
+    assert!(!storage.slot_path(Slot::Two).exists());
+    let mut invalid = request(&storage, awaiting_choice().checkpoint());
+    invalid.identity.version.clear();
+    assert!(matches!(
+        storage.recover(invalid, ticket(), RecoveryMode::Archive),
+        Err(StorageError::Sqlite { .. })
+    ));
+    assert_eq!(fs::read(&path).expect("read original"), original);
+    assert!(
+        !fs::read_dir(&storage.directory)
+            .expect("list directory")
+            .any(|entry| entry
+                .expect("read entry")
+                .path()
+                .extension()
+                .is_some_and(|ext| ext == "bak"))
+    );
+    let recovery = ticket();
+    fs::remove_file(&path).expect("remove original before confirming");
+    assert!(matches!(
+        storage.recover(
+            request(&storage, awaiting_choice().checkpoint()),
+            recovery,
+            RecoveryMode::Replace
+        ),
+        Err(StorageError::Stale { .. })
+    ));
+    assert!(!path.exists());
+}
+
+#[test]
+fn validates_the_entire_old_timeline_even_after_the_first_divergence() {
+    let scratch =
+        Staging::create(&std::env::temp_dir(), "historia-storage").expect("create test directory");
+    let storage = scratch.storage();
+    let mut session = awaiting_choice();
+    finish(&mut session);
+    let original = storage
+        .save(request(&storage, session.checkpoint()))
+        .expect("save full timeline");
+    edit_sql(
+        &storage,
+        "UPDATE timeline_entries SET entry_key = CAST(X'FF' AS TEXT) WHERE sequence = (SELECT MAX(sequence) FROM timeline_entries);",
+    );
+    let mut new_game = request(&storage, awaiting_choice().checkpoint());
+    new_game.expected_revision = Some(original.revision);
+    assert!(matches!(
+        storage.summary(Slot::One),
+        Err(StorageError::Corrupt { .. })
+    ));
+    assert!(matches!(
+        storage.save(new_game),
+        Err(StorageError::Corrupt { .. })
+    ));
+    assert!(matches!(
+        storage.load(Slot::One),
+        Err(StorageError::Corrupt { .. })
+    ));
+}
+
+#[test]
+fn stale_empty_slot_confirmation_does_not_initialize_a_newly_appeared_file() {
+    let scratch =
+        Staging::create(&std::env::temp_dir(), "historia-recovery").expect("create test directory");
+    let storage = scratch.storage();
+    let path = storage.slot_path(Slot::One);
+    fs::create_dir_all(&storage.directory).expect("create save directory");
+    let pending = request(&storage, awaiting_choice().checkpoint());
+    assert!(matches!(
+        storage.inspect(Slot::One),
+        Ok(SaveTarget::Ordinary {
+            previous: None,
+            file: None
+        })
+    ));
+    fs::write(&path, []).expect("create uninitialized database");
+    assert!(matches!(
+        storage.save(pending),
+        Err(StorageError::Stale { .. })
+    ));
+    assert_eq!(fs::metadata(&path).expect("read unchanged file").len(), 0);
+    assert!(matches!(
+        storage.inspect(Slot::One),
+        Ok(SaveTarget::Ordinary {
+            previous: None,
+            file: Some(_)
+        })
+    ));
+    storage
+        .save(request(&storage, awaiting_choice().checkpoint()))
+        .expect("retry after inspecting the empty file");
+}
+
+#[test]
+fn out_of_order_and_future_timeline_minutes_require_explicit_recovery() {
+    let scratch =
+        Staging::create(&std::env::temp_dir(), "historia-recovery").expect("create test directory");
+    let storage = scratch.storage();
+    let mut session = awaiting_choice();
+    finish(&mut session);
+    let checkpoint = session.checkpoint();
+    let saved = storage
+        .save(request(&storage, checkpoint.clone()))
+        .expect("save full timeline");
+    for sql in [
+        "UPDATE timeline_entries SET minute = 4294967295 WHERE sequence = 3;",
+        "UPDATE timeline_entries SET minute = 1 WHERE sequence = 3;",
+    ] {
+        edit_sql(&storage, sql);
+        assert!(matches!(
+            storage.summary(Slot::One),
+            Err(StorageError::Corrupt { .. })
+        ));
+        assert!(matches!(
+            storage.load(Slot::One),
+            Err(StorageError::Corrupt { .. })
+        ));
+        assert!(matches!(
+            storage.inspect(Slot::One),
+            Ok(SaveTarget::Recovery(_))
+        ));
+        assert!(matches!(
+            storage.save(update(&storage, &saved, checkpoint.clone())),
+            Err(StorageError::Corrupt { .. })
+        ));
+    }
 }

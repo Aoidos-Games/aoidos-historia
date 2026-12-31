@@ -18,7 +18,9 @@ use crate::navigation::Page;
 use crate::navigation::WorkshopOpenRequest;
 use crate::scenario_source::LocalScenarios;
 use crate::session_clock::SessionClock;
-use crate::storage::{LoadedSave, SaveSummary, SessionId, Slot, Storage};
+use crate::storage::{
+    LoadedSave, RecoveryMode, SaveSummary, SessionId, Slot, Storage, StorageError,
+};
 
 mod errors;
 #[cfg(feature = "workshop")]
@@ -55,6 +57,7 @@ pub(super) enum Action {
     OlderHistory,
     NewerHistory,
     InspectSave(Slot),
+    SelectRecovery(RecoveryMode),
     ConfirmSave,
     CancelSave,
     LoadSlot(Slot),
@@ -240,6 +243,7 @@ struct Active {
 enum Loaded {
     Catalog {
         entries: Vec<Entry>,
+        slots: SlotSummaries,
         diagnostics: Vec<CatalogDiagnostic>,
         refreshed: bool,
         conflicts: BTreeSet<(Id, String, Id)>,
@@ -261,6 +265,7 @@ enum Loaded {
     Saved {
         slot: Slot,
         summary: SaveSummary,
+        archive: Option<PathBuf>,
     },
 }
 
@@ -327,28 +332,22 @@ impl CatalogState {
     }
 }
 
+type SlotSummaries = Vec<(Slot, Result<Option<SaveSummary>, StorageError>)>;
+
 #[derive(Default)]
 struct SaveState {
     storage: Option<Storage>,
+    slots: SlotSummaries,
     confirmation: Option<SaveConfirmation>,
     notice: Option<Slot>,
+    archive: Option<PathBuf>,
 }
 
 impl SaveState {
-    fn new(smoke: bool) -> Self {
-        Self {
-            storage: (!smoke)
-                .then(LocalScenarios::save_directory)
-                .flatten()
-                .map(Storage::new),
-            confirmation: None,
-            notice: None,
-        }
-    }
-
     fn clear_session(&mut self) {
         self.confirmation = None;
         self.notice = None;
+        self.archive = None;
     }
 }
 
@@ -386,7 +385,7 @@ impl Host {
             revision: 0,
             smoke,
             clock: SessionClock::default(),
-            save: SaveState::new(smoke),
+            save: SaveState::default(),
             #[cfg(feature = "workshop")]
             preview: PreviewConsole::default(),
             seed: SystemTime::now()
@@ -407,7 +406,10 @@ impl Host {
 
     pub fn set_save_directory(&mut self, directory: PathBuf) {
         if !self.smoke {
-            self.save.storage = Some(Storage::new(directory));
+            self.save = SaveState {
+                storage: Some(Storage::new(directory)),
+                ..SaveState::default()
+            };
         }
     }
 
@@ -447,7 +449,14 @@ impl Host {
 
     /// 处理当前页面的动作，并返回调用方需要切换到的页面。
     pub fn handle(&mut self, action: &Action, page: Page) -> Option<Page> {
-        if page == Page::InSession && self.pending.is_some() {
+        if page == Page::InSession
+            && (self.pending.is_some()
+                || self
+                    .save
+                    .confirmation
+                    .as_ref()
+                    .is_some_and(|confirmation| !confirmation.accepts(action)))
+        {
             return None;
         }
         if let (Page::InSession, Action::Advance(minute)) = (page, action)
@@ -519,6 +528,11 @@ impl Host {
                 Ok(None)
             }
             (Page::InSession, Action::InspectSave(slot)) => self.inspect_slot(*slot).map(|()| None),
+            (Page::InSession, Action::SelectRecovery(mode)) => {
+                let confirmation = self.save.confirmation.as_mut()?;
+                confirmation.mode = Some(*mode);
+                Ok(None)
+            }
             (Page::InSession, Action::ConfirmSave) => self.confirm_save().map(|()| None),
             (Page::InSession, Action::CancelSave) => {
                 self.save.confirmation = None;
@@ -590,7 +604,8 @@ impl Host {
     fn scan(&mut self, refreshed: bool) -> Result<Page, String> {
         let source = self.source.clone();
         let known = self.catalog.verified_roots();
-        self.start(move || Ok(scan_catalog(&source, refreshed, &known)))
+        let storage = self.save.storage.clone();
+        self.start(move || Ok(scan_catalog(&source, refreshed, &known, storage.as_ref())))
     }
 
     fn start(
@@ -634,11 +649,15 @@ impl Host {
         match loaded {
             Loaded::Catalog {
                 entries,
+                slots,
                 diagnostics,
                 refreshed,
                 conflicts,
                 retained,
-            } => Ok(self.publish_catalog(entries, diagnostics, refreshed, conflicts, retained)),
+            } => {
+                self.save.slots = slots;
+                Ok(self.publish_catalog(entries, diagnostics, refreshed, conflicts, retained))
+            }
             Loaded::Scenario {
                 path,
                 scene,
@@ -655,7 +674,11 @@ impl Host {
                 self.save.confirmation = Some(confirmation);
                 Ok(Page::InSession)
             }
-            Loaded::Saved { slot, summary } => Ok(self.publish_saved(slot, summary)),
+            Loaded::Saved {
+                slot,
+                summary,
+                archive,
+            } => Ok(self.publish_saved(slot, summary, archive)),
         }
     }
 
@@ -737,11 +760,21 @@ impl Host {
         Ok(Page::InSession)
     }
 
-    fn publish_saved(&mut self, slot: Slot, summary: SaveSummary) -> Page {
+    fn publish_saved(
+        &mut self,
+        slot: Slot,
+        summary: SaveSummary,
+        archive: Option<PathBuf>,
+    ) -> Page {
         if let Some(active) = &mut self.active {
-            active.session_id = Some(summary.session_id);
+            active.session_id = Some(summary.session_id.clone());
+        }
+        // 菜单保留最近一次扫描的结果，成功保存后只刷新刚提交的槽位。
+        if let Some((_, status)) = self.save.slots.iter_mut().find(|(id, _)| *id == slot) {
+            *status = Ok(Some(summary));
         }
         self.save.notice = Some(slot);
+        self.save.archive = archive;
         Page::InSession
     }
 
@@ -780,7 +813,7 @@ impl Host {
 
     fn started(&mut self) {
         self.clock = SessionClock::default();
-        self.save.notice = None;
+        self.save.clear_session();
         self.history_page = 0;
     }
 
@@ -908,7 +941,12 @@ fn load_selected(
     Ok(scenario)
 }
 
-fn scan_catalog(source: &LocalScenarios, refreshed: bool, known: &[PathBuf]) -> Loaded {
+fn scan_catalog(
+    source: &LocalScenarios,
+    refreshed: bool,
+    known: &[PathBuf],
+    storage: Option<&Storage>,
+) -> Loaded {
     let mut entries = Vec::new();
     let mut diagnostics = Vec::new();
     let mut conflicts = BTreeSet::new();
@@ -959,6 +997,14 @@ fn scan_catalog(source: &LocalScenarios, refreshed: bool, known: &[PathBuf]) -> 
     };
     Loaded::Catalog {
         entries,
+        slots: storage
+            .map(|storage| {
+                Slot::ALL
+                    .into_iter()
+                    .map(|slot| (slot, storage.summary(slot)))
+                    .collect()
+            })
+            .unwrap_or_default(),
         diagnostics,
         refreshed,
         conflicts,

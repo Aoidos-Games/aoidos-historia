@@ -3,7 +3,7 @@
 use historia_core::{ApplyError, DomainError};
 use historia_luau::{PackageError, ScriptError, ScriptPhase};
 
-use crate::storage::StorageError;
+use crate::storage::{SaveComponent, StorageError};
 
 use super::UiLocale;
 
@@ -265,6 +265,27 @@ impl UiLocale {
 
     pub(super) fn storage_error(self, error: &StorageError) -> String {
         tracing::warn!(%error, "save storage operation failed");
+        self.storage_guidance(error)
+    }
+
+    /// 菜单和读档失败时说明恢复入口。已进入确认页时只需展示原因和路径。
+    pub(super) fn storage_guidance(self, error: &StorageError) -> String {
+        let mut message = self.storage_message(error);
+        if matches!(
+            error,
+            StorageError::Corrupt { .. } | StorageError::Unsupported { .. }
+        ) {
+            message.push_str(" · ");
+            message.push_str(&self.label(
+                "在游戏中保存到此槽位时可归档或覆盖原存档",
+                "在遊戲中儲存至此欄位時可封存或覆寫原存檔",
+                "Save here in game to archive or overwrite the old save.",
+            ));
+        }
+        message
+    }
+
+    pub(super) fn storage_message(self, error: &StorageError) -> String {
         let (label, path) = match error {
             StorageError::Io { path, .. } | StorageError::Sqlite { path, .. } => (
                 self.label("无法访问存档", "無法存取存檔", "Could not access the save"),
@@ -280,12 +301,29 @@ impl UiLocale {
                 version,
             } => {
                 let label = self.label(
-                    "不支持的存档版本",
-                    "不支援的存檔版本",
+                    "存档版本不受支持",
+                    "存檔版本不受支援",
                     "Unsupported save version",
                 );
+                let component = match component {
+                    SaveComponent::Schema => self.label("SQLite 结构", "SQLite 結構", "SQLite schema"),
+                    SaveComponent::Format => self.label("快照格式", "快照格式", "save format"),
+                    SaveComponent::Rules => self.label("规则", "規則", "rules"),
+                };
                 return format!("{label} · {component} {version} · {}", path.display());
             }
+            StorageError::Busy { path, .. } => (
+                self.label("槽位正被占用，请稍后重试", "欄位正被占用，請稍後重試", "Save slot in use. Try again later."),
+                path,
+            ),
+            StorageError::Sidecar { path } => (
+                self.label(
+                    "检测到 SQLite 伴随文件，请关闭其他使用此存档的程序后重试，勿手动删除文件",
+                    "偵測到 SQLite 伴隨檔案，請關閉其他使用此存檔的程式後重試，勿手動刪除檔案",
+                    "SQLite companion file found. Close other apps using this save and try again. Do not delete the file.",
+                ),
+                path,
+            ),
             StorageError::Stale { path } => (
                 self.label(
                     "槽位内容已变更，请重新选择槽位",

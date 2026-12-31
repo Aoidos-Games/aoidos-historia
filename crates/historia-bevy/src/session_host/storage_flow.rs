@@ -1,10 +1,11 @@
 //! 后台读写槽位，只有精确匹配的剧本通过校验后才发布恢复后的会话。
 
-use super::{Active, Host, Loaded, ScriptDiagnostic, UiLocale};
+use super::{Action, Active, Host, Loaded, ScriptDiagnostic, UiLocale};
 use crate::navigation::Page;
 use crate::scenario_source::LocalScenarios;
 use crate::storage::{
-    LoadedSave, SaveIdentity, SaveRequest, SaveSummary, SessionId, Slot, Storage,
+    LoadedSave, RecoveryMode, SaveIdentity, SaveRequest, SaveSummary, SaveTarget, SessionId, Slot,
+    Storage,
 };
 use historia_luau::{PackageError, Scenario, Script, load_scene};
 use std::path::{Path, PathBuf};
@@ -12,7 +13,21 @@ use std::sync::Arc;
 
 pub(super) struct SaveConfirmation {
     pub slot: Slot,
-    pub previous: Option<SaveSummary>,
+    pub target: SaveTarget,
+    pub mode: Option<RecoveryMode>,
+}
+
+impl SaveConfirmation {
+    /// 选择恢复方式和最终确认是两个独立动作。此前界面遗留的按钮不能跳过其中一步。
+    pub(super) fn accepts(&self, action: &Action) -> bool {
+        matches!(
+            (&self.target, self.mode, action),
+            (_, _, Action::CancelSave)
+                | (SaveTarget::Ordinary { .. }, None, Action::ConfirmSave)
+                | (SaveTarget::Recovery(_), None, Action::SelectRecovery(_))
+                | (SaveTarget::Recovery(_), Some(_), Action::ConfirmSave)
+        )
+    }
 }
 
 impl Host {
@@ -22,12 +37,16 @@ impl Host {
             return Err(locale.cannot_save_session_error());
         }
         let storage = self.storage()?;
-        self.save.notice = None;
+        self.save.clear_session();
         self.spawn(move || {
-            let previous = storage
-                .summary(slot)
+            let target = storage
+                .inspect(slot)
                 .map_err(|error| locale.storage_error(&error))?;
-            Ok(Loaded::SaveInspected(SaveConfirmation { slot, previous }))
+            Ok(Loaded::SaveInspected(SaveConfirmation {
+                slot,
+                target,
+                mode: None,
+            }))
         })
     }
 
@@ -44,6 +63,17 @@ impl Host {
             .take()
             .ok_or_else(|| locale.no_pending_save_error())?;
         let slot = confirmation.slot;
+        let (expected_revision, expected_file, recovery) = match confirmation.target {
+            SaveTarget::Ordinary { previous, file } => {
+                (previous.map(|summary| summary.revision), file, None)
+            }
+            SaveTarget::Recovery(ticket) => {
+                let mode = confirmation
+                    .mode
+                    .ok_or_else(|| locale.no_pending_save_error())?;
+                (None, None, Some((ticket, mode)))
+            }
+        };
         let checkpoint = active.session.checkpoint();
         let session_id = active.session_id.clone();
         let source_hint = active.source_hint.clone();
@@ -59,16 +89,23 @@ impl Host {
                 .map_err(|error| locale.storage_error(&error))?;
             let request = SaveRequest {
                 slot,
-                expected_revision: confirmation.previous.map(|summary| summary.revision),
+                expected_revision,
+                expected_file,
                 session_id,
                 identity,
                 checkpoint,
                 source_hint,
             };
-            let summary = storage
-                .save(request)
-                .map_err(|error| locale.storage_error(&error))?;
-            Ok(Loaded::Saved { slot, summary })
+            let (summary, archive) = match recovery {
+                Some((ticket, mode)) => storage.recover(request, *ticket, mode),
+                None => storage.save(request).map(|summary| (summary, None)),
+            }
+            .map_err(|error| locale.storage_error(&error))?;
+            Ok(Loaded::Saved {
+                slot,
+                summary,
+                archive,
+            })
         })
     }
 
