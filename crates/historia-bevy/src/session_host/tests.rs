@@ -13,6 +13,60 @@ use super::*;
 mod recovery;
 
 #[test]
+fn package_version_errors_localize_legacy_migration_guidance() {
+    let guide = concat!(
+        "https://github.com/Aoidos-Games/aoidos-historia/blob/main/",
+        "ai-docs/architecture/scenarios/package-format.md#旧包迁移"
+    );
+    let path = std::path::PathBuf::from("scenario-package");
+    let locales = [
+        (UiLocale::SimplifiedChinese, "将剧本包迁移到"),
+        (UiLocale::TraditionalChinese, "將劇本包遷移至"),
+        (UiLocale::English, "migrate this package to"),
+    ];
+
+    for (found, supported) in [(1, 2), (1, 3), (2, 3)] {
+        let error = PackageError::Version {
+            path: path.clone(),
+            field: "schema_version",
+            found,
+            supported,
+        };
+        for (locale, target_version_prefix) in locales {
+            let message = locale.package_error(&error);
+            assert!(
+                message.contains(&format!(
+                    "{target_version_prefix} schema_version = {supported}"
+                )),
+                "{message}"
+            );
+            assert!(message.contains(guide), "{message}");
+            assert!(message.contains(&format!("schema_version {found} ({supported})")));
+            assert!(message.contains("scenario-package"));
+        }
+    }
+
+    for (field, found, supported) in [
+        ("schema_version", 3, 2),
+        ("api_version", 0, 4),
+        ("api_version", 5, 4),
+    ] {
+        let error = PackageError::Version {
+            path: path.clone(),
+            field,
+            found,
+            supported,
+        };
+        for (locale, _) in locales {
+            let message = locale.package_error(&error);
+            assert!(!message.contains(guide), "{message}");
+            assert!(message.contains(&format!("{field} {found} ({supported})")));
+            assert!(message.contains("scenario-package"));
+        }
+    }
+}
+
+#[test]
 fn cancellation_keeps_the_worker_slot_and_discards_its_result() -> Result<(), Box<dyn Error>> {
     let mut host = Host::new(LocalScenarios::new(None), "en".to_owned(), false);
     let (sender, receiver) = mpsc::sync_channel(1);

@@ -162,9 +162,27 @@ fn an_incompatible_package_reports_its_manifest() {
 }
 
 #[test]
-fn a_legacy_flat_schema_1_package_reports_migration_guidance() {
-    let Err(error) = load(&repository().join(LEGACY_FLAT)) else {
-        panic!("legacy flat schema_version = 1 package must be rejected");
+fn a_legacy_flat_schema_1_package_reports_migration_guidance() -> Result<(), Box<dyn Error>> {
+    assert_schema_1_guidance(&repository().join(LEGACY_FLAT))
+}
+
+#[test]
+fn legacy_scene_directories_also_report_migration_guidance() -> Result<(), Box<dyn Error>> {
+    let package = ScenarioPackage::copy(&repository().join(SCENARIO), "historia legacy", "ferry")?;
+    let manifest = package.path().join("scenario.toml");
+    let original = fs::read_to_string(&manifest)?;
+    fs::write(
+        &manifest,
+        original.replacen("schema_version = 2", "schema_version = 1", 1),
+    )?;
+    assert_schema_1_guidance(package.path())
+}
+
+#[track_caller]
+fn assert_schema_1_guidance(root: &Path) -> Result<(), Box<dyn Error>> {
+    let manifest = root.canonicalize()?.join("scenario.toml");
+    let Err(error) = load(root) else {
+        panic!("schema_version = 1 package must be rejected");
     };
     assert!(matches!(
         &error,
@@ -173,13 +191,16 @@ fn a_legacy_flat_schema_1_package_reports_migration_guidance() {
             found: 1,
             supported: 2,
             path,
-        } if path.ends_with("legacy-flat-schema-1/scenario.toml")
+        } if path == &manifest
     ));
     let message = error.to_string();
-    assert!(
-        message.contains("schema_version = 2") && message.contains("scenes/<id>/"),
-        "expected migration guidance in error message, got: {message}"
+    assert!(message.contains("schema_version = 2"), "{message}");
+    let guide = concat!(
+        "https://github.com/Aoidos-Games/aoidos-historia/blob/main/",
+        "ai-docs/architecture/scenarios/package-format.md#旧包迁移"
     );
+    assert!(message.contains(guide), "{message}");
+    Ok(())
 }
 
 #[test]

@@ -422,21 +422,19 @@ impl UiLocale {
                     "不支援的劇本格式版本",
                     "Unsupported scenario format version",
                 );
-                if *field == "schema_version" && *found == 1 && *supported == 2 {
-                    let hint = self.label(
-                        "请迁移到 schema_version = 2 的场景目录布局（scenes/<id>/）",
-                        "請遷移至 schema_version = 2 的場景目錄配置（scenes/<id>/）",
-                        "Migrate this flat package to schema_version = 2 with scenes/<id>/ directories.",
-                    );
-                    return format!(
-                        "{label} · {} · {field} {found} ({supported})\n{hint}",
-                        path.display()
-                    );
-                }
-                return format!(
+                let message = format!(
                     "{label} · {} · {field} {found} ({supported})",
                     path.display()
                 );
+                let Some(guide) = error.schema_migration_guide() else {
+                    return message;
+                };
+                let hint = self.label(
+                    "请按指南将剧本包迁移到",
+                    "請依指南將劇本包遷移至",
+                    "Follow the guide to migrate this package to",
+                );
+                return format!("{message}\n{hint} schema_version = {supported}\n{guide}");
             }
             PackageError::Invalid { path, detail } => {
                 let label =
