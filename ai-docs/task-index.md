@@ -49,7 +49,7 @@
 | 025 | [存档与剧本包 schema v2 升级及 API v4](task/025-api-v4-and-schema-v2.md) | `done` | 020 | SQLite v2、包 `schema_version = 2`、条件组合子 `any`/`not` 与 `AdjustFact`（合入 PR #51） |
 | 026 | [同步 yuki-kit 与 Rust 编译缓存](task/026-yuki-kit-sccache.md) | `implemented` | 009、022 | 工程依赖与 Actions 同步锁定，分层及三平台全量测试复用 sccache |
 | 027 | [统一基础库版本与优化场景装配](task/027-kit-alignment-and-scene-loading.md) | `done` | 015、022、026 | 统一直接和传递来源，复用测试暂存目录、批量清单和同源 Luau 字节码 |
-| 028 | [恢复 Windows 桌面覆盖率并校验工作区完整性](task/028-workspace-coverage.md) | `implemented` | 027 | 直接插桩桌面测试，防止漏计整个工作区成员 |
+| 028 | [恢复 Windows 桌面覆盖率并校验工作区完整性](task/028-workspace-coverage.md) | `done` | 027 | 防止工作区漏计，Windows 和 Fedora 已复核五个包 |
 | 029 | [显式恢复不兼容或损坏的存档槽位](task/029-save-slot-recovery.md) | `implemented` | 004、025 | 三语状态、二次确认、原文件归档与直接覆盖 |
 | 030 | [统一下次升级计划和旧包迁移指引](task/030-package-version-plan.md) | `done` | 025、029 | 分批合入、最后切换，旧包按实际目标版本提示迁移 |
 | 031 | [单局、空间与结局设计](task/031-continuous-session-design.md) | `done` | 020、030 | 一个剧本一局、地图与场景装配、结局选择及恢复边界 |
@@ -69,5 +69,5 @@
 | 045 | [桌面候选离线复验](task/045-desktop-candidate-verification.md) | `done` | 044 | 校验单平台归档与解包树，汇总并复核同源三平台交付清单 |
 | 046 | [桌面候选手动演练](task/046-desktop-rehearsal.md) | `implemented` | 045 | 绑定主分支提交、同轮构建、下载回读与待验收交接记录 |
 | 047 | [会话宿主的加载与存档状态](task/047-session-host-operations.md) | `done` | 029、043 | 互斥处理加载取消、槽位检查与写入，保留断线后的回执 |
-| 048 | [CI 工具与桌面依赖缓存拆分](task/048-ci-tools-cache.md) | `implemented` | 009、026、027 | 根据实际编译内容选择依赖缓存，验证发布顺序与恢复成本 |
+| 048 | [CI 工具与桌面依赖缓存拆分](task/048-ci-tools-cache.md) | `done` | 009、026、027 | 按编译内容分组，已验证主分支发布和跨 PR 复用 |
 | 049 | [跨平台文本统一检出 LF](task/049-workspace-lf.md) | `done` | 009、048 | 统一三个仓库的 Git 行尾规则，复核脚本语法、剧本内容和二进制资源 |

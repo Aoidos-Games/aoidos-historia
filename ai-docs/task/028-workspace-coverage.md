@@ -1,6 +1,6 @@
 # 028 — 恢复 Windows 桌面覆盖率并校验工作区完整性
 
-- 状态：`implemented`
+- 状态：`done`
 - 依赖：[027](027-kit-alignment-and-scene-loading.md)
 
 ## 目标与范围
@@ -24,8 +24,25 @@
 | `cargo quality`、`cargo verify-changed --base origin/main` | 分别通过 345 次和 71 次测试执行 |
 | `cargo ub-check --isolated --packages=xtask` | 65 项通过，包括缺包和零命中的回归测试 |
 
+## 跨平台复测
+
+在 [#89](https://github.com/Aoidos-Games/aoidos-historia/pull/89) 的 `d856ac6` 上复测，合并提交 `ba44e7b6` 对应同一 Git 文件树。Windows 复用本机工具链，Fedora 43 WSL 使用该提交的独立归档和隔离工具链。Windows 运行期间切到相同文件树的主分支并开始调整 Git 行尾规则和文档。被测源码、剧本、依赖和构建设置未变。两端均为 x86_64、Rust 1.101.0、`cargo-llvm-cov 0.9.1`。设置 `CARGO_BUILD_JOBS=4`、`CARGO_INCREMENTAL=0`、`CARGO_PROFILE_DEV_DEBUG=0`、`CARGO_PROFILE_TEST_DEBUG=0` 后运行 `cargo coverage`。入口启用工坊，沿用[覆盖率基准](../standards/testing.md#覆盖率基准)的源码过滤规则。
+
+| 包 | 两端各统计的文件数 | Windows 命中行 / 可执行行 | Fedora 命中行 / 可执行行 |
+| --- | --- | --- | --- |
+| `historia-bevy` | 28 | 4,247 / 5,375 | 4,247 / 5,375 |
+| `historia-core` | 10 | 1,217 / 1,289 | 1,217 / 1,289 |
+| `historia-luau` | 14 | 2,456 / 2,603 | 2,457 / 2,603 |
+| `historia-workshop` | 6 | 671 / 769 | 671 / 769 |
+| `xtask` | 28 | 2,359 / 4,277 | 2,370 / 4,294 |
+| 合计 | 86 | 10,950 / 14,313 | 10,962 / 14,330 |
+
+Windows 通过 406 项，跳过 11 项。Fedora 通过 414 项，跳过 12 项。多出的一项是只在 Linux 编译的本地演练回执用例，需 Bash 与 jq。逐文件重算两份 LLVM JSON，核对各包及总计与各自的 `summary.txt` 一致。桌面包两端均为 79.0%，全仓均为 76.5%，低于 85% 参考值。可执行行数的差异集中在 `xtask` 的打包和工具代码。五个包均有非零的可执行行，按文件重算与汇总相符。该检查不能证明所有生产文件或分支均已计入，也未验证窗口渲染。
+
 ## 结果与剩余项
 
 分领域只读检查由 `gpt-6.1-terra`（`medium`）完成。核对平台条件、锁定 Kit 的汇总格式和测试覆盖，无阻断项。此检查能发现整包漏计，不能证明每个源文件均有可执行行。
 
-独立终审由 `gpt-6.2-sol`（`medium`）复核全部四个文件，重算两份对照 JSON，核对实际命中数、命令参数、回归与摘要写入顺序，无新增问题。主代理核对 36 个相对链接和锚点。非 Windows 平台沿用原参数，实际覆盖率仅在 Windows 复测。
+独立终审由 `gpt-6.2-sol`（`medium`）复核全部四个文件，重算两份对照 JSON，核对实际命中数、命令参数、回归与摘要写入顺序，无新增问题。主代理核对 36 个相对链接和锚点。首次修复只在 Windows 复测。上述跨平台复测沿用各自已有的插桩方式。
+
+本次跨平台复测由 `gpt-6.1-terra`（`medium`）独立重算两份报告，核对各 86 个文件及测试日志。按复核意见明确了逐包统计的验证边界。主代理核对 63 处相对链接与锚点。独立终审 `gpt-6.2-sol`（`medium`）核对完整差异、两端文件清单与统计，建议补充两端跳过数相差一项的原因。主代理对照源码门控与日志后已补充。

@@ -1,6 +1,6 @@
 # 048 — CI 工具与桌面依赖缓存拆分
 
-- 状态：`implemented`
+- 状态：`done`
 - 依赖：[009](009-ci-split-and-selectors.md)、[026](026-yuki-kit-sccache.md)、[027](027-kit-alignment-and-scene-loading.md)
 
 ## 目标与范围
@@ -17,7 +17,7 @@
 
 - [x] 路径计算前恢复小缓存，成功计算后按事件和分支限制保存。对工具作业、矩阵中各包、桌面全量和 Clippy 逐项核对。
 - [x] 只由原有的完整桌面依赖发布方共享 Cargo 下载。使用原有对象池，PR 不写共享缓存。
-- [x] 工具依赖归档约 77 MB。主分支第一次生成后，后续 PR 才能确认实际复用。
+- [x] 本地工具依赖归档约 77 MB。[主分支发布与下一次 PR 命中](../benchmark/verification/ci-dependencies.md#合并后的托管复测)已核对，实际约 75 MB。
 
 | 环境或命令 | 预期 | 实际结果 |
 | --- | --- | --- |
@@ -34,4 +34,6 @@
 - 分领域检查 `gpt-6.1-terra`（`medium`）核对缓存边界、基线与测试。隔离副本复现了给恢复步骤加 `if: false` 或 `mode: invalid` 仍能通过的漏报。现在要求无条件恢复，模式只接受省略或 `restore`。复核工作流和演练测试共用的按行分组逻辑，未发现新增问题。
 - 新增用例先按作业分组，保留 CRLF 兼容。终审前在 Windows 上用 `Stopwatch` 计量 `cargo miri test --locked --package xtask --bin xtask test_scope::tests::workflows::ci_dependency_cache_profiles_and_publication_order -- --exact`，沿用隔离环境。逐作业重复扫描版预热 17.975 秒，随后 13.120、13.840 秒。合并扫描并加强断言后预热 18.082 秒，随后 17.583、13.358 秒。两组测量都含命令启动时间，不据此推断托管环境提速。
 - 终审发现前序同范围检查漏掉了 `cargo-profile`。分别给路径选择的恢复步骤和全工作区的保存步骤设置 `release`，均能通过原断言，但与实际使用的 `debug` 目录不一致。现在两端只允许省略该输入或显式使用 `debug`，隔离反例已复验。
-- 独立终审 `gpt-6.2-sol`（`medium`）核对完整差异，复核修订后的恢复和保存断言、脚本、测试与归档数据，未发现新增问题。主代理复跑全仓、增量及隔离 Miri，核对 110 处相对链接和锚点。实际发布与下一条 PR 的命中待核对。
+- 独立终审 `gpt-6.2-sol`（`medium`）核对完整差异，复核修订后的恢复和保存断言、脚本、测试与归档数据，未发现新增问题。主代理复跑全仓、增量及隔离 Miri，核对 110 处相对链接和锚点。
+- [PR #89](https://github.com/Aoidos-Games/aoidos-historia/actions/runs/53037108662) 通过 100 项 Miri 与 126 项 ASan。[合并后](https://github.com/Aoidos-Games/aoidos-historia/actions/runs/53037893557)与[下一次 PR](https://github.com/Aoidos-Games/aoidos-historia/actions/runs/53038907993)均通过 160 项 Miri 和 296 项 ASan。后者选择完整范围。`historia-bevy`、`historia-luau` 和 `xtask` 的 L2 日志分别记录 7、1、7 次跳过。桌面包按不同功能组合重复列出其中 3 项，按测试名去重后与源码中 12 项本地专用用例一致。该次 ASan 跳过调度器的 7 项和剧本的 1 项，Miri 跳过 0 项。
+- 本次托管复测由 `gpt-6.1-terra`（`medium`）核对缓存键、字节数、步骤计时与下载量的计算。主代理另核对动态检查和跳过的用例，复核 63 处相对链接与锚点。独立终审 `gpt-6.2-sol`（`medium`）核对完整差异、托管缓存和 L2 跳过数，建议补齐动态检查的跳过数及前两次运行的计数依据。主代理已复核并补充。
