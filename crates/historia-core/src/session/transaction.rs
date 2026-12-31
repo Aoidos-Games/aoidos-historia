@@ -2,7 +2,7 @@
 
 use std::mem;
 
-use crate::triggers::matches_conditions;
+use crate::triggers::{Candidates, matches_conditions};
 use crate::{
     ApplyError, ChoiceInstance, Command, Context, DomainError, Event, Fact, Id, Minute, Moment,
     Phase, RuleEvaluation, Rules, TraceStep,
@@ -22,9 +22,11 @@ pub(super) struct Transaction<'a> {
     facts: Vec<(Id, Fact)>,
     relationships: Vec<(Id, Option<i32>)>,
     triggered: Vec<usize>,
+    candidates: Vec<usize>,
 }
 
 struct Before {
+    checked_at: Option<Minute>,
     minute: Minute,
     phase: Phase,
     timeline_len: usize,
@@ -41,6 +43,7 @@ impl Drop for Transaction<'_> {
         let state = &mut *self.state;
         // 回调可能已观察到本次意图的中间写入，回滚后的首次求值必须重建上下文。
         state.context.invalidate();
+        state.checked_at = before.checked_at;
         state.snapshot.minute = before.minute;
         state.snapshot.phase = before.phase;
         state.snapshot.timeline.truncate(before.timeline_len);
@@ -71,6 +74,7 @@ impl<'a> Transaction<'a> {
     // 初始检查和通过校验的意图从运行态开始。若正在选择，将原阶段和来源移入日志。
     pub(super) fn begin(state: &'a mut State, declarations: &'a Declarations) -> Self {
         let before = Before {
+            checked_at: state.checked_at,
             minute: state.snapshot.minute,
             phase: mem::replace(&mut state.snapshot.phase, Phase::Running),
             timeline_len: state.snapshot.timeline.len(),
@@ -86,6 +90,7 @@ impl<'a> Transaction<'a> {
             facts: Vec::new(),
             relationships: Vec::new(),
             triggered: Vec::new(),
+            candidates: Vec::new(),
         }
     }
 
@@ -220,19 +225,34 @@ impl<'a> Transaction<'a> {
     }
 
     pub(super) fn check_conditions(&mut self, source: Option<&Id>) -> Result<(), DomainError> {
-        for (index, trigger) in self.declarations.triggers.conditional.iter().enumerate() {
-            if !self.state.triggered.contains(&trigger.id)
-                && matches_conditions(&trigger.conditions, &self.state.snapshot)
+        let state = &mut *self.state;
+        let triggers = &self.declarations.triggers.conditional;
+        let minute = state.snapshot.minute;
+        let candidates = self.declarations.conditions.candidates(
+            state.checked_at,
+            minute,
+            state.context.pending(),
+            &mut self.candidates,
+        );
+        // 只缩小候选范围。完整条件和入队顺序仍以原声明为准。
+        let check = |index: usize| -> Result<(), DomainError> {
+            let trigger = &triggers[index];
+            if !state.triggered.contains(&trigger.id)
+                && matches_conditions(&trigger.conditions, &state.snapshot)
             {
-                self.state.queue.push(
-                    self.state.snapshot.minute,
-                    trigger.event.clone(),
-                    source.cloned(),
-                )?;
-                self.state.triggered.insert(trigger.id.clone());
+                state
+                    .queue
+                    .push(minute, trigger.event.clone(), source.cloned())?;
+                state.triggered.insert(trigger.id.clone());
                 self.triggered.push(index);
             }
+            Ok(())
+        };
+        match candidates {
+            Candidates::All => (0..triggers.len()).try_for_each(check)?,
+            Candidates::Selected(indices) => indices.iter().copied().try_for_each(check)?,
         }
+        state.checked_at = Some(minute);
         Ok(())
     }
 

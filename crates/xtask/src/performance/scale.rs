@@ -28,7 +28,11 @@ pub(super) fn run(base: &Scenario, scale: Scale, count: usize) -> Result {
     verify_recovery(&fixture)?;
     let mut samples = Samples::default();
     for _ in 0..count {
-        let mut session = fixture.scenario.restore_session(fixture.initial.clone())?;
+        // 调用方准备检查点的复制不计入恢复。完整恢复包括声明校验和运行时索引构建。
+        let checkpoint = fixture.initial.clone();
+        let start = Instant::now();
+        let mut session = fixture.scenario.restore_session(checkpoint)?;
+        samples.restores.push(start.elapsed());
         let mut rules = TimedScript {
             script: Script::new(&fixture.scenario)?,
             callbacks: Timer::new(),
@@ -89,6 +93,7 @@ impl Rules for TimedScript {
 
 #[derive(Default)]
 struct Samples {
+    restores: Vec<Duration>,
     routes: Vec<Duration>,
     frames: Vec<Duration>,
     intents: Vec<Duration>,
@@ -129,6 +134,7 @@ impl Samples {
             .iter()
             .filter(|&&time| time > FRAME_BUDGET)
             .count();
+        print_stats("会话恢复", &mut self.restores);
         print_stats("整次推进", &mut self.routes);
         print_stats("单个意图", &mut self.intents);
         print_stats("每轮首个意图", &mut self.first);

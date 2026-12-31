@@ -8,6 +8,7 @@ use super::*;
 
 mod atomicity;
 mod checkpoint;
+mod indexed_triggers;
 mod rollback;
 mod triggers;
 
