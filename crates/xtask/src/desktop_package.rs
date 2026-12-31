@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::Path;
 
-use serde_json::json;
+use manifest::{Manifest, Package, Scene, Target};
 
 use crate::Result;
 use crate::paths::Project;
@@ -11,6 +11,8 @@ use crate::tools::{Staging, sha256_file};
 
 mod archive;
 mod build;
+mod candidate;
+mod manifest;
 mod notices;
 mod scenarios;
 mod source;
@@ -18,8 +20,10 @@ mod source;
 mod tests;
 
 const APP: &str = "aoidos-historia";
-pub(super) const USAGE: &str =
-    "cargo historia-package [build] [--source <完整提交>] [--out <新目录>]";
+pub(super) const USAGE: &str = "cargo historia-package [build] [--source <完整提交>] [--out <新目录>]\n\
+    cargo historia-package verify --dir <交付目录> --source <完整提交> --tag <v版本> --target <目标> --manifest-sha256 <清单摘要> [--unpacked <解包父目录>]\n\
+    cargo historia-package collect --dir <三平台目录> --source <完整提交> --tag <v版本> --out <新清单文件>\n\
+    cargo historia-package verify-set --dir <三平台目录> --source <完整提交> --tag <v版本> --manifest <汇总清单> --manifest-sha256 <汇总摘要>";
 
 #[derive(Default)]
 struct Options<'a> {
@@ -49,26 +53,6 @@ impl<'a> Options<'a> {
     }
 }
 
-fn host_target() -> Result<&'static str> {
-    if cfg!(all(
-        target_os = "windows",
-        target_arch = "x86_64",
-        target_env = "msvc"
-    )) {
-        Ok("x86_64-pc-windows-msvc")
-    } else if cfg!(all(
-        target_os = "linux",
-        target_arch = "x86_64",
-        target_env = "gnu"
-    )) {
-        Ok("x86_64-unknown-linux-gnu")
-    } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        Ok("aarch64-apple-darwin")
-    } else {
-        Err("桌面打包只支持 Windows x64 MSVC、Linux x64 GNU 和 macOS ARM64 本机目标".into())
-    }
-}
-
 fn plain_metadata(path: &Path) -> Result<fs::Metadata> {
     let metadata = fs::symlink_metadata(path)
         .map_err(|error| format!("无法读取路径 {}，{error}", path.display()))?;
@@ -86,14 +70,24 @@ fn plain_metadata(path: &Path) -> Result<fs::Metadata> {
 }
 
 pub(super) fn run(project: &Project, args: &[&str]) -> Result {
-    if matches!(args, ["--help" | "-h"]) {
+    if matches!(
+        args,
+        ["--help" | "-h"]
+            | [
+                "build" | "verify" | "collect" | "verify-set",
+                "--help" | "-h"
+            ]
+    ) {
         println!(
-            "{USAGE}\n默认生成本地演练包。--source 要求干净检出给定的主分支提交。--out 指定尚不存在的目录。"
+            "{USAGE}\nbuild 默认生成本地演练包。指定 --source 构建时要求干净的主分支检出。复验不运行下载的程序，请从可信渠道取得提交、标签和清单摘要。"
         );
         return Ok(());
     }
+    if matches!(args, ["verify" | "collect" | "verify-set", ..]) {
+        return candidate::run(project.root(), args);
+    }
     let options = Options::parse(args)?;
-    let target = host_target()?;
+    let target = Target::native()?;
     let commit = source::check(project.root(), options.source, None)?;
     let explicit = options.output.map(|path| project.root().join(path));
     let mode = if options.source.is_some() {
@@ -102,10 +96,11 @@ pub(super) fn run(project: &Project, args: &[&str]) -> Result {
         "local"
     };
     let out = explicit.unwrap_or_else(|| {
-        project
-            .root()
-            .join("target/historia-package")
-            .join(format!("{mode}-{}-{target}", &commit[..12]))
+        project.root().join("target/historia-package").join(format!(
+            "{mode}-{}-{}",
+            &commit[..12],
+            target.triple
+        ))
     });
     let parent = out.parent().ok_or("需要独立的归档输出目录")?;
     require_new(&out)?;
@@ -115,47 +110,51 @@ pub(super) fn run(project: &Project, args: &[&str]) -> Result {
     fs::create_dir(&content)?;
     let scenarios = scenarios::stage(project.root(), &content, &files)?;
     let build = build::game(project, target)?;
-    let stem = format!("{APP}-{}-{target}", build.version);
+    let stem = target.stem(&build.version);
     let package = temp.path().join(&stem);
     let delivery = temp.path().join("delivery");
     fs::rename(content, &package)?;
     fs::create_dir(&delivery)?;
 
-    let executable = format!("{APP}{}", std::env::consts::EXE_SUFFIX);
-    fs::copy(&build.executable, package.join(&executable))?;
+    fs::copy(&build.executable, package.join(target.executable))?;
     notices::stage(project, &package, &build.dependencies)?;
     fs::write(
         package.join("README.txt"),
         instructions(target, &build.version, &commit, mode),
     )?;
 
-    let extension = if cfg!(target_os = "linux") {
-        "tar.gz"
-    } else {
-        "zip"
-    };
-    let name = format!("{stem}.{extension}");
+    let name = target.archive(&build.version);
     let archive = delivery.join(&name);
     let members = archive::create(&package, &archive)?;
     let digest = sha256_file(&archive)?;
-    let manifest = json!({
-        "schema": 1, "kind": mode, "application": APP, "version": build.version,
-        "commit": commit, "target": target, "profile":"release",
-        "executable": executable, "scenarios":scenarios,
-        "archive": name, "size":fs::metadata(&archive)?.len(), "sha256":digest, "files":members,
-    });
-    fs::write(
-        delivery.join(format!("{stem}.json")),
-        serde_json::to_vec_pretty(&manifest)?,
-    )?;
-    if source::check(project.root(), options.source, Some(temp.path()))? != commit {
+    let manifest = Manifest {
+        schema: 1,
+        kind: mode.to_owned(),
+        application: APP.to_owned(),
+        version: build.version,
+        commit,
+        target: target.triple.to_owned(),
+        profile: "release".to_owned(),
+        executable: target.executable.to_owned(),
+        scenarios,
+        archive: name,
+        size: fs::metadata(&archive)?.len(),
+        sha256: digest,
+        files: members,
+    };
+    candidate::validate_contents(&manifest)?;
+    let document = candidate::encode(&manifest)?;
+    fs::write(delivery.join(format!("{stem}.json")), &document)?;
+    if source::check(project.root(), options.source, Some(temp.path()))? != manifest.commit {
         return Err("打包期间 HEAD 已变化，已放弃输出".into());
     }
     publish(&delivery, &out)?;
     println!(
-        "归档 {}\nSHA-256 {digest}\n清单 {}",
-        out.join(name).display(),
-        out.join(format!("{stem}.json")).display()
+        "归档 {}\n归档 SHA-256 {}\n清单 {}\n清单 SHA-256 {}",
+        out.join(&manifest.archive).display(),
+        manifest.sha256,
+        out.join(format!("{stem}.json")).display(),
+        yuki_xtask::tools::sha256_bytes(&document)
     );
     Ok(())
 }
@@ -170,22 +169,25 @@ fn require_new(path: &Path) -> Result {
     match fs::symlink_metadata(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error.into()),
-        Ok(_) => Err(format!("已有输出 {}，请用 --out 指定新目录", path.display()).into()),
+        Ok(_) => Err(format!("已有输出 {}，请用 --out 指定新路径", path.display()).into()),
     }
 }
 
-fn instructions(target: &str, version: &str, commit: &str, mode: &str) -> String {
-    let (start, data) = match target {
-        "x86_64-pc-windows-msvc" => (".\\aoidos-historia.exe", "%LOCALAPPDATA%\\aoidos-historia"),
-        "aarch64-apple-darwin" => (
+fn instructions(target: Target, version: &str, commit: &str, mode: &str) -> String {
+    let (start, data) = if target == Target::WINDOWS {
+        (".\\aoidos-historia.exe", "%LOCALAPPDATA%\\aoidos-historia")
+    } else if target == Target::MACOS {
+        (
             "./aoidos-historia",
             "$HOME/Library/Application Support/aoidos-historia",
-        ),
-        _ => (
+        )
+    } else {
+        (
             "./aoidos-historia",
             "$XDG_DATA_HOME/aoidos-historia 或 $HOME/.local/share/aoidos-historia",
-        ),
+        )
     };
+    let target = target.triple;
     let status = if mode == "local" {
         "本地演练，工作区可能含未提交改动。"
     } else {

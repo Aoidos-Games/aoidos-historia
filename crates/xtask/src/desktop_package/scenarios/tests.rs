@@ -32,12 +32,8 @@ fn stage_copies_only_listed_files_and_inventories_official_smoke_scene() -> Resu
 
     let catalog = stage(&root, &package, &files)?;
     assert_eq!(catalog.len(), 1);
-    assert_eq!(catalog[0]["id"], "verification");
-    assert!(
-        catalog[0]["scenes"]
-            .as_array()
-            .is_some_and(|scenes| { scenes.iter().any(|scene| scene["id"] == "letter") })
-    );
+    assert_eq!(catalog[0].id, "verification");
+    assert!(catalog[0].scenes.iter().any(|scene| scene.id == "letter"));
     assert!(!package.join(untracked).exists());
     Ok(())
 }

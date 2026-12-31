@@ -66,19 +66,9 @@ pub(super) fn create(package: &Path, archive: &Path) -> Result<BTreeMap<String, 
         .arg(unpacked.path());
     command::run(&mut extract)?;
 
-    let mut extracted_entries = fs::read_dir(unpacked.path())?;
-    let entry = extracted_entries.next().ok_or("归档回读后没有顶层目录")??;
-    if entry.file_name().to_str() != Some(name)
-        || !entry.file_type()?.is_dir()
-        || extracted_entries.next().is_some()
-    {
-        return Err("归档必须且只能包含一个顶层目录".into());
-    }
+    verify_unpacked(unpacked.path(), name, &expected, None)?;
+    #[cfg(unix)]
     let unpacked_package = unpacked.path().join(name);
-    let actual = inventory(&unpacked_package)?;
-    if actual != expected {
-        return Err(inventory_difference(&expected, &actual).into());
-    }
     #[cfg(unix)]
     for relative in expected.keys() {
         use std::os::unix::fs::PermissionsExt;
@@ -102,7 +92,11 @@ pub(super) fn inventory(root: &Path) -> Result<BTreeMap<String, String>> {
     let mut pending = vec![PathBuf::new()];
     while let Some(relative_dir) = pending.pop() {
         let dir = root.join(&relative_dir);
-        for entry in fs::read_dir(&dir)? {
+        let mut entries = fs::read_dir(&dir)?.peekable();
+        if !relative_dir.as_os_str().is_empty() && entries.peek().is_none() {
+            return Err(format!("清单不包含空目录 {}", relative_dir.display()).into());
+        }
+        for entry in entries {
             let entry = entry?;
             let path = entry.path();
             let relative = relative_dir.join(entry.file_name());
@@ -121,6 +115,51 @@ pub(super) fn inventory(root: &Path) -> Result<BTreeMap<String, String>> {
         }
     }
     Ok(result)
+}
+
+/// 对可信的已解包目录执行离线只读内容核验，不执行其中的程序。
+pub(super) fn verify_unpacked(
+    parent: &Path,
+    stem: &str,
+    expected: &BTreeMap<String, String>,
+    unix_executable: Option<&str>,
+) -> Result<()> {
+    if !safe_top_name(stem) {
+        return Err(format!("解包目录名称不安全 {stem:?}").into());
+    }
+    if !plain_metadata(parent)?.is_dir() {
+        return Err(format!("解包父路径不是普通目录 {}", parent.display()).into());
+    }
+    let mut entries = fs::read_dir(parent)?;
+    let entry = entries.next().ok_or("解包父目录中缺少目标目录")??;
+    if entry.file_name().to_str() != Some(stem)
+        || !plain_metadata(&entry.path())?.is_dir()
+        || entries.next().is_some()
+    {
+        return Err("解包父目录必须且只能包含指定的普通目录".into());
+    }
+    if let Some(executable) = unix_executable {
+        let relative = Path::new(executable);
+        if path_text(relative)? != executable || !expected.contains_key(executable) {
+            return Err(format!("可执行文件相对路径不安全 {executable:?}").into());
+        }
+    }
+    let unpacked = entry.path();
+    let actual = inventory(&unpacked)?;
+    if actual != *expected {
+        return Err(inventory_difference(expected, &actual).into());
+    }
+    #[cfg(unix)]
+    if let Some(executable) = unix_executable {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(unpacked.join(executable))?
+            .permissions()
+            .mode();
+        if mode & 0o111 == 0 {
+            return Err(format!("解包程序缺少可执行位 {executable}").into());
+        }
+    }
+    Ok(())
 }
 
 fn path_text(path: &Path) -> Result<String> {
@@ -158,7 +197,7 @@ fn safe_top_name(name: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
 }
 
-fn verify_archive_file(archive: &Path) -> Result<()> {
+pub(super) fn verify_archive_file(archive: &Path) -> Result<()> {
     let metadata = plain_metadata(archive)?;
     if !metadata.is_file() || metadata.len() == 0 {
         return Err(format!("tar 没有生成非空普通归档 {}", archive.display()).into());

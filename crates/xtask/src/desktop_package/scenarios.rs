@@ -5,16 +5,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use historia_luau::{Script, load_all};
-use serde_json::{Value, json};
 
-use super::plain_metadata;
+use super::{Package, Scene, plain_metadata};
 use crate::Result;
 
 #[cfg(all(test, not(miri)))]
 mod tests;
 
 /// 输入来自已检查过的 Git 索引，目标是当前进程独占的空剧本目录。
-pub(super) fn stage(root: &Path, package: &Path, files: &[PathBuf]) -> Result<Vec<Value>> {
+pub(super) fn stage(root: &Path, package: &Path, files: &[PathBuf]) -> Result<Vec<Package>> {
     let catalog = package.join("scenarios");
     fs::create_dir(&catalog)?;
     for relative in files {
@@ -28,7 +27,7 @@ pub(super) fn stage(root: &Path, package: &Path, files: &[PathBuf]) -> Result<Ve
 }
 
 /// 一份官方包可以有多个场景。目录名决定默认冒烟入口，清单身份决定存档能否匹配。
-pub(super) fn inventory(catalog: &Path) -> Result<Vec<Value>> {
+pub(super) fn inventory(catalog: &Path) -> Result<Vec<Package>> {
     let mut packages = BTreeMap::new();
     let mut smoke = false;
     for entry in fs::read_dir(catalog)? {
@@ -46,7 +45,10 @@ pub(super) fn inventory(catalog: &Path) -> Result<Vec<Value>> {
             smoke |= root.ends_with("verification")
                 && scene.id.as_str() == "verification"
                 && scene.scene_id.as_str() == "letter";
-            entries.push(json!({"id": scene.scene_id.as_str(), "digest": scene.content_digest()}));
+            entries.push(Scene {
+                id: scene.scene_id.as_str().to_owned(),
+                digest: scene.content_digest().to_owned(),
+            });
         }
         let key = (first.id.clone(), first.version.clone());
         if packages.insert(key, entries).is_some() {
@@ -56,7 +58,12 @@ pub(super) fn inventory(catalog: &Path) -> Result<Vec<Value>> {
     if !smoke {
         return Err("官方剧本缺少 verification/letter 冒烟场景".into());
     }
-    Ok(packages.into_iter().map(|((id, version), scenes)| {
-        json!({"id": id.as_str(), "version": version, "scenes": scenes})
-    }).collect())
+    Ok(packages
+        .into_iter()
+        .map(|((id, version), scenes)| Package {
+            id: id.as_str().to_owned(),
+            version,
+            scenes,
+        })
+        .collect())
 }

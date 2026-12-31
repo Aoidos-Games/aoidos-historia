@@ -1,6 +1,6 @@
 //! 本地桌面包的 Git 来源与剧本文件边界检查。
 
-use super::plain_metadata;
+use super::{manifest::FilePaths, plain_metadata};
 use crate::{Result, command};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -131,6 +131,7 @@ fn parse_scenario_records(input: &[u8]) -> Result<Vec<PathBuf>> {
         .split(|byte| *byte == 0)
         .filter(|record| !record.is_empty());
     let mut files = Vec::new();
+    let mut paths = FilePaths::default();
     for record in records {
         let tab = record
             .iter()
@@ -152,7 +153,7 @@ fn parse_scenario_records(input: &[u8]) -> Result<Vec<PathBuf>> {
             return Err(format!("剧本文件不是普通文件，索引模式为 {mode} {path_text:?}").into());
         }
 
-        files.push(safe_relative_path(path_text)?);
+        files.push(safe_relative_path(&mut paths, path_text)?);
     }
     files.sort();
     if files.windows(2).any(|pair| pair[0] == pair[1]) {
@@ -161,36 +162,19 @@ fn parse_scenario_records(input: &[u8]) -> Result<Vec<PathBuf>> {
     Ok(files)
 }
 
-fn is_full_sha(value: &str) -> bool {
+pub(super) fn is_full_sha(value: &str) -> bool {
     matches!(value.len(), 40 | 64)
         && value
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-fn safe_relative_path(value: &str) -> Result<PathBuf> {
-    if value.is_empty()
-        || value.contains('\\')
-        || value.chars().any(char::is_control)
-        || value
-            .chars()
-            .any(|character| "<>:\"|?*".contains(character))
-    {
-        return Err(format!("剧本路径不是安全的 UTF-8 相对路径 {value:?}").into());
-    }
-    let mut parts = value.split('/');
-    if parts.next() != Some("scenarios") {
+fn safe_relative_path<'a>(paths: &mut FilePaths<'a>, value: &'a str) -> Result<PathBuf> {
+    paths.insert(value)?;
+    if !value.starts_with("scenarios/") {
         return Err(format!("剧本路径不在 scenarios/ 下 {value:?}").into());
     }
-    if parts.clone().next().is_none() {
-        return Err(format!("缺少剧本文件名 {value:?}").into());
-    }
-    for part in parts {
-        if part.is_empty() || part == "." || part == ".." || part.ends_with(['.', ' ']) {
-            return Err(format!("剧本路径包含异常组件 {value:?}").into());
-        }
-    }
-    Ok(Path::new(value).to_path_buf())
+    Ok(PathBuf::from(value))
 }
 
 #[cfg(test)]
