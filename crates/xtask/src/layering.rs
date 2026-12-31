@@ -41,7 +41,7 @@ const LAYERS: &[LayerSpec] = &[
     LayerSpec {
         package: "xtask",
         rank: 5,
-        allowed: &["historia-luau"],
+        allowed: &["historia-core", "historia-luau"],
         zero_required_dependencies: false,
     },
 ];
@@ -79,11 +79,12 @@ fn validate_kit_sources(resolved: &Value) -> Result<(), String> {
     for (repository, names) in [
         (
             "https://github.com/Aoidos-Games/aoidos-kit",
-            ["aoidos-platform", "aoidos-foundation"],
+            ["aoidos-platform", "aoidos-foundation"].as_slice(),
         ),
         (
             "https://github.com/Yuki-Nagori/yuki-kit",
-            ["yuki-platform", "yuki-xtask"],
+            // 工具、平台和性能包必须来自同一锁定提交。
+            ["yuki-platform", "yuki-xtask", "yuki-perf"].as_slice(),
         ),
     ] {
         let mut sources = BTreeMap::new();
@@ -106,17 +107,19 @@ fn validate_kit_sources(resolved: &Value) -> Result<(), String> {
             }
         }
 
-        let [first, second] = names;
-        let source_for = |name: &str| {
-            sources
+        let first = names[0];
+        let first_source = sources
+            .get(first)
+            .ok_or_else(|| format!("{first} 未从 {repository} 解析，请检查依赖声明和锁文件"))?;
+        for name in &names[1..] {
+            let source = sources
                 .get(name)
-                .ok_or_else(|| format!("{name} 未从 {repository} 解析，请检查依赖声明和锁文件"))
-        };
-        let (left, right) = (source_for(first)?, source_for(second)?);
-        if left != right {
-            return Err(format!(
-                "{first}/{second} 的来源不同（{left}、{right}），请统一完整 rev/commit 并更新锁文件"
-            ));
+                .ok_or_else(|| format!("{name} 未从 {repository} 解析，请检查依赖声明和锁文件"))?;
+            if source != first_source {
+                return Err(format!(
+                    "{first}/{name} 的来源不同（{first_source}、{source}），请统一完整 rev/commit 并更新锁文件"
+                ));
+            }
         }
     }
     Ok(())
@@ -133,7 +136,7 @@ fn validate_historia_rules(metadata: &WorkspaceMetadata) -> Result<(), String> {
         for dependency in &package.dependencies {
             if package.name.starts_with("historia-") {
                 let allowed = match dependency.name.as_str() {
-                    "yuki-xtask" => false,
+                    "yuki-xtask" | "yuki-perf" => false,
                     "yuki-platform" => {
                         matches!(
                             package.name.as_str(),
@@ -227,6 +230,7 @@ fn validate_default_tree(tree: &str) -> crate::Result {
         "aoidos-foundation",
         "bevy_pbr",
         "yuki-xtask",
+        "yuki-perf",
     ];
     if let Some(package) = tree
         .lines()
