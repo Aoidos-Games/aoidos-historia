@@ -5,10 +5,14 @@ use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, SystemTimeError, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, SystemTimeError, UNIX_EPOCH};
 
+use aoidos_platform::FileLock;
 use historia_core::{Id, SessionCheckpoint};
 use rusqlite::{Connection, OpenFlags, TransactionBehavior};
+
+pub(crate) use recovery::{RecoveryMode, SaveTarget};
+mod recovery;
 
 mod sqlite;
 #[cfg(test)]
@@ -89,10 +93,28 @@ pub(super) struct LoadedSave {
 pub(super) struct SaveRequest {
     pub slot: Slot,
     pub expected_revision: Option<SaveRevision>,
+    pub expected_file: Option<recovery::Fingerprint>,
     pub session_id: SessionId,
     pub identity: SaveIdentity,
     pub source_hint: Option<PathBuf>,
     pub checkpoint: SessionCheckpoint,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum SaveComponent {
+    Schema,
+    Format,
+    Rules,
+}
+
+impl fmt::Display for SaveComponent {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Schema => "SQLite schema",
+            Self::Format => "save format",
+            Self::Rules => "rules",
+        })
+    }
 }
 
 #[derive(Debug)]
@@ -112,8 +134,15 @@ pub(super) enum StorageError {
     },
     Unsupported {
         path: PathBuf,
-        component: &'static str,
+        component: SaveComponent,
         version: i64,
+    },
+    Busy {
+        path: PathBuf,
+        source: Box<dyn Error + Send + Sync>,
+    },
+    Sidecar {
+        path: PathBuf,
     },
     Stale {
         path: PathBuf,
@@ -145,6 +174,14 @@ impl fmt::Display for StorageError {
                 "{}: unsupported {component} version {version}",
                 path.display()
             ),
+            Self::Busy { path, source } => {
+                write!(formatter, "{}: save slot busy: {source}", path.display())
+            }
+            Self::Sidecar { path } => write!(
+                formatter,
+                "{}: SQLite sidecar prevents file replacement",
+                path.display()
+            ),
             Self::Stale { path } => write!(formatter, "{}: save slot changed", path.display()),
             Self::Encode { path, source } => {
                 write!(
@@ -167,7 +204,8 @@ impl Error for StorageError {
             Self::Corrupt { source, .. } => source.as_deref().map(|source| source as &dyn Error),
             Self::Encode { source, .. } => Some(source),
             Self::Clock(source) => Some(source),
-            Self::Unsupported { .. } | Self::Stale { .. } => None,
+            Self::Busy { source, .. } => Some(source.as_ref()),
+            Self::Sidecar { .. } | Self::Unsupported { .. } | Self::Stale { .. } => None,
         }
     }
 }
@@ -182,7 +220,7 @@ impl Storage {
         Self { directory }
     }
 
-    /// 仅读取槽位元数据，供选择槽位与定位剧本包使用。
+    /// 校验槽位并读取摘要，供菜单选择槽位与定位剧本包使用。
     pub fn summary(&self, slot: Slot) -> Result<Option<SaveSummary>, StorageError> {
         self.read(slot, |database, connection| database.summary(connection))
     }
@@ -190,22 +228,6 @@ impl Storage {
     /// 在同一读事务内加载身份与状态，供宿主校验剧本后恢复。
     pub fn load(&self, slot: Slot) -> Result<Option<LoadedSave>, StorageError> {
         self.read(slot, |database, connection| database.load(connection))
-    }
-
-    /// 只有槽位仍处于请求获准时的版本才执行整笔写入。
-    pub fn save(&self, request: SaveRequest) -> Result<SaveSummary, StorageError> {
-        fs::create_dir_all(&self.directory)
-            .map_err(|source| Self::io_error(&self.directory, source))?;
-        let path = self.slot_path(request.slot);
-        Self::slot_exists(&path)?;
-        let database = sqlite::Database::new(&path, request.slot);
-        let mut connection =
-            database.connect(OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE)?;
-        let saved_at = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(StorageError::Clock)?
-            .as_secs();
-        database.save(&mut connection, request, saved_at)
     }
 
     fn read<T>(
@@ -223,6 +245,37 @@ impl Storage {
             .transaction_with_behavior(TransactionBehavior::Deferred)
             .map_err(|source| database.sqlite_error(source))?;
         read(&database, &transaction)
+    }
+
+    /// 只有槽位仍处于请求获准时的版本才执行整笔写入。
+    pub fn save(&self, request: SaveRequest) -> Result<SaveSummary, StorageError> {
+        let _lock = self.lock(request.slot)?;
+        let path = self.slot_path(request.slot);
+        if let Some(file) = request.expected_file {
+            Self::verify_file(&path, file)?;
+        } else if Self::slot_exists(&path)? {
+            return Err(StorageError::Stale { path });
+        }
+        let database = sqlite::Database::new(&path, request.slot);
+        let mut connection =
+            database.connect(OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE)?;
+        database.save(&mut connection, request, saved_at()?)
+    }
+
+    fn lock(&self, slot: Slot) -> Result<FileLock, StorageError> {
+        fs::create_dir_all(&self.directory)
+            .map_err(|source| Self::io_error(&self.directory, source))?;
+        let path = self.directory.join(format!("{}.lock", slot.name()));
+        FileLock::acquire(&path, Duration::from_secs(3)).map_err(|source| {
+            if source.kind() == io::ErrorKind::TimedOut {
+                StorageError::Busy {
+                    path,
+                    source: Box::new(source),
+                }
+            } else {
+                Self::io_error(&path, source)
+            }
+        })
     }
 
     fn slot_path(&self, slot: Slot) -> PathBuf {
@@ -247,4 +300,11 @@ impl Storage {
             source,
         }
     }
+}
+
+fn saved_at() -> Result<u64, StorageError> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .map_err(StorageError::Clock)
 }

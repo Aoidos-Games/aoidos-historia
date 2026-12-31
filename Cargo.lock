@@ -2602,6 +2602,7 @@ dependencies = [
  "historia-workshop",
  "rusqlite",
  "serde_json",
+ "sha2",
  "toml",
  "tracing",
  "yuki-platform",

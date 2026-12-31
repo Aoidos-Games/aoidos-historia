@@ -160,6 +160,24 @@ impl Session {
 }
 
 impl SessionCheckpoint {
+    /// 逐条检查时间线的分钟边界，首条记录的前序分钟传入零。
+    ///
+    /// # Errors
+    ///
+    /// 记录早于前一条或晚于当前快照时返回无效检查点错误。同一分钟可有多条记录。
+    pub fn validate_timeline_minute(
+        &self,
+        previous: Minute,
+        minute: Minute,
+    ) -> Result<(), DomainError> {
+        if minute < previous || minute > self.snapshot.minute {
+            return Err(DomainError::InvalidCheckpoint(
+                "timeline minute is out of order",
+            ));
+        }
+        Ok(())
+    }
+
     fn validate(&self, initial: &Session) -> Result<(), DomainError> {
         let declarations = initial.declarations.view(&initial.state.snapshot.facts);
         self.validate_snapshot(initial, declarations)?;
@@ -194,11 +212,7 @@ impl SessionCheckpoint {
         }
         let mut previous = Minute(0);
         for entry in &self.snapshot.timeline {
-            if entry.minute < previous || entry.minute > self.snapshot.minute {
-                return Err(DomainError::InvalidCheckpoint(
-                    "timeline minute is out of order",
-                ));
-            }
+            self.validate_timeline_minute(previous, entry.minute)?;
             declarations.validate_message(&entry.key)?;
             previous = entry.minute;
         }

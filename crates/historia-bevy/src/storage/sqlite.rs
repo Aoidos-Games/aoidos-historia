@@ -7,7 +7,8 @@ use historia_core::{Id, Minute, Moment, SessionCheckpoint};
 use rusqlite::{Connection, ErrorCode, OpenFlags, TransactionBehavior, params};
 
 use super::{
-    LoadedSave, SaveIdentity, SaveRequest, SaveRevision, SaveSummary, SessionId, Slot, StorageError,
+    LoadedSave, SaveComponent, SaveIdentity, SaveRequest, SaveRevision, SaveSummary, SessionId,
+    Slot, StorageError,
 };
 
 const APPLICATION_ID: i64 = 0x414F4849;
@@ -119,7 +120,12 @@ impl<'a> Database<'a> {
         &self,
         connection: &Connection,
     ) -> Result<Option<SaveSummary>, StorageError> {
-        Ok(self.head(connection)?.map(|head| head.summary))
+        let Some(head) = self.head(connection)? else {
+            return Ok(None);
+        };
+        let checkpoint = self.checkpoint(connection)?;
+        self.visit_timeline(connection, head.timeline_end, &checkpoint, |_, _| {})?;
+        Ok(Some(head.summary))
     }
 
     pub(super) fn load(&self, connection: &Connection) -> Result<Option<LoadedSave>, StorageError> {
@@ -127,7 +133,14 @@ impl<'a> Database<'a> {
             return Ok(None);
         };
         let mut checkpoint = self.checkpoint(connection)?;
-        checkpoint.snapshot.timeline = self.timeline(connection, head.timeline_end)?;
+        let mut timeline = Vec::new();
+        self.visit_timeline(connection, head.timeline_end, &checkpoint, |minute, key| {
+            timeline.push(Moment {
+                minute,
+                key: key.to_owned(),
+            });
+        })?;
+        checkpoint.snapshot.timeline = timeline;
         Ok(Some(LoadedSave {
             summary: head.summary,
             checkpoint,
@@ -232,19 +245,25 @@ impl<'a> Database<'a> {
             self.initialize(transaction)?;
             return Ok(0);
         };
-        self.checkpoint(transaction)?;
-        let saved_timeline = self.timeline(transaction, head.timeline_end)?;
-        // 同一经历可以从较早槽位继续，两个分支只共享完全相同的时间线前缀。
-        let prefix = if head.summary.session_id == *session_id && head.summary.identity == *identity
-        {
-            saved_timeline
-                .iter()
-                .zip(timeline)
-                .take_while(|(old, new)| old == new)
-                .count()
-        } else {
-            0
-        };
+        let checkpoint = self.checkpoint(transaction)?;
+        // 分支从首个分歧处开始重写，仍须校验旧时间线余下的所有行。
+        let mut matching =
+            head.summary.session_id == *session_id && head.summary.identity == *identity;
+        let mut prefix = 0;
+        self.visit_timeline(
+            transaction,
+            head.timeline_end,
+            &checkpoint,
+            |minute, key| {
+                matching = matching
+                    && timeline
+                        .get(prefix)
+                        .is_some_and(|new| new.minute == minute && new.key == key);
+                if matching {
+                    prefix += 1;
+                }
+            },
+        )?;
         let prefix_end =
             i64::try_from(prefix).map_err(|_| self.corrupt("timeline exceeds SQLite range"))?;
         if prefix_end < head.timeline_end {
@@ -333,7 +352,7 @@ impl<'a> Database<'a> {
         if application_id != APPLICATION_ID {
             return Err(self.corrupt("wrong SQLite application ID"));
         }
-        self.check_version("SQLite schema", schema_version, SCHEMA_VERSION)?;
+        self.check_version(SaveComponent::Schema, schema_version, SCHEMA_VERSION)?;
 
         let meta = self.read_save_meta(connection)?;
         let (session_id, timeline_end) = self.read_checkpoint_meta(connection)?;
@@ -373,8 +392,8 @@ impl<'a> Database<'a> {
                     },
                 )
                 .map_err(|source| self.read_error(source))?;
-        self.check_version("save format", format, FORMAT_VERSION)?;
-        self.check_version("rules", rules, RULES_VERSION)?;
+        self.check_version(SaveComponent::Format, format, FORMAT_VERSION)?;
+        self.check_version(SaveComponent::Rules, rules, RULES_VERSION)?;
         let saved_at = u64::try_from(saved_at)
             .map_err(|source| self.corrupt_from("invalid save timestamp", source))?;
         if slot != self.slot.name()
@@ -417,11 +436,14 @@ impl<'a> Database<'a> {
         Ok((SessionId(session_id), timeline_end))
     }
 
-    fn timeline(
+    /// 菜单扫描、保存和读档共用逐行校验。只有读档需要保留每条记录。
+    fn visit_timeline(
         &self,
         connection: &Connection,
         boundary: i64,
-    ) -> Result<Vec<Moment>, StorageError> {
+        checkpoint: &SessionCheckpoint,
+        mut visit: impl FnMut(Minute, &str),
+    ) -> Result<(), StorageError> {
         let mut statement = connection
             .prepare(
                 "SELECT sequence, minute, kind, entry_key FROM timeline_entries ORDER BY sequence",
@@ -430,39 +452,42 @@ impl<'a> Database<'a> {
         let mut rows = statement
             .query([])
             .map_err(|source| self.read_error(source))?;
-        let mut timeline = Vec::new();
         let mut last_sequence: i64 = 0;
+        let mut previous = Minute(0);
         while let Some(row) = rows.next().map_err(|source| self.read_error(source))? {
-            let (sequence, minute, kind, key) = (|| -> rusqlite::Result<_> {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, u32>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                ))
-            })()
-            .map_err(|source| self.read_error(source))?;
+            let sequence: i64 = row.get(0).map_err(|source| self.read_error(source))?;
+            let minute: u32 = row.get(1).map_err(|source| self.read_error(source))?;
+            let text = |column: usize| {
+                row.get_ref(column)
+                    .map_err(|source| self.read_error(source))?
+                    .as_str()
+                    .map_err(|source| self.corrupt_from("invalid timeline text", source))
+            };
+            let kind = text(2)?;
+            let key = text(3)?;
             if last_sequence.checked_add(1) != Some(sequence)
                 || sequence > boundary
                 || kind != "message"
             {
                 return Err(self.corrupt("invalid timeline sequence or record type"));
             }
-            timeline.push(Moment {
-                minute: Minute(minute),
-                key,
-            });
+            let minute = Minute(minute);
+            checkpoint
+                .validate_timeline_minute(previous, minute)
+                .map_err(|source| self.corrupt_from("invalid timeline minute", source))?;
+            previous = minute;
+            visit(minute, key);
             last_sequence = sequence;
         }
         if last_sequence != boundary {
             return Err(self.corrupt("missing timeline entries"));
         }
-        Ok(timeline)
+        Ok(())
     }
 
     fn check_version(
         &self,
-        component: &'static str,
+        component: SaveComponent,
         version: i64,
         supported: i64,
     ) -> Result<(), StorageError> {
@@ -482,6 +507,15 @@ impl<'a> Database<'a> {
             Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase),
         ) {
             return self.corrupt_from("invalid SQLite database", source);
+        }
+        if matches!(
+            source.sqlite_error_code(),
+            Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
+        ) {
+            return StorageError::Busy {
+                path: self.path.to_path_buf(),
+                source: Box::new(source),
+            };
         }
         StorageError::Sqlite {
             path: self.path.to_path_buf(),

@@ -132,7 +132,10 @@ fn run(launch: Launch, config: UserConfig, config_path: Option<&Path>) -> AppExi
         .window_title()
         .to_owned();
     let mut host = Host::new(catalog, settings.language, launch.smoke);
-    if let Some(directory) = settings.save_dir {
+    if let Some(directory) = settings
+        .save_dir
+        .or_else(scenario_source::LocalScenarios::save_directory)
+    {
         host.set_save_directory(directory);
     }
     let mut app = App::new();
