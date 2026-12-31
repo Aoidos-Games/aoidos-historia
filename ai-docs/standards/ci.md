@@ -24,7 +24,8 @@ CI 复用[Cargo 工具链](toolchain.md)，共享平台来源、工具版本、�
 
 PR 只恢复共享缓存。仅 `main` 上的推送、定时和手动运行可以保存，精确命中跳过上传。[冷启动](../../.github/workflows/cold-start.yml)和桌面演练跳过共享缓存读写。
 
-- `project-toolchain` 按平台、工具链和 `Cargo.lock` 恢复下载。`rust-deps-cache` 按 `ci-check`、`ci-clippy`、`nightly-tests`、`nightly-lint` 隔离第三方编译产物，保存前清除工作区包。
+- `project-toolchain` 按平台、工具链和 `Cargo.lock` 恢复下载。`rust-deps-cache` 按任务隔离第三方编译产物，保存前清除工作区包。普通 CI 由 `changes` 在计算计划前恢复 `ci-tools`，主分支推送成功计算计划后由同一作业发布。格式、Luau 检查、依赖审计、钩子、调度器测试和非桌面单包测试只读取这组依赖。Miri 与 ASan 仅用它构建调用诊断的 `xtask`，诊断目标保持隔离。
+- 普通 CI 的 Bevy 单包和全工作区测试使用 `ci-check`。全量计划中的 Bevy 作业或主分支全量补跑负责发布这组缓存及共享 Cargo 下载。Clippy 继续使用 `ci-clippy`。每周工作流沿用原有分组。见[两类依赖的复测](../benchmark/verification/ci-dependencies.md)。
 - `cargo-tool-cache` 管理 Kit 安装的 `cargo-deny` 与 `cargo-llvm-cov`。Miri 用 `cargo provision --miri --cache-info` 查询隔离路径和键，准备成功后交给 `path-cache` 保存。
 - [脚本工具缓存](../../.github/actions/luau-tool-cache/action.yml)按宿主、工具名及[锁定清单](../../crates/xtask/src/tools/lock.rs)的摘要分键。它用 `path-cache` 保存 `.toolchain/tools/<工具名>` 下的成品。安装或 Luau 覆盖率成功且存在 `.complete` 时才允许保存。恢复后仍按[工具供给约定](dependencies.md#工具供给与主机前置)校验。
 

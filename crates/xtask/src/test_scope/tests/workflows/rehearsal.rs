@@ -1,6 +1,6 @@
 //! 手动演练只回读同轮产物。静态检查串联各入口，Unix 直接执行来源和轮次检查。
 
-use super::{CANDIDATE, CI, REHEARSAL, job_body};
+use super::{CANDIDATE, CI, REHEARSAL, job_bodies};
 
 #[test]
 fn rehearsal_is_manual_and_read_only() {
@@ -49,8 +49,9 @@ fn rehearsal_is_manual_and_read_only() {
             );
         }
     }
+    let sections = job_bodies(REHEARSAL);
     for name in ["quality", "linux", "windows", "macos", "collect"] {
-        let job = job_body(REHEARSAL, name);
+        let job = &sections[name];
         for check in [
             "actions/checkout@",
             "ref: ${{ github.sha }}",
@@ -59,14 +60,16 @@ fn rehearsal_is_manual_and_read_only() {
             assert!(job.contains(check), "{name} 检出缺少 {check}");
         }
     }
-    let quality = job_body(REHEARSAL, "quality");
-    assert!(quality.contains("cargo quality"), "先运行全仓检查");
+    assert!(
+        sections["quality"].contains("cargo quality"),
+        "先运行全仓检查"
+    );
 }
 
 #[test]
 fn collection_uses_one_receipt_per_native_job() {
-    let collect = job_body(REHEARSAL, "collect");
-    let mut steps = collect.split("\n      - ");
+    let sections = job_bodies(REHEARSAL);
+    let mut steps = sections["collect"].split("\n      - ");
     let mut require = |expected: &[&str]| {
         assert!(
             steps.any(|step| expected.iter().all(|item| step.contains(item))),
@@ -79,7 +82,7 @@ fn collection_uses_one_receipt_per_native_job() {
         ("windows", "windows-2025", "x86_64-pc-windows-msvc"),
         ("macos", "macos-26", "aarch64-apple-darwin"),
     ] {
-        let job = job_body(REHEARSAL, name);
+        let job = &sections[name];
         for line in [
             "needs: quality",
             &format!("runs-on: {runner}"),
@@ -121,7 +124,7 @@ fn dispatch_requires_a_matching_main_workflow_and_attempt() -> crate::Result {
             .collect::<Vec<_>>()
             .join("\n"))
     };
-    let gate = block(&job_body(REHEARSAL, "quality"), "          ")?;
+    let gate = block(&job_bodies(REHEARSAL)["quality"], "          ")?;
     let native = block(CANDIDATE, "        ")?;
     let sha = "a".repeat(64);
     let run = |script: &str, change: (&str, &str)| {

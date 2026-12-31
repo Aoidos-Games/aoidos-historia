@@ -41,4 +41,4 @@
 - 三项独立只读检查均由 `gpt-6.1-terra`（`medium`）执行。依赖与兼容性检查未见阻断项，另用基线代码复核存档。CI 与运行成本检查指出不可变坏快照无法自动覆盖，补充了[失效恢复方法](../standards/ci.md#损坏缓存的恢复)，保留上游校验失败即停止的策略。测试与文档检查指出缺少池、容量和每周 Luau CLI 分支的 PR 回归，已补断言和 Unix 键生成测试。
 - 独立终审由 `gpt-6.2-sol`（`medium`）检查完整差异。终审指出前序检查后新增的用例遗漏 Linux 发行版字段和每周 CLI 缓存步骤。已用固定的 Ubuntu 24.04 字段执行 Linux 分支，核对每周诊断的恢复、执行与成功保存顺序。临时工程改用 Windows Git Bash 后，Clippy、4 项回归测试通过，8 种故意破坏的配置均被检出。实际 Luau CLI 覆盖率仍由每周诊断执行。
 - 终审代理再次只读核对修复后的完整差异、调用清单和复测日志，两项缺口均已关闭，未发现新增问题。`git diff --check` 和 98 个文档相对链接及锚点检查通过。
-- 本阶段仅做本地验证，与[任务 027](027-kit-alignment-and-scene-loading.md) 一同提交。三平台托管构建、Linux AddressSanitizer、实际远端快照传输和跨作业命中待 CI 确认。
+- 与[任务 027](027-kit-alignment-and-scene-loading.md) 一同提交。[Ubuntu 主分支作业](https://github.com/Aoidos-Games/aoidos-historia/actions/runs/52961103907)从空对象池生成了两组快照。后续运行已验证[恢复与实际命中](../benchmark/verification/ci-dependencies.md#托管作业的开销)。Linux AddressSanitizer 的记录见任务 027。三平台托管验证仍未齐全。

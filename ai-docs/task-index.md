@@ -30,7 +30,7 @@
 | 006 | [CI 门禁与平台验证](task/006-ci-checks-and-nightly.md) | `done` | 001 | 稳定合并检查、纯文档分流、三平台每日检查与冷启动（分域拆分子任务演进至 009） |
 | 007 | [开放议题修复与验证](task/007-open-issues.md) | `done` | 002、005、006 | 首屏标题、语言回退、工坊发布、依赖审计、桌面冒烟与 Luau 契约（合入 PR #11） |
 | 008 | [语言分支与繁体中文](task/008-locale-routing.md) | `done` | 002、007 | 共享地区路由、繁体桌面文案和内置剧本词表（合入 PR #11） |
-| 009 | [分域 CI 拆分与共享路径选择器](task/009-ci-split-and-selectors.md) | `implemented` | 006、007 | `xtask test-plan` / `test-scope` / `verify-changed`，分域并行的 CI/Nightly/冷启动工作流（PR #13 与 main CI 已过，待观察 Nightly 与冷启动） |
+| 009 | [分域 CI 拆分与共享路径选择器](task/009-ci-split-and-selectors.md) | `implemented` | 006、007 | 共享路径计划与增量验证，Windows 每周全量通过，冷启动待复验 |
 | 010 | [全仓文档契约同步与规范收口](task/010-docs-contract-sync.md) | `done` | 002、006、009 | 统一架构规划与实现口径、测试覆盖率口径、评审规约、Caret 任务状态词汇与权威文档去编号 |
 | 011 | [事件触发与事件链](task/011-event-triggers-and-chains.md) | `implemented` | 003、004 | 可介入或旁观的定时事件、条件触发、加权随机抽取及可确定复验的剧本范例 |
 | 012 | [工坊调试控制台与文件监听](task/012-workshop-debug-console.md) | `implemented` | 005 | 工坊内查看试玩事件、命令、回滚和包校验结果，手写包保存后自动校验 |
@@ -48,7 +48,7 @@
 | 024 | [统一委派职责与独立评审条件](task/024-review-routing.md) | `done` | 无 | 区分验证与评审，明确子代理权限和豁免依据 |
 | 025 | [存档与剧本包 schema v2 升级及 API v4](task/025-api-v4-and-schema-v2.md) | `done` | 020 | SQLite v2、包 `schema_version = 2`、条件组合子 `any`/`not` 与 `AdjustFact`（合入 PR #51） |
 | 026 | [同步 yuki-kit 与 Rust 编译缓存](task/026-yuki-kit-sccache.md) | `implemented` | 009、022 | 工程依赖与 Actions 同步锁定，分层及三平台全量测试复用 sccache |
-| 027 | [统一基础库版本与优化场景装配](task/027-kit-alignment-and-scene-loading.md) | `implemented` | 015、022、026 | 统一直接和传递来源，复用测试暂存目录、批量清单和同源 Luau 字节码 |
+| 027 | [统一基础库版本与优化场景装配](task/027-kit-alignment-and-scene-loading.md) | `done` | 015、022、026 | 统一直接和传递来源，复用测试暂存目录、批量清单和同源 Luau 字节码 |
 | 028 | [恢复 Windows 桌面覆盖率并校验工作区完整性](task/028-workspace-coverage.md) | `implemented` | 027 | 直接插桩桌面测试，防止漏计整个工作区成员 |
 | 029 | [显式恢复不兼容或损坏的存档槽位](task/029-save-slot-recovery.md) | `implemented` | 004、025 | 三语状态、二次确认、原文件归档与直接覆盖 |
 | 030 | [统一下次升级计划和旧包迁移指引](task/030-package-version-plan.md) | `done` | 025、029 | 分批合入、最后切换，旧包按实际目标版本提示迁移 |
@@ -69,3 +69,4 @@
 | 045 | [桌面候选离线复验](task/045-desktop-candidate-verification.md) | `done` | 044 | 校验单平台归档与解包树，汇总并复核同源三平台交付清单 |
 | 046 | [桌面候选手动演练](task/046-desktop-rehearsal.md) | `implemented` | 045 | 绑定主分支提交、同轮构建、下载回读与待验收交接记录 |
 | 047 | [会话宿主的加载与存档状态](task/047-session-host-operations.md) | `done` | 029、043 | 互斥处理加载取消、槽位检查与写入，保留断线后的回执 |
+| 048 | [CI 工具与桌面依赖缓存拆分](task/048-ci-tools-cache.md) | `implemented` | 009、026、027 | 根据实际编译内容选择依赖缓存，验证发布顺序与恢复成本 |
