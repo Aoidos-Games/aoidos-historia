@@ -6,3 +6,4 @@
 - [运行时诊断](diagnostics.md)维护日志所有权与 CLI 输出约定。
 - [坐标系与单位](coordinates.md)维护灰盒及呈现边界的空间约定。
 - [资产标识与引用](asset-identity.md)维护稳定身份、触发映射和替换边界。
+- [线程与并行](concurrency.md)记录任务池、会话归属、性能基准与后续路线。

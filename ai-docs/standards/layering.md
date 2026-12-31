@@ -10,7 +10,7 @@
 | L2 剧本适配 | `historia-luau` | `historia-core` | TOML、包内容校验、Luau VM、规则解码，消费 `aoidos-kit` 的 `aoidos-platform`。引擎、渲染、桌面和 SQLite 留在上层。 |
 | L3 创作工具 | `historia-workshop` | `historia-core`、`historia-luau` | 无窗口模板生成、草稿管理、来源校验和发布，消费 `aoidos-platform`。 |
 | L4 桌面组合 | `historia-bevy` | `historia-core`、`historia-luau`，可选普通依赖 `historia-workshop` | Bevy UI 与输入、宿主装配和 SQLite 存档适配器，消费 `aoidos-platform`，按 `graybox` feature 消费 `aoidos-kit` 的 `aoidos-foundation`。 |
-| L5 工程工具 | `xtask` | `historia-luau`，限复用包检查与脚本 API 工具 | 进程与工具供给、Cargo 元数据和质量验证，消费 `aoidos-platform`、`yuki-platform` 与 `yuki-xtask`。 |
+| L5 工程工具 | `xtask` | `historia-luau` 用于包校验、脚本工具与基准，`historia-core` 用于模拟规模基准 | 进程与工具供给、Cargo 元数据和质量验证，消费 `aoidos-platform`、`yuki-platform`、`yuki-xtask` 与 `yuki-perf`。 |
 
 ```mermaid
 flowchart TD
@@ -21,9 +21,10 @@ flowchart TD
     Workshop --> Luau
     Luau --> Core
     Tool["L5 xtask"] --> Luau
+    Tool --> Core
 ```
 
-L2、L3 和 L4 可以在开发依赖中直接引入 `yuki-platform`，统一使用 [Staging 暂存目录](testing.md#目录与隔离)。`historia-core` 禁止直接依赖 `yuki-platform`，所有 `historia-*` 成员禁止直接依赖 `yuki-xtask`。
+L2、L3 和 L4 可以在开发依赖中直接引入 `yuki-platform`，统一使用 [Staging 暂存目录](testing.md#目录与隔离)。`historia-core` 禁止直接依赖 `yuki-platform`，所有 `historia-*` 成员禁止直接依赖 `yuki-xtask` 或 `yuki-perf`。
 
 ## 模块内边界
 
@@ -38,4 +39,4 @@ L2、L3 和 L4 可以在开发依赖中直接引入 `yuki-platform`，统一使�
 
 1. 先定位调用者和拥有行为的层。只改变源码组织时在现有 crate 内拆模块。独立消费者、不同生命周期或编译和链接隔离需求可触发新 crate。按[可复用引擎路线](../architecture/foundation/layering.md#可复用引擎路线)使用 `aoidos-*` 和 `historia-*` 命名。新 `aoidos-*` crate 自带 `version`、`edition`、`license` 与 `description`，lint 可由独立的引擎工作区承载。
 2. 新增边经历[依赖准入](dependencies.md)。同一变更同步 Cargo 声明、本页允许边和 lint 规则。普通、构建、开发、目标特定和可选依赖均检查。只有显式登记的 Bevy 适配成员可以直接依赖 `bevy` 或 `bevy_*`。所有 `aoidos-*` 成员均禁止直接依赖真实包名为 `historia-*` 的 crate。
-3. `cargo lint layering --check` 由 `cargo lint --check` 和 `cargo quality` 复用。检查从一次 `cargo metadata --locked --all-features --format-version 1` 读取成员声明边和解析图，按真实包名应用命名规则。工作区边按包路径检查。无路径的同名依赖用解析图核对包 ID，覆盖 `[patch]` 重定向。两组[共享依赖](dependencies.md#版本基线与引入顺序)按包名检查所有来源。组内两个包必须存在且指向同一上游的同一 Git 来源。额外的提交、其他仓库、注册表和本地路径均会被拒绝。默认游戏的普通与构建依赖图排除工坊、灰盒空间基础、PBR 和 `yuki-xtask`。新增成员和允许边均显式登记。人工评审核对同一 crate 的模块边界、同级循环依赖和第三方类型泄漏。
+3. `cargo lint layering --check` 由 `cargo lint --check` 和 `cargo quality` 复用。检查从一次 `cargo metadata --locked --all-features --format-version 1` 读取成员声明边和解析图，按真实包名应用命名规则。工作区边按包路径检查。无路径的同名依赖用解析图核对包 ID，覆盖 `[patch]` 重定向。两组[共享依赖](dependencies.md#版本基线与引入顺序)按包名检查所有来源。组内所有包必须存在且指向同一上游的同一 Git 来源。额外的提交、其他仓库、注册表和本地路径均会被拒绝。默认游戏的普通与构建依赖图排除工坊、灰盒空间基础、PBR、`yuki-xtask` 和 `yuki-perf`。新增成员和允许边均显式登记。人工评审核对同一 crate 的模块边界、同级循环依赖和第三方类型泄漏。

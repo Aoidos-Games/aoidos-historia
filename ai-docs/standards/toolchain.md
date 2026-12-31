@@ -28,7 +28,7 @@
 | `cargo sanitize [--packages=<包名列表>]` | 使用固定 nightly 的 AddressSanitizer 运行 `historia-core`、`historia-luau`、`historia-workshop` 和 `xtask` 的测试，包含实际 Luau 回调。按变更触发的 CI 和每周诊断在 Linux x64 执行。 |
 | `cargo coverage` | 使用锁定的 `cargo-llvm-cov` 生成 Rust 覆盖率基线，覆盖启用工坊的桌面，报告写入 `target/rust-coverage/`。 |
 | `cargo luau-coverage` | 执行工具链正向夹具和嵌入 VM 的内置剧本用例。报告写入 `target/luau-coverage/`，有效可执行行覆盖率低于 85% 时失败。 |
-| `cargo performance [--samples <次数>]` | 用锁定的 release 构建分段测量 `verification` 全部场景与 `letter` 单场景校验，再测首次编译装配、同源字节码复用及两条路线的规则执行。报告含样本数、最小值、中位数和 P95。 |
+| `cargo performance [--samples <次数>] [--scale <档位>]` | 本地按需运行锁定的 release 基准。保留 `verification` 包与 `letter` 场景的校验、首次装配、字节码复用和两条走法。默认另测小、中两档，用 `--scale none` 仅跑原路线。`--help` 列出逐项覆盖参数。计时与[规模夹具](../benchmark/scenario/simulation-scale.md)不进入 CI。 |
 | `cargo dependency-audit` | 按需安装锁定的 cargo-deny，对全 feature 下的锁定依赖执行 RustSec 公告、许可证、依赖约束和来源检查。 |
 | `cargo hooks install` | 编译并启用[本地 Git hooks](commits.md#本地-git-hooks)。 |
 

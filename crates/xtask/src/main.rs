@@ -24,7 +24,7 @@ use tools::Tool;
 
 pub(crate) type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-const USAGE: &str = "cargo bootstrap [all|stylua|luau-lsp] | cargo provision [--cache-info] [--quality] [--coverage] [--miri] | cargo format [--check] [--changed] | cargo lint [clippy|luau|layering|scenarios|negative-luau] --check [--changed|--package <crate>] | cargo scenario check <路径> | cargo quality | cargo test-plan [--ci|--base <ref>] | cargo test-scope [l1|l2|all] [--base <ref>] | cargo verify-changed [--base <ref>] | cargo run --locked -p xtask -- test-rust <JSON|--workspace> | cargo ub-check [--quick] [--isolated] [--packages=<包名,包名>] | cargo sanitize [--packages=<包名,包名>] | cargo coverage | cargo luau-coverage | cargo performance [--samples 1..=1000] | cargo dependency-audit | cargo hooks install";
+const USAGE: &str = "cargo bootstrap [all|stylua|luau-lsp] | cargo provision [--cache-info] [--quality] [--coverage] [--miri] | cargo format [--check] [--changed] | cargo lint [clippy|luau|layering|scenarios|negative-luau] --check [--changed|--package <crate>] | cargo scenario check <路径> | cargo quality | cargo test-plan [--ci|--base <ref>] | cargo test-scope [l1|l2|all] [--base <ref>] | cargo verify-changed [--base <ref>] | cargo run --locked -p xtask -- test-rust <JSON|--workspace> | cargo ub-check [--quick] [--isolated] [--packages=<包名,包名>] | cargo sanitize [--packages=<包名,包名>] | cargo coverage | cargo luau-coverage | cargo performance [--help] | cargo dependency-audit | cargo hooks install";
 
 fn main() -> ExitCode {
     let arguments = env::args_os().skip(1).collect::<Vec<_>>();

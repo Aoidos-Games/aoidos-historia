@@ -17,6 +17,7 @@ license = "Apache-2.0"
 aoidos-foundation = { git = "https://github.com/Aoidos-Games/aoidos-kit.git", rev = "e0ba4793778c3f6b6a14eab987b8ae8ceb36058d", version = "=0.1.0" }
 aoidos-platform = { git = "https://github.com/Aoidos-Games/aoidos-kit.git", rev = "e0ba4793778c3f6b6a14eab987b8ae8ceb36058d", version = "=0.1.0" }
 yuki-platform = { git = "https://github.com/Yuki-Nagori/yuki-kit", rev = "062d71e5af5fd088141829ed5a54e9a0571c85ff", version = "=0.1.0" }
+yuki-perf = { git = "https://github.com/Yuki-Nagori/yuki-kit", rev = "062d71e5af5fd088141829ed5a54e9a0571c85ff", version = "=0.1.0" }
 yuki-xtask = { git = "https://github.com/Yuki-Nagori/yuki-kit", rev = "062d71e5af5fd088141829ed5a54e9a0571c85ff", version = "=0.1.0" }
 
 [workspace.lints.rust]

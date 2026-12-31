@@ -1,4 +1,7 @@
-//! 对同一内置剧本分别测量校验、VM 装配和会话推进的墙钟耗时。
+//! 测量内置剧本和指定规模会话的墙钟耗时。
+
+mod options;
+mod scale;
 
 use std::env::consts::{ARCH, OS};
 use std::path::Path;
@@ -10,9 +13,6 @@ use historia_luau::{
 
 use crate::{Result, paths::Project};
 
-const USAGE: &str = "cargo performance [--samples 1..=1000]";
-const DEFAULT_SAMPLES: usize = 20;
-const MAX_SAMPLES: usize = 1_000;
 const FIXTURE: &str = "scenarios/verification";
 const FIXTURE_SCENE: &str = "letter";
 
@@ -62,17 +62,20 @@ struct Samples {
 
 pub(super) fn run(project: &Project, args: &[&str]) -> Result {
     if matches!(args, ["-h" | "--help"]) {
-        println!("{USAGE}（默认 {DEFAULT_SAMPLES} 次）");
+        println!("{}", options::USAGE);
         return Ok(());
     }
-    let count = sample_count(args)?;
+    let options = options::parse(args)?;
     let path = project.root().join(FIXTURE);
     let scenario = load_scene_named(&path, Some(FIXTURE_SCENE))?;
     let digest = scenario.content_digest();
 
     warmup_and_verify_routes(&scenario)?;
-    let mut samples = collect_samples(&path, &scenario, digest, count)?;
+    let mut samples = collect_samples(&path, &scenario, digest, options.samples)?;
     print_report(&scenario, digest, &mut samples);
+    for scale in options.scales {
+        scale::run(&scenario, scale, options.samples)?;
+    }
     Ok(())
 }
 
@@ -155,7 +158,8 @@ fn collect_samples(
 fn print_report(scenario: &Scenario, digest: &str, samples: &mut Samples) {
     println!("墙钟耗时（纳秒），用于性能基线");
     println!(
-        "平台={OS}/{ARCH} debug_assertions={}",
+        "平台={OS}/{ARCH} 可用逻辑核={} debug_assertions={}",
+        std::thread::available_parallelism().map_or_else(|_| "未知".to_owned(), |n| n.to_string()),
         cfg!(debug_assertions)
     );
     println!(
@@ -181,20 +185,6 @@ fn print_report(scenario: &Scenario, digest: &str, samples: &mut Samples) {
     }
 }
 
-fn sample_count(args: &[&str]) -> Result<usize> {
-    match args {
-        [] => Ok(DEFAULT_SAMPLES),
-        ["--samples", count] => count
-            .parse::<usize>()
-            .ok()
-            .filter(|count| (1..=MAX_SAMPLES).contains(count))
-            .ok_or_else(|| {
-                format!("样本次数应为 1 到 {MAX_SAMPLES} 的整数，收到 {count:?}").into()
-            }),
-        _ => Err(format!("用法 {USAGE}，收到 {args:?}").into()),
-    }
-}
-
 fn check_ending(route: &Route, stop: &RunStop) -> Result {
     if matches!(stop, RunStop::Ended { key } if key == route.ending) {
         return Ok(());
@@ -207,14 +197,14 @@ fn check_ending(route: &Route, stop: &RunStop) -> Result {
 }
 
 fn print_stats(label: &str, samples: &mut [Duration]) {
-    let (min, median, p95) = statistics(samples);
+    let (min, median, p95, max) = statistics(samples);
     println!(
-        "{label} count={} min={min} median={median} p95={p95}",
+        "{label} count={} min={min} median={median} p95={p95} max={max}",
         samples.len()
     );
 }
 
-fn statistics(samples: &mut [Duration]) -> (u128, u128, u128) {
+fn statistics(samples: &mut [Duration]) -> (u128, u128, u128, u128) {
     samples.sort_unstable();
     let count = samples.len();
     let min = samples[0].as_nanos();
@@ -223,7 +213,7 @@ fn statistics(samples: &mut [Duration]) -> (u128, u128, u128) {
         .midpoint(samples[count / 2].as_nanos());
     // P95 取最近秩的实测样本，偶数样本的中位数取居中两项的平均值。
     let p95 = samples[(95 * count).div_ceil(100) - 1].as_nanos();
-    (min, median, p95)
+    (min, median, p95, samples[count - 1].as_nanos())
 }
 
 #[cfg(test)]
@@ -231,35 +221,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sample_count_accepts_default_and_boundaries() -> Result {
-        assert_eq!(sample_count(&[])?, 20);
-        assert_eq!(sample_count(&["--samples", "1"])?, 1);
-        assert_eq!(sample_count(&["--samples", "1000"])?, 1000);
-        for (args, expected_fragment) in [
-            (["--samples", "0"], "样本次数应为 1 到 1000"),
-            (["--samples", "1001"], "样本次数应为 1 到 1000"),
-            (["--samples", "missing"], "样本次数应为 1 到 1000"),
-            (["--unknown", "5"], "用法"),
-        ] {
-            let error = sample_count(&args)
-                .err()
-                .ok_or_else(|| format!("参数 {args:?} 应被拒绝"))?
-                .to_string();
-            assert!(
-                error.contains(expected_fragment),
-                "参数 {args:?} 的错误应包含 {expected_fragment:?}，实际为：{error}"
-            );
-        }
-        Ok(())
-    }
-
-    #[test]
     fn statistics_use_sorted_samples_and_nearest_rank_p95() {
-        assert_eq!(statistics(&mut [Duration::from_nanos(7)]), (7, 7, 7));
+        assert_eq!(statistics(&mut [Duration::from_nanos(7)]), (7, 7, 7, 7));
         let mut samples: Vec<_> = (1..=20)
             .rev()
             .map(|index| Duration::from_nanos(index * 2))
             .collect();
-        assert_eq!(statistics(&mut samples), (2, 21, 38));
+        assert_eq!(statistics(&mut samples), (2, 21, 38, 40));
     }
 }

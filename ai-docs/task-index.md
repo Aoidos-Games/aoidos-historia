@@ -60,3 +60,4 @@
 | 036 | [土伦首片逐选择恢复与验收](task/036-toulon-replay-acceptance.md) | `done` | 019、020、025、031 至 035 | 九条路线固定种子重放、逐选择恢复及后续归属 |
 | 037 | [土伦场景演出与图层接入](task/037-toulon-presentation.md) | `planned` | 018、032、036 | 以已提交结果驱动地点与图层，按实际行动入口验证降级和恢复 |
 | 038 | [本地桌面流程回归](task/038-local-desktop-flows.md) | `done` | 004、005、012、017、029 | 按需走真实 Bevy 按钮、三语恢复与工坊试玩，默认忽略 |
+| 039 | [多核路线与模拟规模基准](task/039-multicore-foundation.md) | `done` | 015、027 | 用 `yuki-perf` 区分回调、克隆和逐意图尾耗时，核对回放与恢复 |

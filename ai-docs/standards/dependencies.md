@@ -16,11 +16,13 @@
 | Luau 夹具运行覆盖率 | Luau CLI `0.740` | `cargo luau-coverage` 按需获取相应平台的官方 ZIP，以 `--coverage` 收集解释执行的行覆盖率。[Luau 0.740](https://github.com/luau-lang/luau/releases/tag/0.740) |
 | Rust 依赖审计 | cargo-deny `0.22.3` | `cargo dependency-audit` 按需使用锁文件安装。此独立工具可按 MIT 或 Apache-2.0 使用，要求 Rust 1.95.0。仓库的 `deny.toml` 覆盖三平台依赖的公告、许可证和来源。[cargo-deny](https://github.com/EmbarkStudios/cargo-deny/tree/0.22.3) |
 
-[工作区清单](../../Cargo.toml)统一锁定两个仓库各自的完整提交和包版本。`aoidos-foundation` 与 `aoidos-platform` 同源，后者使用的 `yuki-platform` 与工作区直接引用的 `yuki-platform`、`yuki-xtask` 同源。升级时先合入上游，再更新这里的提交、[共享 Actions](ci.md) 与锁文件，运行 [分层检查](layering.md#新增依赖与持续检查) 核对直接和传递来源。L2 到 L4 只在开发依赖中直接使用 `yuki-platform` 的暂存能力，不开启额外 feature。
+[工作区清单](../../Cargo.toml)统一锁定两个仓库各自的完整提交和包版本。`aoidos-foundation` 与 `aoidos-platform` 同源，后者使用的 `yuki-platform` 与工作区直接引用的 `yuki-platform`、`yuki-xtask`、`yuki-perf` 同源。升级时先合入上游，再更新这里的提交、[共享 Actions](ci.md) 与锁文件，运行 [分层检查](layering.md#新增依赖与持续检查) 核对直接和传递来源。L2 到 L4 只在开发依赖中直接使用 `yuki-platform` 的暂存能力，不开启额外 feature。
 
 `historia-bevy` 通过 `aoidos-platform/crash-reporting` 复用 `yuki-platform` 的[进程级崩溃处理器](../architecture/foundation/diagnostics.md#原生崩溃日志)。仅桌面包声明此 feature，Unix 复用已锁定的 `libc 0.2.191`，Windows 不增加系统库包。其他产品 crate 无需直接启用。
 
-`xtask` 使用 `serde_json` 的默认 `std` 支持读取 Cargo 和 LLVM 元数据。工程调度与暂存目录复用 Apache-2.0 的 `yuki-xtask`、`yuki-platform`。仅额外开启 `yuki-xtask/download`，用关闭默认 feature 的 `sha2` 校验下载和工具二进制。CI 的 [sccache](ci.md#rust-编译缓存)由共享 Action 供给，不要求开发者安装。
+`xtask` 使用 `serde_json` 的默认 `std` 支持读取 Cargo 和 LLVM 元数据。工程调度与暂存目录复用 Apache-2.0 的 `yuki-xtask`、`yuki-platform`。工具供给额外开启 `yuki-xtask/download`，用关闭默认 feature 的 `sha2` 校验下载和工具二进制。CI 的 [sccache](ci.md#rust-编译缓存)由共享 Action 供给，不要求开发者安装。
+
+[模拟规模基准](../benchmark/scenario/simulation-scale.md)由 `xtask` 直接依赖 `historia-core/checkpoint-serde`，复用领域 DTO 和已锁定的 `serde_json`。仅工程工具使用 Apache-2.0 的 [`yuki-perf`](https://github.com/Yuki-Nagori/yuki-kit/tree/062d71e5af5fd088141829ed5a54e9a0571c85ff/crates/yuki-perf)，它只依赖标准库，无额外 feature。作用域计时和预热批次复用该库，单次意图分位数沿用本仓 `Instant` 样本。
 
 `historia-luau` 使用 `serde` 的 `derive` 与 TOML 的 `parse`、`serde`、`std` 读取清单、世界和词表。`mlua` 的 `luau` feature 编译内置 Luau C++ 源码，宿主需提供 C++ 编译器。Bevy、Serde 和 TOML 可用 MIT 或 Apache-2.0，mlua 与 Luau 使用 MIT，`rusqlite` 使用 MIT，SQLite 随 `bundled` 编译。
 

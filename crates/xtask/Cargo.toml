@@ -12,8 +12,10 @@ path = "../../.githooks/hooks.rs"
 
 [dependencies]
 aoidos-platform.workspace = true
+yuki-perf.workspace = true
 yuki-platform.workspace = true
 yuki-xtask = { workspace = true, features = ["download"] }
+historia-core = { path = "../historia-core", features = ["checkpoint-serde"] }
 historia-luau = { path = "../historia-luau" }
 serde_json = "=1.0.157"
 
