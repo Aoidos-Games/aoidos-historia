@@ -28,7 +28,7 @@
 | 参与商议 | 已任命时可参与商议并改变意见走向。前提落空时由其他人接替。 | 11 月商议是综合创作，作为理解后续决策的叙事场景。 |
 | 港口局势定局 | 通过文书介入结局，有史实走向、主动改写和缺席接替。 | 港口易手依据史料。文书、对白、玩法窗口及偏离结局由剧本编写。 |
 
-证据条目的核对状态与依据存放于 `scenes/toulon/anchors.toml`。[法国历史图像档案](https://histoire-image.org/etudes/siege-toulon-septembre-decembre-1793) · [土伦围城年表](https://www.worldhistory.org/article/2171/siege-of-toulon/) · [Issue #35](https://github.com/Aoidos-Games/aoidos-historia/issues/35)
+证据条目的核对状态与依据存放于 `scenes/toulon/anchors.toml`。入城日期的分歧、史料出处与历法边界见[土伦日期与显示样例](toulon-dates.md)。
 
 ## 呈现与验收
 
