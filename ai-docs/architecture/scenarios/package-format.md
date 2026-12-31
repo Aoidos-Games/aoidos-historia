@@ -109,4 +109,4 @@ event = "permit_delegated"
 
 包内每个锚点独占自己的选择、介入事件和结局回调，每条结局声明使用独立的回调事件 ID。宿主生成的 `anchor-<id>-open`、`anchor-<id>-close` 和 `anchor-<id>-state` 须与 `world.toml` 声明的 ID 区分。结局回调由锚点派发，世界初始排程、条件规则和随机池可以指向介入事件。
 
-每个锚点至少提供一项证据。历史条目包含 `claim`、`source` 和 `status`。核对一致用 `verified`，核对后仍有异说用 `disputed` 并在 `note` 中交代分歧。虚构条目用 `fiction = true` 和 `note` 说明。加载器接受草稿的 `pending` 条目。公开切片采用已核对的依据和明确标注的虚构内容。[历史锚点生命周期](../simulation/anchors.md#数据与生命周期)
+每个锚点至少提供一项证据。历史条目包含 `claim`、`source` 和 `status`。核对一致用 `verified`，核对后仍有异说用 `disputed` 并在 `note` 中交代分歧。虚构条目用 `fiction = true` 和 `note` 说明。加载器接受草稿的 `pending` 条目。公开切片采用已核对的依据和明确标注的虚构内容。下一版的[发布校验](anchor-outcomes.md#加载与发布)尚未启用。[历史锚点生命周期](../simulation/anchors.md#数据与生命周期)
