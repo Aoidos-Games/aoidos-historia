@@ -5,9 +5,17 @@ use historia_luau::{choice_key, option_key};
 
 use crate::navigation::Page;
 use crate::session_clock::RATES;
-use crate::storage::{RecoveryMode, SaveTarget, Slot, StorageError};
+use crate::storage::{RecoveryMode, SaveSummary, SaveTarget, Slot};
 
 use super::{Action, Active, HISTORY_PAGE_SIZE, Host, UiLocale, View};
+
+fn save_caption(summary: &SaveSummary) -> String {
+    let identity = &summary.identity;
+    format!(
+        "{} / {} · {}",
+        identity.id, identity.scene, identity.version
+    )
+}
 
 impl Host {
     pub fn view(&self, page: Page) -> View {
@@ -113,25 +121,11 @@ impl Host {
                     .map(|(_, result)| match result {
                         Ok(None) => ui_locale.label("空", "空", "Empty"),
                         Ok(Some(summary)) => format!(
-                            "{} · {} {}",
+                            "{} · {}",
                             ui_locale.label("可用", "可用", "Available"),
-                            summary.identity.id,
-                            summary.identity.version
+                            save_caption(summary)
                         ),
-                        Err(error) => {
-                            let state = match error {
-                                StorageError::Unsupported { .. } => ui_locale.label(
-                                    "版本不受支持",
-                                    "版本不受支援",
-                                    "Unsupported version",
-                                ),
-                                StorageError::Corrupt { .. } => {
-                                    ui_locale.label("已损坏", "已損毀", "Corrupt")
-                                }
-                                _ => ui_locale.label("无法读取", "無法讀取", "Unavailable"),
-                            };
-                            format!("{state} · {}", ui_locale.storage_message(error))
-                        }
+                        Err(error) => ui_locale.storage_guidance(error),
                     })
                     .unwrap_or_else(|| ui_locale.label("尚未扫描", "尚未掃描", "Not scanned"));
                 view.lines.push(format!("{slot_label} · {status}"));
@@ -361,11 +355,10 @@ impl Host {
                 ..
             } => view.actions.push((
                 format!(
-                    "{} {} · {} {}",
+                    "{} {} · {}",
                     ui_locale.label("确认覆盖槽位", "確認覆寫欄位", "Overwrite slot"),
                     confirmation.slot.number(),
-                    previous.identity.id,
-                    previous.identity.version
+                    save_caption(previous)
                 ),
                 Action::ConfirmSave,
             )),

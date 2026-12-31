@@ -265,7 +265,24 @@ impl UiLocale {
 
     pub(super) fn storage_error(self, error: &StorageError) -> String {
         tracing::warn!(%error, "save storage operation failed");
-        self.storage_message(error)
+        self.storage_guidance(error)
+    }
+
+    /// 菜单和读档失败时说明恢复入口。已进入确认页时只需展示原因和路径。
+    pub(super) fn storage_guidance(self, error: &StorageError) -> String {
+        let mut message = self.storage_message(error);
+        if matches!(
+            error,
+            StorageError::Corrupt { .. } | StorageError::Unsupported { .. }
+        ) {
+            message.push_str(" · ");
+            message.push_str(&self.label(
+                "在游戏中保存到此槽位时可归档或覆盖原存档",
+                "在遊戲中儲存至此欄位時可封存或覆寫原存檔",
+                "Save here in game to archive or overwrite the old save.",
+            ));
+        }
+        message
     }
 
     pub(super) fn storage_message(self, error: &StorageError) -> String {
@@ -275,11 +292,7 @@ impl UiLocale {
                 path,
             ),
             StorageError::Corrupt { path, .. } => (
-                self.label(
-                    "存档已损坏，请在游戏中选择此槽位，归档或覆盖后保存新存档",
-                    "存檔已損毀，請在遊戲中選擇此欄位，封存或覆寫後儲存新存檔",
-                    "The save is corrupt. In a game, select this slot and archive or overwrite it before saving again.",
-                ),
+                self.label("存档已损坏", "存檔已損毀", "The save is corrupt"),
                 path,
             ),
             StorageError::Unsupported {
@@ -288,9 +301,9 @@ impl UiLocale {
                 version,
             } => {
                 let label = self.label(
-                    "存档版本不受支持，请在游戏中选择此槽位，归档或覆盖后保存新存档",
-                    "存檔版本不受支援，請在遊戲中選擇此欄位，封存或覆寫後儲存新存檔",
-                    "This save version is unsupported. In a game, select this slot and archive or overwrite it before saving again.",
+                    "存档版本不受支持",
+                    "存檔版本不受支援",
+                    "Unsupported save version",
                 );
                 let component = match component {
                     SaveComponent::Schema => self.label("SQLite 结构", "SQLite 結構", "SQLite schema"),

@@ -54,21 +54,21 @@ fn menu_and_both_confirmation_steps_explain_recovery_in_each_language() -> Resul
     for (language, statuses, choices, warning, guidance) in [
         (
             "zh-Hans",
-            ["版本不受支持", "已损坏", "空"],
+            ["存档版本不受支持", "存档已损坏", "空"],
             ["归档并新建", "直接覆盖", "确认归档并新建", "确认直接覆盖"],
             "原文件将无法保留",
             "归档或覆盖",
         ),
         (
             "zh-Hant",
-            ["版本不受支援", "已損毀", "空"],
+            ["存檔版本不受支援", "存檔已損毀", "空"],
             ["封存並新建", "直接覆寫", "確認封存並新建", "確認直接覆寫"],
             "原檔案將無法保留",
             "封存或覆寫",
         ),
         (
             "en",
-            ["Unsupported version", "Corrupt", "Empty"],
+            ["Unsupported save version", "The save is corrupt", "Empty"],
             [
                 "Archive and create",
                 "Overwrite directly",
@@ -96,20 +96,23 @@ fn menu_and_both_confirmation_steps_explain_recovery_in_each_language() -> Resul
                 "zh-Hans" => "SQLite 结构 1",
                 "zh-Hant" => "SQLite 結構 1",
                 _ => "SQLite schema 1",
-            }) && line.ends_with(&*old_path.display().to_string())
+            }) && line.contains(&old_path.display().to_string())
                 && line.contains(guidance)),
             "{language} 旧档应指出版本、路径和下一步"
         );
         assert!(
-            menu.lines
-                .iter()
-                .any(|line| line.ends_with(&*damaged.display().to_string())
-                    && line.contains(guidance)),
+            menu.lines.iter().any(
+                |line| line.contains(&damaged.display().to_string()) && line.contains(guidance)
+            ),
             "{language} 坏档应指出路径和下一步"
         );
         play(&mut host)?;
         inspect(&mut host, Slot::One)?;
         let first = host.view(Page::InSession);
+        assert!(
+            !first.lines.iter().any(|line| line.contains(guidance)),
+            "已进入恢复步骤时不重复菜单引导"
+        );
         assert!(
             first
                 .actions
@@ -285,7 +288,7 @@ fn confirmed_recovery_updates_menu_and_can_reopen_both_slots() -> Result<(), Box
             host.view(Page::Menu)
                 .lines
                 .iter()
-                .filter(|line| line.contains("Available · verification"))
+                .filter(|line| line.contains("Available · verification / letter"))
                 .count(),
             2
         );
