@@ -3,6 +3,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::model::DeclarationView;
 use crate::{DomainError, Fact, Id, Minute, Snapshot, World};
 
+mod index;
+pub(crate) use index::{Candidates, ConditionIndex};
+
 pub(super) const RANDOM_VERSION: u32 = 1;
 
 /// 组合条件允许的最大嵌套深度。

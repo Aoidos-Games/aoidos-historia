@@ -78,6 +78,11 @@ impl ContextTracker {
         self.changed_relationships.push(id.clone());
     }
 
+    /// 每次求值后清空变更，应用本事件的全部命令后这里恰好是本轮条件依赖的写入键。
+    pub(crate) fn pending(&self) -> (&[Id], &[Id]) {
+        (&self.changed_facts, &self.changed_relationships)
+    }
+
     /// 回滚时更换版本身份并丢弃尚未交付的变更。
     pub(crate) fn invalidate(&mut self) {
         self.revision = ContextRevision::default();

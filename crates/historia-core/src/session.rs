@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::model::DeclarationView;
 use crate::rules::ContextTracker;
+use crate::triggers::ConditionIndex;
 use crate::{
     ApplyError, ChoiceInstance, DomainError, Event, Fact, Id, Intent, Minute, Phase, Rules,
     Snapshot, TraceStep, TriggerRules, World,
@@ -43,6 +44,7 @@ struct Declarations {
     choices: BTreeMap<Id, BTreeSet<Id>>,
     messages: BTreeSet<String>,
     triggers: TriggerRules,
+    conditions: ConditionIndex,
 }
 
 /// 当前待选操作的事件和安排该事件的来源。
@@ -60,6 +62,8 @@ struct State {
     next_choice: ChoiceInstance,
     choice_origin: Option<ChoiceOrigin>,
     triggered: BTreeSet<Id>,
+    // 上次实际检查条件的分钟。仅时钟空转时保留原值。
+    checked_at: Option<Minute>,
     random: u64,
 }
 
@@ -97,6 +101,7 @@ impl Session {
                 events: world.events,
                 choices: world.choices,
                 messages: world.messages,
+                conditions: ConditionIndex::new(&triggers.conditional),
                 triggers,
             },
             state: State {
@@ -112,6 +117,7 @@ impl Session {
                 next_choice: ChoiceInstance(1),
                 choice_origin: None,
                 triggered: BTreeSet::new(),
+                checked_at: None,
                 random: seed,
             },
         };

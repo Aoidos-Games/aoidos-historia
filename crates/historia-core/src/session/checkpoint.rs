@@ -154,6 +154,8 @@ impl Session {
             next_choice: checkpoint.next_choice,
             choice_origin: checkpoint.choice_origin.map(ChoiceOrigin::from),
             triggered: checkpoint.triggered,
+            // 检查点可能在无事件的分钟保存。首次事件须覆盖恢复时已满足的条件。
+            checked_at: None,
             random: checkpoint.rng.map_or(0, |rng| rng.state),
         };
         Ok(session)
