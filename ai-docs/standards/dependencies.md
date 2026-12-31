@@ -20,7 +20,7 @@
 
 `historia-bevy` 通过 `aoidos-platform/crash-reporting` 复用 `yuki-platform` 的[进程级崩溃处理器](../architecture/foundation/diagnostics.md#原生崩溃日志)。仅桌面包声明此 feature，Unix 复用已锁定的 `libc 0.2.191`，Windows 不增加系统库包。其他产品 crate 无需直接启用。
 
-`xtask` 使用 `serde_json` 的默认 `std` 支持读取 Cargo 和 LLVM 元数据。工程调度与暂存目录复用 Apache-2.0 的 `yuki-xtask`、`yuki-platform`。工具供给额外开启 `yuki-xtask/download`，用关闭默认 feature 的 `sha2` 校验下载和工具二进制。CI 的 [sccache](ci.md#rust-编译缓存)由共享 Action 供给，不要求开发者安装。
+`xtask` 使用 `serde_json` 的默认 `std` 支持读取 Cargo 和 LLVM 元数据。工程调度与暂存目录复用 Apache-2.0 的 `yuki-xtask`、`yuki-platform`。工具供给额外开启 `yuki-xtask/download`，用关闭默认 feature 的 `sha2` 校验下载和工具二进制。打包工具额外开启 `yuki-platform/file-publication`，用同一文件系统上的无覆盖重命名提交[桌面便携包](desktop-packaging.md)。工具复用锁定的 `rustix 1.1.6`（Linux 和 macOS）与 `windows-sys 0.61.2`（Windows），默认游戏依赖树保持不变。CI 的 [sccache](ci.md#rust-编译缓存)由共享 Action 供给，不要求开发者安装。
 
 [模拟规模基准](../benchmark/scenario/simulation-scale.md)由 `xtask` 直接依赖 `historia-core/checkpoint-serde`，复用领域 DTO 和已锁定的 `serde_json`。仅工程工具使用 Apache-2.0 的 [`yuki-perf`](https://github.com/Yuki-Nagori/yuki-kit/tree/062d71e5af5fd088141829ed5a54e9a0571c85ff/crates/yuki-perf)，它只依赖标准库，无额外 feature。作用域计时和预热批次复用该库，单次意图分位数沿用本仓 `Instant` 样本。
 

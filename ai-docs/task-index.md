@@ -35,7 +35,7 @@
 | 011 | [事件触发与事件链](task/011-event-triggers-and-chains.md) | `implemented` | 003、004 | 可介入或旁观的定时事件、条件触发、加权随机抽取及可确定复验的剧本范例 |
 | 012 | [工坊调试控制台与文件监听](task/012-workshop-debug-console.md) | `implemented` | 005 | 工坊内查看试玩事件、命令、回滚和包校验结果，手写包保存后自动校验 |
 | 013 | [无窗口剧本试跑](task/013-headless-scenario-runs.md) | `done` | 011 | 用固定种子和选择序列跑出可复现的事件顺序与结局，支持作者本机和 CI 验证 |
-| 014 | [桌面打包与受控发布](task/014-desktop-release-delivery.md) | `ready` | 006 | 三平台便携包、下载产物验收、审核后发布及失败重试 |
+| 014 | [桌面打包与受控发布](task/014-desktop-release-delivery.md) | `in-progress` | 006 | 本机打包见 044，三平台演练、下载产物验收、审核后发布及失败重试 |
 | 015 | [分阶段剧本性能基准](task/015-scenario-performance-baseline.md) | `done` | 011、013 | 同一内置包的校验、Luau VM 装配与两条固定事件链的可复验耗时 |
 | 016 | [可复用引擎边界与工坊隔离](task/016-reusable-engine-boundaries.md) | `done` | 002、005、012 | 纯 Rust 会话宿主、显式启用的独立工坊、依赖门禁与拆仓路线（合入 PR #37） |
 | 017 | [桌面本地化、诊断与用户配置](task/017-desktop-localization-and-configuration.md) | `implemented` | 008、016 | 工坊三语、错误与字体策略、存档兼容文档、统一日志和配置 |
@@ -65,3 +65,4 @@
 | 041 | [Luau 只读上下文增量同步](task/041-luau-context-cache.md) | `done` | 040 | 同一 VM 复用有连续版本的普通表，验证回滚、跨会话与恢复 |
 | 042 | [单线程条件规则索引](task/042-conditional-trigger-index.md) | `done` | 041 | 按写入键和时间边界筛选，验证声明顺序、失败重试与恢复成本 |
 | 043 | [专用模拟线程](task/043-simulation-thread.md) | `done` | 038、042 | 独占会话与 VM，隔离会话代际，复验时钟、存读档及试玩 |
+| 044 | [桌面便携包与交付清单](task/044-desktop-package.md) | `done` | 006、043 | 本机 release 构建、许可归集、官方剧本校验和归档回读 |

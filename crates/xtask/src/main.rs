@@ -2,6 +2,7 @@
 
 mod checks;
 mod command;
+mod desktop_package;
 mod diagnostics;
 mod hooks;
 mod layering;
@@ -54,6 +55,7 @@ fn dispatch(arguments: &[OsString]) -> Result {
     if matches!(args.as_slice(), [] | ["--help" | "-h"]) {
         println!("{USAGE}");
         println!("{}", scenario_run::USAGE);
+        println!("{}", desktop_package::USAGE);
         return Ok(());
     }
 
@@ -75,6 +77,7 @@ fn dispatch(arguments: &[OsString]) -> Result {
             "coverage" if rest.is_empty() => diagnostics::coverage(&project),
             "luau-coverage" if rest.is_empty() => luau_coverage::run(&project),
             "performance" => performance::run(&project, rest),
+            "historia-package" => desktop_package::run(&project, rest),
             "dependency-audit" if rest.is_empty() => diagnostics::dependency_audit(&project),
             "hooks" if rest == ["install"] => hooks::install(&project),
             "test-plan" => test_scope::print_plan(&project, rest),
