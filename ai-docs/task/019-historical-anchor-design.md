@@ -19,7 +19,7 @@
 | G4 ID 字符、G5 ID 事实引用 | 沿用现有包 ID 和引用校验。[包格式](../architecture/scenarios/package-format.md) |
 | G6 人物状态、G7 数值效果 | [人物模型](../architecture/simulation/people-and-world.md)规划由声明生成事实。API v4 已交付整数事实增减命令 `AdjustFact`。[脚本协议](../architecture/scenarios/script-api.md) |
 | G8 阵营、G9 跨章节状态 | 暂不建阵营实体。采用[单局连续会话](../architecture/product/continuous-session.md)，无需章节间搬运状态。 |
-| G10 日历、G11 第一人称动作 | 日历和动作适配落在呈现边界，首片使用桌面叙事入口。[呈现边界](../architecture/simulation/anchors.md#与呈现的边界) · [第一人称灰盒](../architecture/application/graybox.md) |
+| G10 日历、G11 第一人称动作 | [历法与叙事文本](../architecture/i18n/narrative.md)归呈现与存档设计。[行动入口](../architecture/simulation/player-actions.md)由适配器提交，会话校验。首片使用桌面叙事入口。 |
 | G12 当前分钟、G15 声明与验证 | 沿用并验证现有 Luau 事件和命令类型。[脚本协议](../architecture/scenarios/script-api.md) |
 | G13 版本门控、G14 工坊保留 | 由包加载与工坊发布契约处理。[锚点文件](../architecture/scenarios/package-format.md#历史锚点) · [工坊契约](../architecture/scenarios/workshop.md) |
 

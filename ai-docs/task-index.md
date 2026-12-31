@@ -55,3 +55,4 @@
 | 031 | [单局、空间与结局设计](task/031-continuous-session-design.md) | `done` | 020、030 | 一个剧本一局、地图与场景装配、结局选择及恢复边界 |
 | 032 | [玩家行动与到场资格设计](task/032-player-actions-design.md) | `done` | 031 | 动作与时钟分离、会话校验、跨地图移动与复验边界 |
 | 033 | [人物与世界模型设计](task/033-people-and-world-design.md) | `done` | 030、031、032 | 声明生成事实、单向关系与地点日程的实施范围 |
+| 034 | [历法、纪事与对话设计](task/034-narrative-dates-design.md) | `done` | 030、031、033 | 历法门槛、纪事参数、静态对话、三语术语与史料边界 |

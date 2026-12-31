@@ -4,6 +4,6 @@
 
 包加载阶段已实现多语言词表校验：词条可重排或重复使用命名参数（`{name}`），校验器检查同一词条各语言引用的命名参数集合是否一致，完整句子由词表提供。
 
-当前领域记录 `Moment`（及 `RecordMoment` 命令）仅记录 `{ minute, key }`，尚未携带结构化参数。由 `Moment` / `RecordMoment` 携带结构化参数（例如 `event.letter-arrived` 带 `person_id`）属于规划能力。出现复数、语法性别或复杂日期需求时，再按实际语言选择成熟格式化库。
+目前 `RecordMoment` 命令仅传 `key`，Rust 以当前分钟和该键生成 `Moment { minute, key }`。传入并保存类型化参数的安排见[纪事与存读档](narrative.md#纪事与存读档)。出现复数、语法性别或复杂日期需求时，再按实际语言选择成熟格式化库。
 
 游玩中切换语言不改写会话快照。界面按当前语言重新解析同一批词条键，刷新当前事件与既有纪事。[界面投影](../application/presentation.md)

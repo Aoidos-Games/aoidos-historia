@@ -7,7 +7,7 @@
 - 第一方脚本使用 `.luau`、`--!strict` 和清楚的回调类型。StyLua 以 `Luau` 方言运行，Luau LSP CLI 使用 standard 平台。二者从仓库锁定工具执行；CI 使用与运行时 API 一致的 `.d.luau`。校验自定义定义文件、声明与真实绑定、源文件扩展和入口回调。允许外部剧本使用的 API 以 Rust 协议为准。[Luau 类型检查](https://luau.org/typecheck/)、[StyLua 配置](https://github.com/JohnnyMorganz/StyLua#configuring-runtime-syntax-selection)、[Luau LSP](https://github.com/JohnnyMorganz/luau-lsp)
 - 用具名 `type` 描述请求、只读上下文和返回值。多个事件或命令以字面量标签区分，使用类型收窄后访问特有字段。可选字段明确缺省含义，用小范围类型注解表达真正的联合与可选结构。[Luau 类型系统](https://luau.org/typecheck/)
 - 影响结果的遍历使用稳定序列，ID、模拟分钟和数值范围按领域规则处理。Luau 回调以输入事件和快照为依据，通过命令表达状态变化。函数、协程和哈希表迭代顺序不作为故事进度。
-- 剧本用稳定 ID 引用人物、选择和来源。把本地化词条键和类型化参数交还 Rust，文本组装由显示层完成。脚本诊断可以打印开发信息，玩家可见诊断走宿主翻译键和上下文。
+- 剧本用稳定 ID 引用人物、选择和来源。当前 `RecordMoment` 只向 Rust 提交词条键，文本由显示层组装。请勿向该命令添加尚未启用的[纪事参数](../architecture/i18n/narrative.md#纪事与存读档)。脚本诊断可以打印开发信息，玩家可见诊断走宿主翻译键和上下文。
 
 ## 宿主侧
 
