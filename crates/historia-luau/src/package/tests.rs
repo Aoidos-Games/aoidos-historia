@@ -646,38 +646,47 @@ entry = "scenes/letter/main.luau"
 }
 
 #[test]
-fn rejects_legacy_flat_schema_1_with_migration_guidance() {
-    let scratch = Staging::create(&std::env::temp_dir(), "historia package test")
-        .expect("create test directory");
-    let root = scratch.path().join("legacy-flat");
-    fs::create_dir(&root).expect("create package directory");
-    fs::write(
-        root.join(MANIFEST_FILE),
-        r#"
-id = "legacy-flat"
-version = "0.1.0"
-schema_version = 1
-api_version = 1
-default_locale = "en"
-title_key = "scene.title"
-entry = "main.luau"
-"#,
-    )
-    .expect("write legacy flat manifest");
-
-    let error = load(&root).expect_err("legacy flat schema_version = 1 should fail");
+fn older_schema_takes_precedence_over_missing_manifest_fields() {
+    let result = Manifest::parse(MANIFEST_FILE.into(), "schema_version = 1");
     assert!(matches!(
-        &error,
-        PackageError::Version {
+        result,
+        Err(PackageError::Version {
             field: "schema_version",
             found: 1,
-            supported: 2,
+            supported: SCHEMA_VERSION,
             path,
-        } if path.ends_with(MANIFEST_FILE)
+        }) if path.ends_with(MANIFEST_FILE)
     ));
-    let message = error.to_string();
-    assert!(
-        message.contains("schema_version = 2") && message.contains("scenes/<id>/"),
-        "expected migration guidance, got: {message}"
+}
+
+#[test]
+fn schema_migration_guidance_is_limited_to_older_schema_versions() {
+    let version_error = |field, found, supported| PackageError::Version {
+        path: PathBuf::from(MANIFEST_FILE),
+        field,
+        found,
+        supported,
+    };
+    let guide = concat!(
+        "https://github.com/Aoidos-Games/aoidos-historia/blob/main/",
+        "ai-docs/architecture/scenarios/package-format.md#旧包迁移"
     );
+
+    for (found, supported) in [(1, 3), (2, 3)] {
+        let error = version_error("schema_version", found, supported);
+        assert_eq!(error.schema_migration_guide(), Some(guide));
+        let message = error.to_string();
+        assert!(message.contains(&format!("schema_version {found}, expected {supported}")));
+        assert!(message.contains(&format!("schema_version = {supported}")));
+        assert!(message.contains(guide));
+    }
+
+    for error in [
+        version_error("schema_version", 4, 3),
+        version_error("schema_version", 3, 3),
+        version_error("api_version", 1, 3),
+    ] {
+        assert_eq!(error.schema_migration_guide(), None);
+        assert!(!error.to_string().contains(guide));
+    }
 }

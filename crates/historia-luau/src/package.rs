@@ -231,19 +231,18 @@ impl fmt::Display for PackageError {
                 found,
                 supported,
             } => {
-                if *field == "schema_version" && *found == 1 && *supported == 2 {
+                write!(
+                    formatter,
+                    "{}: unsupported {field} {found}, expected {supported}",
+                    path.display()
+                )?;
+                if let Some(guide) = self.schema_migration_guide() {
                     write!(
                         formatter,
-                        "{}: unsupported schema_version 1, expected 2 (migrate flat package to schema_version = 2 with default_scene, [[scenes]], and scenes/<id>/ directories)",
-                        path.display()
-                    )
-                } else {
-                    write!(
-                        formatter,
-                        "{}: unsupported {field} {found}, expected {supported}",
-                        path.display()
-                    )
+                        ". Migrate the package to schema_version = {supported} using {guide}"
+                    )?;
                 }
+                Ok(())
             }
             Self::Invalid { path, detail } => write!(formatter, "{}: {detail}", path.display()),
             Self::Domain { path, source } => write!(formatter, "{}: {source}", path.display()),
@@ -259,6 +258,24 @@ impl fmt::Display for PackageError {
                 path.display(),
                 other.display()
             ),
+        }
+    }
+}
+
+impl PackageError {
+    /// 仅对较旧的包格式返回迁移指南网址，安装版也能定位文档。
+    pub fn schema_migration_guide(&self) -> Option<&'static str> {
+        match self {
+            Self::Version {
+                field: "schema_version",
+                found,
+                supported,
+                ..
+            } if found < supported => Some(concat!(
+                "https://github.com/Aoidos-Games/aoidos-historia/blob/main/",
+                "ai-docs/architecture/scenarios/package-format.md#旧包迁移"
+            )),
+            _ => None,
         }
     }
 }

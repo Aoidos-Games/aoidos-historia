@@ -33,11 +33,26 @@ verification/
 
 `scenario.toml` 使用 `id`、`version`、`schema_version`、`api_version`、`default_locale`、`title_key`、`default_scene` 和 `[[scenes]]`。每个场景声明 `id`、`title_key` 和 `entry`。包级 `title_key` 须是合法词条键；菜单标题使用各场景自己的 `title_key`。`world.toml` 使用 `protagonist` 与 `people` 声明人物，`events` 声明事件 ID，`[facts]` 记录初始值，`[relationships]` 记录主角对人物的初始关系，`[choices]` 把选择 ID 映射到可用选项，`[[schedule]]` 按 `event` 和 `minute` 描述初始排程。词表文件使用 `[messages]` 表。场景默认词表必须包含该场景标题的 `title_key`、每个选择的 `choice.<ID>` 和每个选项的 `option.<ID>`。
 
-`schema_version` 版本化数据格式（当前场景目录布局为 `schema_version = 2`；读取旧平铺格式的 `schema_version = 1` 时返回版本诊断并提示迁移到 `scenes/<id>/` 布局），`api_version` 版本化宿主与脚本的交互，内容版本识别作者发布。包 ID、场景 ID 和局部 ID 使用稳定 ASCII 标识。场景 ID 在包内唯一，`default_scene` 必须指向已声明的场景。未指定场景时加载 `default_scene`。语言文件名与 `default_locale` 按[语言选择与回退](../i18n/language-resolution.md)规范化，并保留所有子标签。多个文件解析到同一语言时拒绝该场景加载。工坊重新发布时保留场景目录内现有词表文件名。包路径相对包根，由宿主规范化并确认仍在包内，报告重复 ID、无效引用、不兼容版本和路径错误。安装集合中同一包 ID 可以有多个已发布版本。同一包 ID、版本和场景出现多份时，这些副本都从可选列表移除；同一包的其他场景仍可选择。内容摘要覆盖 `scenario.toml` 与本次加载场景的受管文件，因此同一包的两个场景摘要不同。存档按[兼容性规则](../storage/lifecycle.md)恢复。
+`schema_version` 标识包格式，当前只接受场景目录布局的版本 2。`api_version` 标识宿主与脚本的交互协议，`version` 标识作者发布的内容版本。后续变更见[下一次包与存档升级](version-plan.md)。
+
+包 ID、场景 ID 和局部 ID 使用稳定 ASCII 标识。场景 ID 在包内唯一，`default_scene` 必须指向已声明的场景。未指定场景时加载 `default_scene`。语言文件名与 `default_locale` 按[语言选择与回退](../i18n/language-resolution.md)规范化，并保留所有子标签。多个文件解析到同一语言时拒绝该场景加载。工坊重新发布时保留场景目录内现有词表文件名。包路径相对包根，由宿主规范化并确认仍在包内，报告重复 ID、无效引用、不兼容版本和路径错误。安装集合中同一包 ID 可以有多个已发布版本。同一包 ID、版本和场景出现多份时，这些副本都从可选列表移除；同一包的其他场景仍可选择。内容摘要覆盖 `scenario.toml` 与本次加载场景的受管文件，因此同一包的两个场景摘要不同。存档按[兼容性规则](../storage/lifecycle.md)恢复。
 
 清单、世界数据、入口源码、锚点、布局和每份词表都必须是 UTF-8 文件，单个文件上限为 1 MiB。超出上限的诊断携带文件路径。内容摘要按受管文件的原始 UTF-8 字节计算，不做换行规范化（仓库通过 `.gitattributes` 将 `*.toml` 与 `*.luau` 固定为 LF；若需按规范化换行计算摘要，随下一次破坏性格式升级变更）。
 
 布局的素材 ID 为 `Building`、`Tree`、`Wall`、`Boat`。零起点坐标范围为 `0 ≤ x < 8` 和 `0 ≤ y < 6`，每格最多一个物件。无布局或空布局的场景可以照常游玩。可选的 `editor_schema` 标记工坊故事模板版本。运行时兼容仍由 `schema_version` 与 `api_version` 决定。[工坊契约](workshop.md)
+
+## 旧包迁移
+
+清单的 `schema_version` 低于宿主支持的版本时，命令行和桌面诊断会给出目标版本及本节的公开网址。更高版本的包应使用匹配的宿主。单独的 `api_version` 错误需要核对脚本协议。
+
+从格式 1 迁移到格式 2 时，先复制原包，检查副本的 `scenario.toml`。旧包有两种布局。
+
+- **已有场景目录**。清单已有 `default_scene` 和 `[[scenes]]`，入口在各自的 `scenes/<id>/` 下。保留所有场景 ID、声明、目录和原默认场景，只在副本中把 `schema_version` 改为 2，再做下方校验。
+- **平铺目录**。入口由顶层 `entry` 指定。为原故事选择稳定的场景 ID，例如 `main`，把 `world.toml`、入口脚本、`locales/` 以及已有的锚点和布局文件移至 `scenes/<id>/`。在包根清单中设置 `schema_version = 2` 和 `default_scene = "main"`，移除原来的顶层 `entry`。添加 `[[scenes]]`，填写 `id = "main"`、场景标题的 `title_key` 和相对包根的 `entry = "scenes/main/main.luau"`。入口文件名与场景 ID 按实际替换。
+
+两种布局都保留包级标题键、默认语言及与脚本匹配的 API 版本。在仓库根目录运行 `cargo scenario check <副本路径>` 校验所有场景，核对默认语言词表、入口和场景标题。可参考[验证包清单](../../../scenarios/verification/scenario.toml)。失败时保留原包，按诊断修正副本后重试。
+
+迁移会改变内容摘要。请保留与旧存档匹配的包和程序，按[存档兼容规则](../storage/lifecycle.md#版本与显式恢复)处理旧档。
 
 ## 条件规则与随机池
 

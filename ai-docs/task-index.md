@@ -51,3 +51,4 @@
 | 027 | [统一基础库版本与优化场景装配](task/027-kit-alignment-and-scene-loading.md) | `implemented` | 015、022、026 | 统一直接和传递来源，复用测试暂存目录、批量清单和同源 Luau 字节码 |
 | 028 | [恢复 Windows 桌面覆盖率并校验工作区完整性](task/028-workspace-coverage.md) | `implemented` | 027 | 直接插桩桌面测试，防止漏计整个工作区成员 |
 | 029 | [显式恢复不兼容或损坏的存档槽位](task/029-save-slot-recovery.md) | `implemented` | 004、025 | 三语状态、二次确认、原文件归档与直接覆盖 |
+| 030 | [统一下次升级计划和旧包迁移指引](task/030-package-version-plan.md) | `done` | 025、029 | 分批合入、最后切换，旧包按实际目标版本提示迁移 |
