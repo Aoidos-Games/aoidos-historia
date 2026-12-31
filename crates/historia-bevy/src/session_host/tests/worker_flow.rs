@@ -5,12 +5,8 @@ use super::*;
 #[cfg(not(miri))]
 mod performance;
 
-fn catalog() -> PathBuf {
-    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenarios"))
-}
-
 fn opened(scene: &str) -> Result<Host, Box<dyn Error>> {
-    let mut host = Host::new(LocalScenarios::new(Some(catalog())), "en".to_owned(), false);
+    let mut host = fixture_host("en");
     open_and_wait(&mut host, &catalog().join("verification"), scene)?;
     Ok(host)
 }
@@ -63,7 +59,7 @@ fn clock_rechecks_the_phase_before_accepting_a_delayed_jump() -> Result<(), Box<
 #[cfg(feature = "workshop")]
 #[test]
 fn canceling_a_preview_restores_the_editor_without_starting_a_run() -> Result<(), Box<dyn Error>> {
-    let mut host = Host::new(LocalScenarios::new(None), "en".to_owned(), false);
+    let mut host = fixture_host("en");
     let scenario = Arc::new(load(&catalog().join("verification"))?);
     let seed = host.seed;
     assert_eq!(
@@ -74,7 +70,7 @@ fn canceling_a_preview_restores_the_editor_without_starting_a_run() -> Result<()
         host.handle(&Action::Cancel, Page::Loading),
         Some(Page::Workshop)
     );
-    assert_eq!(finish_loading(&mut host)?, None);
+    assert_eq!(wait_for_operation(&mut host)?, None);
     assert_eq!(host.preview_console_open(), None);
     assert_eq!(host.seed, seed);
     assert!(host.active.is_none());
@@ -119,11 +115,15 @@ fn deferred_save_inspects_the_slot_then_saves_the_committed_minute() -> Result<(
     host.advance_clock(Duration::from_secs(6));
     host.handle(&Action::InspectSave(Slot::One), Page::InSession);
     host.handle(&Action::InspectSave(Slot::Two), Page::InSession);
-    assert!(host.pending.is_none());
+    assert!(host.operation.idle(), "自动推进提交前不应提前检查槽位");
     host.wait_for_simulation()?;
+    assert!(
+        matches!(host.operation, Operation::Inspecting(_)),
+        "提交后才开始检查首个槽位"
+    );
     wait_for_host(&mut host, Page::InSession)?;
     assert_eq!(
-        host.save.confirmation.as_ref().map(|confirm| confirm.slot),
+        host.operation.confirmation().map(|confirm| confirm.slot),
         Some(Slot::One)
     );
     let storage = Storage::new(directory.path().to_path_buf());
@@ -134,6 +134,80 @@ fn deferred_save_inspects_the_slot_then_saves_the_committed_minute() -> Result<(
     let saved = storage.load(Slot::One)?.ok_or("确认后没有存档")?;
     assert_eq!(saved.checkpoint.snapshot.minute, Minute(1));
     assert_eq!(saved.checkpoint, host.test_checkpoint()?);
+    assert!(storage.load(Slot::Two)?.is_none());
+    Ok(())
+}
+
+#[test]
+fn save_write_owns_the_operation_until_one_commit_and_blocks_session_input()
+-> Result<(), Box<dyn Error>> {
+    let directory = Staging::create(&std::env::temp_dir(), "historia-save-operation")?;
+    let mut host = opened("ferry")?;
+    host.set_save_directory(directory.path().to_path_buf());
+
+    host.handle(&Action::InspectSave(Slot::One), Page::InSession);
+    assert!(matches!(host.operation, Operation::Inspecting(_)));
+    let revision = host.revision();
+    host.handle(&Action::Cancel, Page::Loading);
+    host.handle(&Action::CancelSave, Page::InSession);
+    host.handle(&Action::ConfirmSave, Page::InSession);
+    host.handle(&Action::InspectSave(Slot::Two), Page::InSession);
+    assert_eq!(host.handle(&Action::Exit, Page::InSession), None);
+    host.advance_clock(Duration::from_secs(60));
+    assert_eq!(host.revision(), revision);
+    assert!(matches!(host.operation, Operation::Inspecting(_)));
+    assert_eq!(host.visible_minute(), Some(Minute(0)));
+    wait_for_host(&mut host, Page::InSession)?;
+    assert_eq!(
+        host.operation.confirmation().map(|save| save.slot),
+        Some(Slot::One)
+    );
+
+    // 等待确认时不允许用另一目录替换已经检查过的槽位。
+    let other = directory.path().join("other");
+    host.set_save_directory(other.clone());
+    let checkpoint = host.test_checkpoint()?;
+    host.handle(&Action::ConfirmSave, Page::InSession);
+    assert!(matches!(host.operation, Operation::Writing(_)));
+    assert_eq!(host.handle(&Action::Cancel, Page::Loading), None);
+    let revision = host.revision();
+    let visible = host.visible_minute();
+
+    host.handle(&Action::CancelSave, Page::InSession);
+    host.handle(&Action::ConfirmSave, Page::InSession);
+    assert_eq!(host.handle(&Action::Exit, Page::InSession), None);
+    host.advance_clock(Duration::from_secs(60));
+    assert!(
+        matches!(host.operation, Operation::Writing(_)),
+        "无效输入不能替换正在运行的写入"
+    );
+    assert_eq!(
+        host.revision(),
+        revision,
+        "忙碌操作期间输入不能推进会话修订"
+    );
+    assert_eq!(host.visible_minute(), visible, "忙碌操作期间时间不能推进");
+    assert!(host.active.is_some(), "忙碌操作期间退出不能丢弃会话");
+
+    wait_for_host(&mut host, Page::InSession)?;
+    assert!(host.operation.idle());
+    let storage = Storage::new(directory.path().to_path_buf());
+    let saved = storage.load(Slot::One)?.ok_or("确认后没有存档")?;
+    assert_eq!(saved.checkpoint, checkpoint);
+    assert_eq!(
+        host.save.notice,
+        Some(SaveNotice {
+            slot: Slot::One,
+            archive: None
+        })
+    );
+    let db = rusqlite::Connection::open_with_flags(
+        directory.path().join("slot-1.sqlite3"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    let revision: i64 = db.query_row("SELECT revision FROM save_meta", [], |row| row.get(0))?;
+    assert_eq!(revision, 1, "重复的确认动作只能提交一个修订");
+    assert!(!other.exists());
     assert!(storage.load(Slot::Two)?.is_none());
     Ok(())
 }
@@ -152,13 +226,13 @@ fn restore(
 
 #[test]
 fn invalid_restore_does_not_publish_a_partial_session() -> Result<(), Box<dyn Error>> {
-    let mut host = Host::new(LocalScenarios::new(Some(catalog())), "en".to_owned(), false);
+    let mut host = fixture_host("en");
     let scenario = Arc::new(load(&catalog().join("verification"))?);
     let mut checkpoint = scenario.new_session(7)?.checkpoint();
     checkpoint.next_sequence = 0;
     let launch = restore(scenario, checkpoint)?;
     host.start_session(move || Ok(launch))?;
-    assert_eq!(finish_loading(&mut host)?, Some(Page::Menu));
+    assert_eq!(wait_for_operation(&mut host)?, Some(Page::Menu));
     assert!(host.active.is_none());
     assert!(
         host.error
@@ -174,7 +248,7 @@ fn invalid_restore_does_not_publish_a_partial_session() -> Result<(), Box<dyn Er
 #[test]
 fn history_pages_are_bounded_and_do_not_change_the_restored_session() -> Result<(), Box<dyn Error>>
 {
-    let mut host = Host::new(LocalScenarios::new(Some(catalog())), "en".to_owned(), false);
+    let mut host = fixture_host("en");
     let scenario = Arc::new(load(&catalog().join("verification"))?);
     let mut checkpoint = scenario.new_session(7)?.checkpoint();
     let key = scenario
@@ -292,25 +366,10 @@ fn clock_debt_survives_pause_but_choice_discards_the_rest() -> Result<(), Box<dy
     Ok(())
 }
 
-fn finish_loading(host: &mut Host) -> Result<Option<Page>, Box<dyn Error>> {
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while host.pending.is_some() {
-        let page = host.finish_pending();
-        if page.is_some() || host.pending.is_none() {
-            return Ok(page);
-        }
-        if std::time::Instant::now() >= deadline {
-            return Err("后台会话未按期完成装配".into());
-        }
-        std::thread::yield_now();
-    }
-    Err("没有待接收的启动结果".into())
-}
-
 #[test]
 fn canceling_a_real_start_preserves_the_seed_and_allows_a_new_generation()
 -> Result<(), Box<dyn Error>> {
-    let mut host = Host::new(LocalScenarios::new(Some(catalog())), "en".to_owned(), false);
+    let mut host = fixture_host("en");
     let seed = host.seed;
     let path = catalog().join("verification");
     let (tx, rx) = mpsc::sync_channel(1);
@@ -347,9 +406,9 @@ fn canceling_a_real_start_preserves_the_seed_and_allows_a_new_generation()
         host.handle(&Action::Cancel, Page::Loading),
         Some(Page::Menu)
     );
-    assert!(host.pending.is_some());
+    assert!(host.operation.waiting());
     release.send(())?;
-    assert_eq!(finish_loading(&mut host)?, None);
+    assert_eq!(wait_for_operation(&mut host)?, None);
     assert!(host.active.is_none());
     assert_eq!(host.seed, seed);
     open_and_wait(&mut host, &catalog().join("verification"), "letter")?;
@@ -364,7 +423,7 @@ fn failing_clock_batch_keeps_completed_minutes_and_renders_current_locale()
         env!("CARGO_MANIFEST_DIR"),
         "/../../tests/luau/fixtures/positive/packages/rollback"
     ));
-    let mut host = Host::new(LocalScenarios::new(None), "zh-Hant".to_owned(), false);
+    let mut host = fixture_host("zh-Hant");
     #[cfg(feature = "workshop")]
     host.preview_prepared(Arc::new(load(&path)?), true)?;
     #[cfg(not(feature = "workshop"))]

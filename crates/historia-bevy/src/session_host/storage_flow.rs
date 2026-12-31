@@ -1,6 +1,6 @@
 //! 后台读写槽位，只有精确匹配的剧本通过校验后才发布恢复后的会话。
 
-use super::{Action, Host, Launch, Loaded, UiLocale};
+use super::{Action, Host, Launch, Operation, SaveNotice, UiLocale};
 use crate::navigation::Page;
 use crate::scenario_source::LocalScenarios;
 use crate::storage::{
@@ -10,57 +10,77 @@ use historia_luau::{PackageError, Scenario, load_scene};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+pub(super) struct Saved {
+    notice: SaveNotice,
+    summary: SaveSummary,
+}
+
 pub(super) struct SaveConfirmation {
     pub slot: Slot,
     pub target: SaveTarget,
-    pub mode: Option<RecoveryMode>,
+    mode: Option<RecoveryMode>,
 }
 
 impl SaveConfirmation {
-    /// 选择恢复方式和最终确认是两个独立动作。此前界面遗留的按钮不能跳过其中一步。
-    pub(super) fn accepts(&self, action: &Action) -> bool {
-        matches!(
-            (&self.target, self.mode, action),
-            (_, _, Action::CancelSave)
-                | (SaveTarget::Ordinary { .. }, None, Action::ConfirmSave)
-                | (SaveTarget::Recovery(_), None, Action::SelectRecovery(_))
-                | (SaveTarget::Recovery(_), Some(_), Action::ConfirmSave)
-        )
+    pub(super) fn mode(&self) -> Option<RecoveryMode> {
+        self.mode
     }
 }
 
 impl Host {
+    /// 恢复需要先选择方式，再确认一次。错误阶段的动作不消费本次检查结果。
+    pub(super) fn respond_to_save(&mut self, action: &Action) -> Option<Result<(), String>> {
+        let Operation::Confirming(confirmation) = &mut self.operation else {
+            return None;
+        };
+        match (&confirmation.target, confirmation.mode, action) {
+            (_, _, Action::CancelSave) => {
+                self.operation = Operation::Idle;
+                Some(Ok(()))
+            }
+            (SaveTarget::Recovery(_), None, Action::SelectRecovery(mode)) => {
+                confirmation.mode = Some(*mode);
+                Some(Ok(()))
+            }
+            (SaveTarget::Ordinary { .. }, None, Action::ConfirmSave)
+            | (SaveTarget::Recovery(_), Some(_), Action::ConfirmSave) => {
+                let Operation::Confirming(confirmation) = std::mem::take(&mut self.operation)
+                else {
+                    return None;
+                };
+                Some(self.confirm_save(*confirmation))
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn inspect_slot(&mut self, slot: Slot) -> Result<(), String> {
         let locale = self.ui_locale();
         if self.is_preview() || self.active.is_none() {
             return Err(locale.cannot_save_session_error());
         }
         let storage = self.storage()?;
-        self.save.clear_session();
-        self.spawn(move || {
+        self.save.notice = None;
+        self.operation = Operation::inspect(locale, move || {
             let target = storage
                 .inspect(slot)
                 .map_err(|error| locale.storage_error(&error))?;
-            Ok(Loaded::SaveInspected(SaveConfirmation {
+            Ok(SaveConfirmation {
                 slot,
                 target,
                 mode: None,
-            }))
-        })
+            })
+        })?;
+        Ok(())
     }
 
-    pub(super) fn confirm_save(&mut self) -> Result<(), String> {
+    fn confirm_save(&mut self, confirmation: SaveConfirmation) -> Result<(), String> {
         let locale = self.ui_locale();
         let storage = self.storage()?;
         let active = self
             .active
             .as_ref()
             .ok_or_else(|| locale.no_active_session_error())?;
-        let confirmation = self
-            .save
-            .confirmation
-            .take()
-            .ok_or_else(|| locale.no_pending_save_error())?;
         let slot = confirmation.slot;
         let (expected_revision, expected_file, recovery) = match confirmation.target {
             SaveTarget::Ordinary { previous, file } => {
@@ -82,7 +102,7 @@ impl Host {
             scene: active.scenario.scene_id.clone(),
             digest: active.scenario.content_digest().to_owned(),
         };
-        self.spawn(move || {
+        self.operation = Operation::write(locale, move || {
             let checkpoint = source
                 .request()
                 .map_err(|_| locale.simulation_stopped_error())?
@@ -105,12 +125,29 @@ impl Host {
                 None => storage.save(request).map(|summary| (summary, None)),
             }
             .map_err(|error| locale.storage_error(&error))?;
-            Ok(Loaded::Saved {
-                slot,
+            Ok(Saved {
+                notice: SaveNotice { slot, archive },
                 summary,
-                archive,
             })
-        })
+        })?;
+        Ok(())
+    }
+
+    pub(super) fn publish_saved(&mut self, Saved { notice, summary }: Saved) -> Page {
+        if let Some(active) = &mut self.active {
+            active.session_id = Some(summary.session_id.clone());
+        }
+        // 菜单保留最近一次扫描的结果，成功保存后只刷新刚提交的槽位。
+        if let Some((_, status)) = self
+            .save
+            .slots
+            .iter_mut()
+            .find(|(id, _)| *id == notice.slot)
+        {
+            *status = Ok(Some(summary));
+        }
+        self.save.notice = Some(notice);
+        Page::InSession
     }
 
     pub(super) fn restore_slot(&mut self, slot: Slot) -> Result<Page, String> {
