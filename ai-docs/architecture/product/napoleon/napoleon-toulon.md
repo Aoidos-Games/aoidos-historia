@@ -6,6 +6,8 @@
 
 ## 已确认的玩法
 
+下表区分整局的设计目标和叙事首片的现有操作。当前通过选项决定是否到场，自由走动只在[独立灰盒](../../application/graybox.md)中试验。
+
 | 议题 | 决定 |
 | --- | --- |
 | Q1 核心循环 | 日常可自由走动、交谈和阅读。关键节点出现明确抉择。 |
@@ -32,7 +34,9 @@
 
 ## 呈现与验收
 
-首片验收包括史实走向、三条主动偏离和刻意错过窗口的路径。土伦首片以缺席和接替为主。直接终止与恢复由独立虚构剧本验证。第一人称地点与近实时场景推进见[行动规划](../../simulation/player-actions.md)，[土伦专用演出](../../../task/037-toulon-presentation.md)尚未接入。[首片验证](../../../task/020-historical-anchor-runtime.md) · [第一人称灰盒](../../application/graybox.md) · [历史场景表现](../../application/historical-presentation.md)
+[首片回归](../../../../tests/rust/toulon_slice.rs)覆盖[九条路线](../../../../tests/rust/fixtures/toulon_routes.rs)，包括史实走向、次晨到场、主动偏离、缺席与接替。每个待选点都验证恢复后的轨迹。锚点直接终止等边界另用[虚构剧本](../../../../tests/rust/anchor_windows.rs)验证。
+
+第一人称到场见[行动规划](../../simulation/player-actions.md)。土伦目前使用通用占位布局，[专用演出与图层](../../application/historical-presentation.md)尚未接入。验证记录见[版本规划与土伦首片](../../../task-index.md#版本规划与土伦首片)。
 
 桌面可从剧本列表进入，也可从仓库根运行 `cargo run --locked -- --scenario scenarios/napoleon`。未指定场景时打开 `default_scene`。在两段剧情之间点击「推进到下一时间节点」，可越过空闲时间。以下命令可在无窗口环境复验史实走向。
 

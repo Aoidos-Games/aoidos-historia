@@ -24,7 +24,7 @@
 
 桌面交付清单由 `xtask` 直接复用已锁定的 `serde 1.0.230` 和 [`semver 1.0.28`](https://docs.rs/semver/1.0.28/semver/struct.Version.html)。前者沿用 `derive` 与默认 feature，按[严格字段契约](https://serde.rs/container-attrs.html#deny_unknown_fields)读写 JSON。后者使用默认 `std` 解析版本标签。两者均可按 MIT 或 Apache-2.0 使用，声明 MSRV 分别为 1.71 和 1.68，无新本机库。
 
-路径冲突比较使用 [`unicode-normalization 0.1.26`](https://github.com/unicode-rs/unicode-normalization/tree/16c9597b73ec5b6b8ed55f4249a5ac854892544c) 的 NFC 迭代器。Rust 标准库提供大小写转换。该库关闭默认 feature，复用锁定的 `tinyvec 1.13.3` 的 `alloc` 能力。声明 MSRV 为 1.36，许可为 `(MIT OR Apache-2.0) AND Unicode-3.0`，无新增本机依赖。[冷编译对照](../task/045-desktop-candidate-verification.md#结果与剩余项)中还测试了复用桌面排版依赖 ICU 的方案。选择独立 NFC 库可以减少通用工具需要编译的包。
+路径冲突比较使用 [`unicode-normalization 0.1.26`](https://github.com/unicode-rs/unicode-normalization/tree/16c9597b73ec5b6b8ed55f4249a5ac854892544c) 的 NFC 迭代器。Rust 标准库提供大小写转换。该库关闭默认 feature，复用锁定的 `tinyvec 1.13.3` 的 `alloc` 能力。声明 MSRV 为 1.36，许可为 `(MIT OR Apache-2.0) AND Unicode-3.0`，无新增本机依赖。与复用桌面排版依赖 ICU 相比，独立 NFC 库让通用工具需要编译的包更少。冷编译对照见[桌面交付与工程维护](../task-index.md#桌面交付与工程维护)中的离线复核记录。
 
 [模拟规模基准](../benchmark/scenario/simulation-scale.md)由 `xtask` 直接依赖 `historia-core/checkpoint-serde`，复用领域 DTO 和已锁定的 `serde_json`。仅工程工具使用 Apache-2.0 的 [`yuki-perf`](https://github.com/Yuki-Nagori/yuki-kit/tree/062d71e5af5fd088141829ed5a54e9a0571c85ff/crates/yuki-perf)，它只依赖标准库，无额外 feature。作用域计时和预热批次复用该库，单次意图分位数沿用本仓 `Instant` 样本。
 

@@ -57,7 +57,7 @@ cargo historia-package verify --dir "incoming/$TARGET" --source "$SOURCE" --tag 
 
 1. 单平台复核先比对外部提供的清单摘要，再核对候选类型、版本、提交、目标、文件结构、剧本声明和归档的文件头、字节数、SHA-256。保留 `build` 生成的原始 JSON 字节，包含键顺序和换行。字段重复、未知字段、路径冲突、缺少许可或非标准编码都会失败。单份 JSON 上限为 16 MiB。
 2. 确认产物来自可信构建后，在仓库外的独立新目录解包。复用上面的 `verify` 命令，追加 `--unpacked <解包父目录>`。它只接受一个指定名称的包目录，复核所有文件与清单的一致性，拒绝符号链接、Windows 重解析点和额外空目录。硬链接按普通文件核对当时的内容，不检查文件还有几个名称。Unix 宿主额外检查 Linux 和 macOS 程序的可执行位。Windows 无法核验该权限，需到目标平台复查。
-3. 验证器不解压输入归档，不执行下载的程序和脚本。验收时保持输入与输出目录稳定。摘要验证无法替代构建来源、签名和真实窗口验收。各平台均按[任务 014](../task/014-desktop-release-delivery.md#打包与验收)记录后续检查。
+3. 验证器不解压输入归档，不执行下载的程序和脚本。验收时保持输入与输出目录稳定。摘要验证无法替代构建来源、签名和真实窗口验收。各平台的后续检查见[许可与验收](#许可与验收)。
 
 ### 汇总三平台
 
@@ -79,4 +79,4 @@ cargo historia-package verify-set --dir incoming --source "$SOURCE" --tag "$TAG"
 
 `constgebra 0.1.4` 引用包根 Apache-2.0 标准文本，`dispatch 0.2.0` 标注 Cargo 作者并附 MIT 参考文本。升级组件时核对原始声明、附带资源和补充清单，公开前还需复核再分发条件。
 
-独立 Git 仓库来源检查和系统归档往返测试在本地显式运行 `cargo test --locked -p xtask --bin xtask desktop_package:: -- --ignored`。打包命令不启动游戏，不执行发布操作。三平台下载验收、真实窗口、签名状态和发布审批见[任务 014](../task/014-desktop-release-delivery.md)。
+独立 Git 仓库来源检查和系统归档往返测试在本地显式运行 `cargo test --locked -p xtask --bin xtask desktop_package:: -- --ignored`。打包命令不启动游戏，不执行发布操作。三平台下载验收、真实窗口、签名状态和发布审批见[桌面打包与受控发布](../task-index.md#桌面基础与平台适配)。

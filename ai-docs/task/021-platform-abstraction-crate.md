@@ -1,7 +1,9 @@
-# 021 L1 跨平台基础层 `aoidos-platform`
+# 021 — L1 跨平台基础层 `aoidos-platform`
 
-- 状态：`implemented`
-- 依赖：016
+- 状态：`done`
+- 依赖：[016](016-reusable-engine-boundaries.md)
+
+[PR #57](https://github.com/Aoidos-Games/aoidos-historia/pull/57) 已在[任务索引](../task-index.md#桌面基础与平台适配)中将本项记为 `done`。下文保留最初的仓库内实现与验证范围。移除本地副本的记录见[任务 022](022-adopt-aoidos-kit.md)。
 
 ## 目标
 
@@ -37,4 +39,4 @@
   4. `path.rs` 补全拒绝分支精确断言以及 `join_to`、`FromStr`、`from_relative_path`（含 Unix `\` 与非 UTF-8）回归单测；
   5. `dirs.rs` 测试改用纯内存绝对路径常量，消除对宿主 `temp_dir` 的依赖以兼容 Miri。
 - 实跑验证：全仓 `cargo quality` 退出码 0（格式、分层、Clippy、Luau、剧本校验、workspace 测试、`historia-bevy --all-features`、负向夹具）。
-- 限制：Windows runner 实跑将在推送后由 GitHub Actions 复验。
+- 首次验证未包含 Windows runner 实跑，当时计划推送后通过 GitHub Actions 复验。

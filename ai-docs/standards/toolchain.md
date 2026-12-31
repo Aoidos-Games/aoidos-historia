@@ -18,8 +18,8 @@
 | `cargo scenario check <path>` | 对指定目录执行与桌面应用同源的包校验，并装配每一个已声明场景的脚本入口。 |
 | `cargo scenario run <path> [--scene <场景>] [--seed <整数>] [--choice <选项 ID>]... [--expect-ending <词条键>]` | 用正式会话无窗口试跑一个场景。省略 `--scene` 时打开 `default_scene`。输出包含摘要、实际种子、完整选择序列、事件和停止状态的 JSON。执行失败、排程提前耗尽或结局断言失败时返回非零状态。 |
 | `cargo test --locked --workspace` | 运行默认配置的 workspace Rust 测试，含独立工坊与嵌入 Luau 测试。 |
-| `cargo test --locked -p historia-bevy --features workshop` | 验证启用工坊时的桌面创作与试玩流程。 |
-| `cargo test --locked -p historia-bevy --all-features` | 验证可选桌面目标，包括工坊流程与灰盒的空间触发和适配。 |
+| `cargo test --locked -p historia-bevy --features workshop` | 运行启用工坊的桌面包常规测试。跨页面的[本地桌面流程](testing.md#本地桌面流程)需显式选择。 |
+| `cargo test --locked -p historia-bevy --all-features` | 运行全部桌面功能的常规测试，包含工坊和灰盒的空间触发与适配。 |
 | `cargo quality` | 运行只读格式、lint、内置和正向夹具的包校验，以及默认 workspace 和全部桌面 feature 下的 Rust 测试。 |
 | `cargo test-plan [--ci \| --base <ref>]` | 打印按改动文件和反向依赖计算的检查计划；`--ci` 从标准输入读取路径并输出 CI 变量。 |
 | `cargo test-scope [l1\|l2\|all] [--base <ref>]` | 执行直接受影响（`l1`）、反向消费者（`l2`）或合并范围（`all`）的测试与受影响剧本验证。 |
