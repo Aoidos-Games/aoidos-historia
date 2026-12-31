@@ -52,3 +52,4 @@
 | 028 | [恢复 Windows 桌面覆盖率并校验工作区完整性](task/028-workspace-coverage.md) | `implemented` | 027 | 直接插桩桌面测试，防止漏计整个工作区成员 |
 | 029 | [显式恢复不兼容或损坏的存档槽位](task/029-save-slot-recovery.md) | `implemented` | 004、025 | 三语状态、二次确认、原文件归档与直接覆盖 |
 | 030 | [统一下次升级计划和旧包迁移指引](task/030-package-version-plan.md) | `done` | 025、029 | 分批合入、最后切换，旧包按实际目标版本提示迁移 |
+| 031 | [单局、空间与结局设计](task/031-continuous-session-design.md) | `done` | 020、030 | 一个剧本一局、地图与场景装配、结局选择及恢复边界 |
