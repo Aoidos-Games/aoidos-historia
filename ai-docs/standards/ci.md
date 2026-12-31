@@ -9,7 +9,7 @@ CI 复用[Cargo 工具链](toolchain.md)，共享平台来源、工具版本、�
 | `ci.yml`（PR、主分支推送） | 顶层 `paths-ignore` 跳过纯 Markdown 与根目录 `LICENSE`。`changes` 计算路径计划后并行调度 `format`（`cargo format --changed --check`）、按 crate 独立矩阵运行的 `lint-clippy`（`cargo lint clippy --package <crate> --check`）、`lint-luau`（`layering` / `luau` / `scenarios` / `negative-luau`）、`dependency-audit`（PR 与 `main` 均在清单/配置变更时运行）、`runner-tests`、按 crate 独立矩阵分阶段运行的 `test-l1`（直接改动包）→ `test-l2`（反向依赖下游包）、独立 `git-hooks`，以及条件 `miri` 与 `sanitize-asan`。`main` 上代码、依赖或调度检查范围未全量覆盖时，由 `main-full-tests` 补跑 `--workspace`。 | 性能热点和交互自动化仅在本地按需运行。 |
 | [`weekly.yml`](../../.github/workflows/weekly.yml)（每周与手动触发） | 每周一北京时间 01:23 同时调度三平台 `full-tests`（Ubuntu / Windows / macOS ARM64 的 `test-rust --workspace`）、Ubuntu `full-lint`（`format`、`lint`、`scenarios`、`negative-luau`、`dependency-audit`、Git hooks）、`desktop-smoke` 与 `diagnostics`（Miri、AddressSanitizer、Rust 覆盖率和 Luau 覆盖率）。 | 补充原生边界验证。 |
 | `cold-start.yml`（每周与手动触发） | 每周日北京时间 01:43 调度。Ubuntu x64、Windows x64 和 macOS ARM64 从空项目缓存运行 `cargo bootstrap`、`cargo quality` 与 Git hooks 验证。 | 以同一提交的冷启动作为缓存效果对照。 |
-| 桌面发布（规划） | [本机打包](desktop-packaging.md)可用，发布工作流待接入。 | 通过同一命令从同一提交生成三平台便携包。对下载的归档在 checkout 外验证启动和数据路径，由维护者批准发布通过验收的同一批产物。记录源提交、版本、目标平台与归档 SHA-256。 |
+| [`desktop-rehearsal.yml`](../../.github/workflows/desktop-rehearsal.yml)（仅手动） | 从 `main` 依次执行全仓质量检查、三个原生目标构建、同轮产物汇总与回读，产生[待验收的交接记录](desktop-packaging.md#手动演练)。 | 下载后在 checkout 外核验真实窗口、数据路径和签名状态。经授权的发布另行实施。 |
 
 - 固定镜像为 `ubuntu-24.04`、`windows-2025` 和 `macos-26`。macOS 验证 Apple Silicon ARM64。每周诊断和冷启动的三平台矩阵关闭 `fail-fast`，单个平台运行失败时其余作业继续。记录 Rust host triple。
 - Rust 全量检查和选中桌面包的分域检查均覆盖默认游戏与全部桌面 feature，包括工坊及灰盒。原生桌面冒烟使用默认游戏构建。
@@ -22,7 +22,7 @@ CI 复用[Cargo 工具链](toolchain.md)，共享平台来源、工具版本、�
 
 ## 缓存边界
 
-PR 只恢复共享缓存。仅 `main` 上的推送、定时和手动运行可以保存，精确命中跳过上传。[冷启动](../../.github/workflows/cold-start.yml)跳过所有缓存读写。
+PR 只恢复共享缓存。仅 `main` 上的推送、定时和手动运行可以保存，精确命中跳过上传。[冷启动](../../.github/workflows/cold-start.yml)和桌面演练跳过共享缓存读写。
 
 - `project-toolchain` 按平台、工具链和 `Cargo.lock` 恢复下载。`rust-deps-cache` 按 `ci-check`、`ci-clippy`、`nightly-tests`、`nightly-lint` 隔离第三方编译产物，保存前清除工作区包。
 - `cargo-tool-cache` 管理 Kit 安装的 `cargo-deny` 与 `cargo-llvm-cov`。Miri 用 `cargo provision --miri --cache-info` 查询隔离路径和键，准备成功后交给 `path-cache` 保存。

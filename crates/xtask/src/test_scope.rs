@@ -433,8 +433,11 @@ impl<'a> ScopeCollector<'a> {
             path,
             ".github/dependabot.yml"
                 | ".github/workflows/ci.yml"
+                | ".github/workflows/desktop-rehearsal.yml"
                 | ".github/workflows/weekly.yml"
                 | ".github/workflows/cold-start.yml"
+                | ".github/actions/desktop-candidate/action.yml"
+                | ".github/actions/desktop-candidate/handoff.sh"
         ) || path.starts_with(".github/actions/changed-paths/")
         {
             self.plan.runner_tests = true;
